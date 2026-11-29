@@ -1,0 +1,108 @@
+{
+  "entities": {
+    "ArtistWheel": {
+      "title": "ArtistWheel",
+      "description": "Custom drawing prompt roulette wheel owned by an authenticated artist",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the owning artist"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display name of the roulette deck (1 to 50 chars)"
+        },
+        "category": {
+          "type": "string",
+          "description": "Theme category of the deck",
+          "enum": ["ANATOMY", "CREATURES", "ENVIRONMENTS", "STYLE", "CUSTOM"]
+        },
+        "words": {
+          "type": "array",
+          "description": "List of 1 to 40 drawing prompt words on the wheel"
+        },
+        "wordColors": {
+          "type": "array",
+          "description": "Optional parallel list of #RRGGBB hex colors for each word"
+        },
+        "paletteKey": {
+          "type": "string",
+          "description": "Color palette identifier for wheel slices",
+          "enum": ["TERRACOTTA", "BOTANICAL", "TWILIGHT", "OCHRE"]
+        },
+        "spinCount": {
+          "type": "integer",
+          "description": "Total number of spins completed on this wheel"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "title", "category", "words", "paletteKey", "spinCount", "createdAt", "updatedAt"]
+    },
+    "PracticeEntry": {
+      "title": "PracticeEntry",
+      "description": "Logged drawing practice prompt selected from a roulette spin",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "UID of the owning artist"
+        },
+        "wheelId": {
+          "type": "string",
+          "description": "ID of the wheel that produced this prompt"
+        },
+        "wheelTitle": {
+          "type": "string",
+          "description": "Snapshot title of the wheel"
+        },
+        "promptWord": {
+          "type": "string",
+          "description": "Winning word or drawing challenge"
+        },
+        "durationMinutes": {
+          "type": "integer",
+          "description": "Practice session duration in minutes (0 to 240)"
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether the artist finished the drawing practice"
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional artist reflection or medium note (max 200 chars)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of creation (FieldValue.serverTimestamp())"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update (FieldValue.serverTimestamp())"
+        }
+      },
+      "required": ["userId", "wheelId", "wheelTitle", "promptWord", "durationMinutes", "completed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/wheels/{wheelId}": {
+      "schema": { "$ref": "#/entities/ArtistWheel" },
+      "description": "User-owned custom artist roulette wheels"
+    },
+    "/users/{userId}/practices/{practiceId}": {
+      "schema": { "$ref": "#/entities/PracticeEntry" },
+      "description": "User-owned drawing practice history entries"
+    }
+  }
+}

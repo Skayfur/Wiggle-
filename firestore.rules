@@ -1,0 +1,112 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['ANATOMY', 'CREATURES', 'ENVIRONMENTS', 'STYLE', 'CUSTOM'];
+    }
+
+    function isValidPalette(palette) {
+      return palette in ['TERRACOTTA', 'BOTANICAL', 'TWILIGHT', 'OCHRE'];
+    }
+
+    function isValidArtistWheel(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 50 &&
+             data.category is string && isValidCategory(data.category) &&
+             data.words is list && data.words.size() >= 1 && data.words.size() <= 40 &&
+             data.words[0] is string && data.words[0].size() >= 1 && data.words[0].size() <= 40 &&
+             (!('wordColors' in data) || (
+               data.wordColors is list &&
+               data.wordColors.size() <= 40 &&
+               (data.wordColors.size() == 0 || (data.wordColors[0] is string && data.wordColors[0].size() <= 9))
+             )) &&
+             data.paletteKey is string && isValidPalette(data.paletteKey) &&
+             data.spinCount is int && data.spinCount >= 0 && data.spinCount <= 1000000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidPracticeEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.wheelId is string && data.wheelId.size() >= 1 && data.wheelId.size() <= 128 &&
+             data.wheelTitle is string && data.wheelTitle.size() >= 1 && data.wheelTitle.size() <= 50 &&
+             data.promptWord is string && data.promptWord.size() >= 1 && data.promptWord.size() <= 60 &&
+             data.durationMinutes is int && data.durationMinutes >= 0 && data.durationMinutes <= 240 &&
+             data.completed is bool &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 200)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    match /users/{userId}/wheels/{wheelId} {
+      allow get: if isOwner(userId) && isValidId(wheelId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(wheelId) &&
+                       incoming().keys().hasAll(['userId', 'title', 'category', 'words', 'paletteKey', 'spinCount', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'title', 'category', 'words', 'wordColors', 'paletteKey', 'spinCount', 'createdAt', 'updatedAt']) &&
+                       isValidArtistWheel(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(wheelId) &&
+                       isValidArtistWheel(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Edit deck title, category, words, wordColors, or palette
+                         incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'words', 'wordColors', 'paletteKey', 'updatedAt']) ||
+                         // Action 2: Increment spin counter after spinning
+                         (incoming().diff(existing()).affectedKeys().hasOnly(['spinCount', 'updatedAt']) &&
+                          incoming().spinCount == existing().spinCount + 1)
+                       );
+
+      allow delete: if isOwner(userId) && isValidId(wheelId);
+    }
+
+    match /users/{userId}/practices/{practiceId} {
+      allow get: if isOwner(userId) && isValidId(practiceId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+                       isValidId(practiceId) &&
+                       incoming().keys().hasAll(['userId', 'wheelId', 'wheelTitle', 'promptWord', 'durationMinutes', 'completed', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'wheelId', 'wheelTitle', 'promptWord', 'durationMinutes', 'completed', 'note', 'createdAt', 'updatedAt']) &&
+                       isValidPracticeEntry(incoming(), userId);
+
+      allow update: if isOwner(userId) &&
+                       isValidId(practiceId) &&
+                       isValidPracticeEntry(incoming(), userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'durationMinutes', 'note', 'updatedAt']);
+
+      allow delete: if isOwner(userId) && isValidId(practiceId);
+    }
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Wiggle",
+  "description": "Estudio creativo minimalista para artistas con ruleta de palabras personalizable por colores y tarjetas de referencias apilables con temporizador.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

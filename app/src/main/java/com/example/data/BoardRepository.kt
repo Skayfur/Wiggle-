@@ -1,0 +1,929 @@
+package com.example.data
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import com.example.model.BoardGroupFrame
+import com.example.model.BoardImageItem
+import com.example.model.BoardNoteItem
+import com.example.model.BoardWorkspace
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+private data class BoardContentSnapshot(
+    val items: List<BoardImageItem>,
+    val notes: List<BoardNoteItem>,
+    val groups: List<BoardGroupFrame>
+)
+
+class BoardRepository(context: Context) {
+    private val appContext = context.applicationContext
+    private val boardDir = File(appContext.filesDir, "board_images").apply { mkdirs() }
+    private val legacyIndexFile = File(appContext.filesDir, "wiggle_board_items.json")
+    private val libraryFile = File(appContext.filesDir, "wiggle_boards_library.json")
+    private val mutex = Mutex()
+
+    private val _boards = MutableStateFlow<List<BoardWorkspace>>(emptyList())
+    val boards: Flow<List<BoardWorkspace>> = _boards.asStateFlow()
+
+    private val _activeBoardId = MutableStateFlow(DEFAULT_BOARD_ID)
+    val activeBoardId: Flow<String> = _activeBoardId.asStateFlow()
+
+    private val undoStacks = mutableMapOf<String, ArrayDeque<BoardContentSnapshot>>()
+    private val redoStacks = mutableMapOf<String, ArrayDeque<BoardContentSnapshot>>()
+
+    private val _canUndo = MutableStateFlow(false)
+    val canUndo: StateFlow<Boolean> = _canUndo.asStateFlow()
+
+    private val _canRedo = MutableStateFlow(false)
+    val canRedo: StateFlow<Boolean> = _canRedo.asStateFlow()
+
+    private var loaded = false
+
+    suspend fun loadIfNeeded() {
+        if (loaded) return
+        mutex.withLock {
+            if (loaded) return
+            val (loadedBoards, selectedId) = readLibrary()
+            _boards.value = loadedBoards
+            _activeBoardId.value = selectedId
+            refreshUndoRedoFlagsLocked()
+            loaded = true
+        }
+    }
+
+    suspend fun selectBoard(boardId: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            if (_boards.value.any { it.id == boardId }) {
+                _activeBoardId.value = boardId
+                refreshUndoRedoFlagsLocked()
+                writeLibrary(_boards.value, boardId)
+            }
+        }
+    }
+
+    suspend fun createBoard(name: String): String {
+        loadIfNeeded()
+        val cleanName = name.trim().take(40).ifEmpty { "Board ${_boards.value.size + 1}" }
+        val newId = "board_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val workspace = BoardWorkspace(
+            id = newId,
+            name = cleanName,
+            updatedAtMillis = System.currentTimeMillis()
+        )
+        mutex.withLock {
+            val updated = listOf(workspace) + _boards.value
+            _boards.value = updated
+            _activeBoardId.value = newId
+            refreshUndoRedoFlagsLocked()
+            writeLibrary(updated, newId)
+        }
+        return newId
+    }
+
+    suspend fun renameBoard(boardId: String, newName: String) {
+        loadIfNeeded()
+        val clean = newName.trim().take(40)
+        if (clean.isEmpty()) return
+        mutex.withLock {
+            val updated = _boards.value.map {
+                if (it.id == boardId) it.copy(name = clean, updatedAtMillis = System.currentTimeMillis()) else it
+            }
+            _boards.value = updated
+            writeLibrary(updated, _activeBoardId.value)
+        }
+    }
+
+    suspend fun deleteBoard(boardId: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            val target = _boards.value.firstOrNull { it.id == boardId } ?: return
+            undoStacks.remove(boardId)
+            redoStacks.remove(boardId)
+            val remaining = _boards.value.filterNot { it.id == boardId }
+            val nextBoards = if (remaining.isEmpty()) {
+                listOf(
+                    BoardWorkspace(
+                        id = DEFAULT_BOARD_ID,
+                        name = "Board principal",
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+            } else {
+                remaining
+            }
+            val nextActive = if (_activeBoardId.value == boardId) {
+                nextBoards.first().id
+            } else {
+                _activeBoardId.value
+            }
+            _boards.value = nextBoards
+            _activeBoardId.value = nextActive
+            refreshUndoRedoFlagsLocked()
+            writeLibrary(nextBoards, nextActive)
+
+            val stillUsedPaths = nextBoards.flatMap { b -> b.items.map { it.filePath } }.toSet()
+            withContext(Dispatchers.IO) {
+                target.items.forEach { item ->
+                    if (item.filePath !in stillUsedPaths) {
+                        runCatching { File(item.filePath).delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    fun recordUndoSnapshotForGesture() {
+        val board = currentBoard()
+        val snapshot = board.toSnapshot()
+        val stack = undoStacks.getOrPut(board.id) { ArrayDeque() }
+        if (stack.lastOrNull() != snapshot) {
+            stack.addLast(snapshot)
+            if (stack.size > MAX_HISTORY) stack.removeFirst()
+            redoStacks[board.id]?.clear()
+            refreshUndoRedoFlagsLocked()
+        }
+    }
+
+    suspend fun undo(): Boolean {
+        loadIfNeeded()
+        return mutex.withLock {
+            val board = currentBoard()
+            val uStack = undoStacks[board.id] ?: return@withLock false
+            if (uStack.isEmpty()) return@withLock false
+            val previous = uStack.removeLast()
+            val rStack = redoStacks.getOrPut(board.id) { ArrayDeque() }
+            rStack.addLast(board.toSnapshot())
+            if (rStack.size > MAX_HISTORY) rStack.removeFirst()
+            updateActiveBoardLocked { b ->
+                b.copy(
+                    items = previous.items,
+                    notes = previous.notes,
+                    groups = previous.groups,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            refreshUndoRedoFlagsLocked()
+            writeLibrary(_boards.value, _activeBoardId.value)
+            true
+        }
+    }
+
+    suspend fun redo(): Boolean {
+        loadIfNeeded()
+        return mutex.withLock {
+            val board = currentBoard()
+            val rStack = redoStacks[board.id] ?: return@withLock false
+            if (rStack.isEmpty()) return@withLock false
+            val next = rStack.removeLast()
+            val uStack = undoStacks.getOrPut(board.id) { ArrayDeque() }
+            uStack.addLast(board.toSnapshot())
+            if (uStack.size > MAX_HISTORY) uStack.removeFirst()
+            updateActiveBoardLocked { b ->
+                b.copy(
+                    items = next.items,
+                    notes = next.notes,
+                    groups = next.groups,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            refreshUndoRedoFlagsLocked()
+            writeLibrary(_boards.value, _activeBoardId.value)
+            true
+        }
+    }
+
+    suspend fun importImages(uris: List<Uri>, lockNewImages: Boolean = false): Result<Int> = runCatching {
+        loadIfNeeded()
+        if (uris.isEmpty()) return@runCatching 0
+        val active = currentBoard()
+        val baseCount = active.items.size
+        val baseZ = maxOf(
+            active.items.maxOfOrNull { it.zIndex } ?: 0,
+            active.notes.maxOfOrNull { it.zIndex } ?: 0
+        ) + 1
+
+        val imported = withContext(Dispatchers.IO) {
+            uris.mapIndexedNotNull { idx, uri ->
+                val id = "brd_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                val outFile = File(boardDir, "$id.jpg")
+                try {
+                    val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
+                        outFile.outputStream().use { output ->
+                            input.copyTo(output)
+                        }
+                        true
+                    } ?: false
+                    if (copied && outFile.length() > 0L) {
+                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(outFile.absolutePath, opts)
+                        val ratio = if (opts.outWidth > 0 && opts.outHeight > 0) {
+                            (opts.outWidth.toFloat() / opts.outHeight.toFloat()).coerceIn(0.35f, 3.0f)
+                        } else {
+                            1f
+                        }
+                        val slot = baseCount + idx
+                        val col = slot % 2
+                        val row = slot / 2
+                        BoardImageItem(
+                            id = id,
+                            filePath = outFile.absolutePath,
+                            x = 24f + col * 204f,
+                            y = 32f + row * 224f,
+                            widthDp = 180f,
+                            aspectRatio = ratio,
+                            isLocked = lockNewImages,
+                            zIndex = baseZ + idx
+                        )
+                    } else {
+                        outFile.delete()
+                        null
+                    }
+                } catch (_: Exception) {
+                    outFile.delete()
+                    null
+                }
+            }
+        }
+
+        if (imported.isNotEmpty()) {
+            mutex.withLock {
+                pushUndoLocked(currentBoard())
+                updateActiveBoardLocked { board ->
+                    board.copy(
+                        items = board.items + imported,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                }
+                writeLibrary(_boards.value, _activeBoardId.value)
+            }
+        }
+        imported.size
+    }
+
+    fun setItemPositionInMemory(id: String, newX: Float, newY: Float) {
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                items = board.items.map {
+                    if (it.id == id && !it.isLocked) it.copy(x = newX, y = newY) else it
+                }
+            )
+        }
+    }
+
+    fun moveSelectionByInMemory(ids: Set<String>, dxDp: Float, dyDp: Float) {
+        if (ids.isEmpty()) return
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                items = board.items.map {
+                    if (it.id in ids && !it.isLocked) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
+                },
+                notes = board.notes.map {
+                    if (it.id in ids && !it.isLocked) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
+                }
+            )
+        }
+    }
+
+    fun moveGroupByInMemory(groupId: String, dxDp: Float, dyDp: Float) {
+        updateActiveBoardInMemory { board ->
+            val group = board.groups.firstOrNull { it.id == groupId } ?: return@updateActiveBoardInMemory board
+            if (group.isLocked) return@updateActiveBoardInMemory board
+            val members = group.memberIds.toSet()
+            board.copy(
+                groups = board.groups.map {
+                    if (it.id == groupId) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
+                },
+                items = board.items.map {
+                    if (it.id in members && !it.isLocked) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
+                },
+                notes = board.notes.map {
+                    if (it.id in members && !it.isLocked) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
+                }
+            )
+        }
+    }
+
+    fun resizeItemByInMemory(id: String, deltaWidthDp: Float) {
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                items = board.items.map {
+                    if (it.id == id && !it.isLocked) {
+                        it.copy(widthDp = (it.widthDp + deltaWidthDp).coerceIn(84f, 520f))
+                    } else {
+                        it
+                    }
+                }
+            )
+        }
+    }
+
+    fun setNotePositionInMemory(id: String, newX: Float, newY: Float) {
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                notes = board.notes.map {
+                    if (it.id == id && !it.isLocked) it.copy(x = newX, y = newY) else it
+                }
+            )
+        }
+    }
+
+    fun resizeNoteByInMemory(id: String, deltaWidthDp: Float) {
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                notes = board.notes.map {
+                    if (it.id == id && !it.isLocked) {
+                        it.copy(widthDp = (it.widthDp + deltaWidthDp).coerceIn(110f, 360f))
+                    } else {
+                        it
+                    }
+                }
+            )
+        }
+    }
+
+    suspend fun persistCurrent() {
+        mutex.withLock {
+            updateActiveBoardLocked { it.copy(updatedAtMillis = System.currentTimeMillis()) }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun updateImageAndPersist(id: String, transform: (BoardImageItem) -> BoardImageItem) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    items = board.items.map { if (it.id == id) transform(it) else it },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun toggleLockAllImages(locked: Boolean) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    items = board.items.map { it.copy(isLocked = locked) },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun bringItemToFront(id: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            val board = currentBoard()
+            val maxZ = maxOf(
+                board.items.maxOfOrNull { it.zIndex } ?: 0,
+                board.notes.maxOfOrNull { it.zIndex } ?: 0
+            )
+            val target = board.items.firstOrNull { it.id == id } ?: return
+            if (target.zIndex == maxZ && board.items.count { it.zIndex == maxZ } == 1) return
+            updateActiveBoardLocked { b ->
+                b.copy(items = b.items.map { if (it.id == id) it.copy(zIndex = maxZ + 1) else it })
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun addNote(
+        text: String,
+        colorHex: String,
+        fontSizeSp: Float = 14f,
+        textAlign: String = "START",
+        isBold: Boolean = false,
+        isItalic: Boolean = false,
+        textColorHex: String = "#F3F4F7",
+        x: Float = 36f,
+        y: Float = 44f
+    ) {
+        loadIfNeeded()
+        val clean = text.trim().take(240)
+        if (clean.isEmpty()) return
+        mutex.withLock {
+            val board = currentBoard()
+            pushUndoLocked(board)
+            val maxZ = maxOf(
+                board.items.maxOfOrNull { it.zIndex } ?: 0,
+                board.notes.maxOfOrNull { it.zIndex } ?: 0
+            )
+            val note = BoardNoteItem(
+                id = "note_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+                text = clean,
+                x = x + (board.notes.size % 4) * 18f,
+                y = y + (board.notes.size % 4) * 18f,
+                colorHex = colorHex,
+                fontSizeSp = fontSizeSp.coerceIn(11f, 28f),
+                textAlign = textAlign,
+                isBold = isBold,
+                isItalic = isItalic,
+                textColorHex = textColorHex,
+                zIndex = maxZ + 1
+            )
+            updateActiveBoardLocked { b ->
+                b.copy(
+                    notes = b.notes + note,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun updateNoteAndPersist(id: String, transform: (BoardNoteItem) -> BoardNoteItem) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    notes = board.notes.map { if (it.id == id) transform(it) else it },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun bringNoteToFront(id: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            val board = currentBoard()
+            val maxZ = maxOf(
+                board.items.maxOfOrNull { it.zIndex } ?: 0,
+                board.notes.maxOfOrNull { it.zIndex } ?: 0
+            )
+            val target = board.notes.firstOrNull { it.id == id } ?: return
+            if (target.zIndex == maxZ && board.notes.count { it.zIndex == maxZ } == 1) return
+            updateActiveBoardLocked { b ->
+                b.copy(notes = b.notes.map { if (it.id == id) it.copy(zIndex = maxZ + 1) else it })
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun deleteNote(id: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    notes = board.notes.filterNot { it.id == id },
+                    groups = board.groups.mapNotNull { g ->
+                        val remaining = g.memberIds.filterNot { it == id }
+                        if (remaining.isEmpty()) null else g.copy(memberIds = remaining)
+                    },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun groupSelection(title: String, selectedIds: Set<String>, colorHex: String) {
+        loadIfNeeded()
+        if (selectedIds.isEmpty()) return
+        val cleanTitle = title.trim().take(36).ifEmpty { "Grupo" }
+        mutex.withLock {
+            val board = currentBoard()
+            val selectedItems = board.items.filter { it.id in selectedIds }
+            val selectedNotes = board.notes.filter { it.id in selectedIds }
+            if (selectedItems.isEmpty() && selectedNotes.isEmpty()) return
+
+            var minX = Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+
+            selectedItems.forEach { item ->
+                val swapped = (item.rotationDeg.roundToInt() / 90) % 2 != 0
+                val ratio = if (swapped) (1f / item.aspectRatio).coerceIn(0.35f, 3f) else item.aspectRatio
+                val h = item.widthDp / ratio
+                minX = min(minX, item.x)
+                minY = min(minY, item.y)
+                maxX = max(maxX, item.x + item.widthDp)
+                maxY = max(maxY, item.y + h)
+            }
+            selectedNotes.forEach { note ->
+                minX = min(minX, note.x)
+                minY = min(minY, note.y)
+                maxX = max(maxX, note.x + note.widthDp)
+                maxY = max(maxY, note.y + 100f)
+            }
+
+            pushUndoLocked(board)
+            val padX = 18f
+            val padTop = 42f
+            val padBottom = 18f
+            val group = BoardGroupFrame(
+                id = "grp_${UUID.randomUUID().toString().replace("-", "").take(10)}",
+                title = cleanTitle,
+                x = minX - padX,
+                y = minY - padTop,
+                widthDp = (maxX - minX + padX * 2f).coerceAtLeast(160f),
+                heightDp = (maxY - minY + padTop + padBottom).coerceAtLeast(120f),
+                colorHex = colorHex,
+                memberIds = (selectedItems.map { it.id } + selectedNotes.map { it.id }),
+                zIndex = (board.groups.maxOfOrNull { it.zIndex } ?: 0) + 1
+            )
+
+            updateActiveBoardLocked { b ->
+                // Remove grouped members from any older group so ownership stays unambiguous
+                val updatedOldGroups = b.groups.mapNotNull { existing ->
+                    val left = existing.memberIds.filterNot { it in selectedIds }
+                    if (left.isEmpty()) null else existing.copy(memberIds = left)
+                }
+                b.copy(
+                    groups = updatedOldGroups + group,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun updateGroupAndPersist(groupId: String, transform: (BoardGroupFrame) -> BoardGroupFrame) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    groups = board.groups.map { if (it.id == groupId) transform(it) else it },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun ungroupAndPersist(groupId: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            pushUndoLocked(currentBoard())
+            updateActiveBoardLocked { board ->
+                board.copy(
+                    groups = board.groups.filterNot { it.id == groupId },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun arrangeGrid(columns: Int = 2) {
+        loadIfNeeded()
+        mutex.withLock {
+            val board = currentBoard()
+            if (board.items.isEmpty() && board.notes.isEmpty()) return
+            pushUndoLocked(board)
+            val colCount = columns.coerceIn(1, 6)
+            val colWidth = 148f
+            val gap = 8f
+            val colHeights = FloatArray(colCount) { 20f }
+            var nextZ = 1
+
+            val arrangedItems = board.items.sortedBy { it.zIndex }.map { item ->
+                val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
+                val x = 20f + targetCol * (colWidth + gap)
+                val y = colHeights[targetCol]
+                val effectiveRatio = if (item.rotationDeg.toInt() % 180 != 0) {
+                    (1f / item.aspectRatio).coerceIn(0.35f, 3.0f)
+                } else {
+                    item.aspectRatio
+                }
+                val itemHeight = colWidth / effectiveRatio
+                colHeights[targetCol] = y + itemHeight + gap
+                item.copy(
+                    x = x,
+                    y = y,
+                    widthDp = colWidth,
+                    zIndex = nextZ++
+                )
+            }
+
+            val arrangedNotes = board.notes.sortedBy { it.zIndex }.map { note ->
+                val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
+                val x = 20f + targetCol * (colWidth + gap)
+                val y = colHeights[targetCol]
+                colHeights[targetCol] = y + 112f + gap
+                note.copy(
+                    x = x,
+                    y = y,
+                    widthDp = colWidth,
+                    zIndex = nextZ++
+                )
+            }
+
+            updateActiveBoardLocked { b ->
+                b.copy(
+                    items = arrangedItems,
+                    notes = arrangedNotes,
+                    groups = emptyList(),
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+        }
+    }
+
+    suspend fun deleteItem(id: String) {
+        loadIfNeeded()
+        mutex.withLock {
+            val board = currentBoard()
+            val removed = board.items.firstOrNull { it.id == id }
+            pushUndoLocked(board)
+            updateActiveBoardLocked { b ->
+                b.copy(
+                    items = b.items.filterNot { it.id == id },
+                    groups = b.groups.mapNotNull { g ->
+                        val remaining = g.memberIds.filterNot { it == id }
+                        if (remaining.isEmpty()) null else g.copy(memberIds = remaining)
+                    },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_boards.value, _activeBoardId.value)
+            if (removed != null) {
+                val stillUsed = _boards.value.any { b -> b.items.any { it.filePath == removed.filePath } }
+                if (!stillUsed) {
+                    withContext(Dispatchers.IO) {
+                        runCatching { File(removed.filePath).delete() }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun pushUndoLocked(board: BoardWorkspace) {
+        val snap = board.toSnapshot()
+        val stack = undoStacks.getOrPut(board.id) { ArrayDeque() }
+        if (stack.lastOrNull() != snap) {
+            stack.addLast(snap)
+            if (stack.size > MAX_HISTORY) stack.removeFirst()
+        }
+        redoStacks[board.id]?.clear()
+        refreshUndoRedoFlagsLocked()
+    }
+
+    private fun refreshUndoRedoFlagsLocked() {
+        val activeId = _activeBoardId.value
+        _canUndo.value = undoStacks[activeId]?.isNotEmpty() == true
+        _canRedo.value = redoStacks[activeId]?.isNotEmpty() == true
+    }
+
+    private fun BoardWorkspace.toSnapshot(): BoardContentSnapshot =
+        BoardContentSnapshot(items = items, notes = notes, groups = groups)
+
+    private fun currentBoard(): BoardWorkspace {
+        val activeId = _activeBoardId.value
+        return _boards.value.firstOrNull { it.id == activeId }
+            ?: _boards.value.firstOrNull()
+            ?: BoardWorkspace(DEFAULT_BOARD_ID, "Board principal", System.currentTimeMillis())
+    }
+
+    private fun updateActiveBoardInMemory(transform: (BoardWorkspace) -> BoardWorkspace) {
+        val activeId = _activeBoardId.value
+        _boards.value = _boards.value.map { if (it.id == activeId) transform(it) else it }
+    }
+
+    private fun updateActiveBoardLocked(transform: (BoardWorkspace) -> BoardWorkspace) {
+        val activeId = _activeBoardId.value
+        _boards.value = _boards.value.map { if (it.id == activeId) transform(it) else it }
+    }
+
+    private suspend fun readLibrary(): Pair<List<BoardWorkspace>, String> = withContext(Dispatchers.IO) {
+        if (libraryFile.exists()) {
+            try {
+                val root = JSONObject(libraryFile.readText())
+                val activeId = root.optString("activeBoardId", DEFAULT_BOARD_ID)
+                val boardsArr = root.optJSONArray("boards") ?: JSONArray()
+                val list = buildList {
+                    for (i in 0 until boardsArr.length()) {
+                        val obj = boardsArr.optJSONObject(i) ?: continue
+                        val items = parseItems(obj.optJSONArray("items") ?: JSONArray())
+                        val notes = parseNotes(obj.optJSONArray("notes") ?: JSONArray())
+                        val groups = parseGroups(obj.optJSONArray("groups") ?: JSONArray())
+                        add(
+                            BoardWorkspace(
+                                id = obj.optString("id").ifBlank { "board_$i" },
+                                name = obj.optString("name", "Board").ifBlank { "Board" },
+                                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                                items = items,
+                                notes = notes,
+                                groups = groups
+                            )
+                        )
+                    }
+                }
+                if (list.isNotEmpty()) {
+                    val resolvedActive = if (list.any { it.id == activeId }) activeId else list.first().id
+                    return@withContext list to resolvedActive
+                }
+            } catch (_: Exception) {
+                // Fall back to legacy/default below
+            }
+        }
+
+        val legacyItems = if (legacyIndexFile.exists()) {
+            try {
+                parseItems(JSONArray(legacyIndexFile.readText()))
+            } catch (_: Exception) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        val defaultBoard = BoardWorkspace(
+            id = DEFAULT_BOARD_ID,
+            name = "Board principal",
+            updatedAtMillis = System.currentTimeMillis(),
+            items = legacyItems
+        )
+        listOf(defaultBoard) to DEFAULT_BOARD_ID
+    }
+
+    private fun parseItems(arr: JSONArray): List<BoardImageItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val path = obj.optString("filePath")
+            if (path.isNotBlank() && File(path).exists()) {
+                add(
+                    BoardImageItem(
+                        id = obj.optString("id"),
+                        filePath = path,
+                        x = obj.optDouble("x", 24.0).toFloat(),
+                        y = obj.optDouble("y", 24.0).toFloat(),
+                        widthDp = obj.optDouble("widthDp", 180.0).toFloat().coerceIn(84f, 520f),
+                        aspectRatio = obj.optDouble("aspectRatio", 1.0).toFloat().coerceIn(0.25f, 4f),
+                        rotationDeg = obj.optDouble("rotationDeg", 0.0).toFloat(),
+                        isMirrored = obj.optBoolean("isMirrored", false),
+                        isGrayscale = obj.optBoolean("isGrayscale", false),
+                        isLocked = obj.optBoolean("isLocked", false),
+                        zIndex = obj.optInt("zIndex", i),
+                        pixelDim = obj.optInt("pixelDim", 0).let { if (it in 2..24) it else 0 },
+                        blurRadius = obj.optDouble("blurRadius", 0.0).toFloat().coerceIn(0f, 45f)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseNotes(arr: JSONArray): List<BoardNoteItem> = buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val text = obj.optString("text")
+            if (text.isNotBlank()) {
+                add(
+                    BoardNoteItem(
+                        id = obj.optString("id"),
+                        text = text,
+                        x = obj.optDouble("x", 24.0).toFloat(),
+                        y = obj.optDouble("y", 24.0).toFloat(),
+                        widthDp = obj.optDouble("widthDp", 175.0).toFloat().coerceIn(110f, 360f),
+                        colorHex = obj.optString("colorHex", "#23232A"),
+                        fontSizeSp = obj.optDouble("fontSizeSp", 14.0).toFloat().coerceIn(11f, 28f),
+                        textAlign = obj.optString("textAlign", "START"),
+                        isBold = obj.optBoolean("isBold", false),
+                        isItalic = obj.optBoolean("isItalic", false),
+                        textColorHex = obj.optString("textColorHex", "#F3F4F7"),
+                        isLocked = obj.optBoolean("isLocked", false),
+                        zIndex = obj.optInt("zIndex", i)
+                    )
+                )
+            }
+        }
+    }
+
+    private fun parseGroups(arr: JSONArray): List<BoardGroupFrame> = buildList {
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val membersArr = obj.optJSONArray("memberIds") ?: JSONArray()
+            val members = buildList {
+                for (m in 0 until membersArr.length()) {
+                    val id = membersArr.optString(m)
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+            add(
+                BoardGroupFrame(
+                    id = obj.optString("id").ifBlank { "grp_$i" },
+                    title = obj.optString("title", "Grupo").ifBlank { "Grupo" },
+                    x = obj.optDouble("x", 0.0).toFloat(),
+                    y = obj.optDouble("y", 0.0).toFloat(),
+                    widthDp = obj.optDouble("widthDp", 220.0).toFloat().coerceAtLeast(120f),
+                    heightDp = obj.optDouble("heightDp", 180.0).toFloat().coerceAtLeast(100f),
+                    colorHex = obj.optString("colorHex", "#272D38"),
+                    memberIds = members,
+                    isLocked = obj.optBoolean("isLocked", false),
+                    zIndex = obj.optInt("zIndex", i)
+                )
+            )
+        }
+    }
+
+    private suspend fun writeLibrary(boards: List<BoardWorkspace>, activeId: String) = withContext(Dispatchers.IO) {
+        val boardsArr = JSONArray()
+        boards.forEach { board ->
+            val itemsArr = JSONArray()
+            board.items.forEach { item ->
+                itemsArr.put(
+                    JSONObject().apply {
+                        put("id", item.id)
+                        put("filePath", item.filePath)
+                        put("x", item.x.toDouble())
+                        put("y", item.y.toDouble())
+                        put("widthDp", item.widthDp.toDouble())
+                        put("aspectRatio", item.aspectRatio.toDouble())
+                        put("rotationDeg", item.rotationDeg.toDouble())
+                        put("isMirrored", item.isMirrored)
+                        put("isGrayscale", item.isGrayscale)
+                        put("isLocked", item.isLocked)
+                        put("zIndex", item.zIndex)
+                        put("pixelDim", item.pixelDim)
+                        put("blurRadius", item.blurRadius.toDouble())
+                    }
+                )
+            }
+            val notesArr = JSONArray()
+            board.notes.forEach { note ->
+                notesArr.put(
+                    JSONObject().apply {
+                        put("id", note.id)
+                        put("text", note.text)
+                        put("x", note.x.toDouble())
+                        put("y", note.y.toDouble())
+                        put("widthDp", note.widthDp.toDouble())
+                        put("colorHex", note.colorHex)
+                        put("fontSizeSp", note.fontSizeSp.toDouble())
+                        put("textAlign", note.textAlign)
+                        put("isBold", note.isBold)
+                        put("isItalic", note.isItalic)
+                        put("textColorHex", note.textColorHex)
+                        put("isLocked", note.isLocked)
+                        put("zIndex", note.zIndex)
+                    }
+                )
+            }
+            val groupsArr = JSONArray()
+            board.groups.forEach { grp ->
+                groupsArr.put(
+                    JSONObject().apply {
+                        put("id", grp.id)
+                        put("title", grp.title)
+                        put("x", grp.x.toDouble())
+                        put("y", grp.y.toDouble())
+                        put("widthDp", grp.widthDp.toDouble())
+                        put("heightDp", grp.heightDp.toDouble())
+                        put("colorHex", grp.colorHex)
+                        put("memberIds", JSONArray(grp.memberIds))
+                        put("isLocked", grp.isLocked)
+                        put("zIndex", grp.zIndex)
+                    }
+                )
+            }
+            boardsArr.put(
+                JSONObject().apply {
+                    put("id", board.id)
+                    put("name", board.name)
+                    put("updatedAtMillis", board.updatedAtMillis)
+                    put("items", itemsArr)
+                    put("notes", notesArr)
+                    put("groups", groupsArr)
+                }
+            )
+        }
+        val root = JSONObject().apply {
+            put("activeBoardId", activeId)
+            put("boards", boardsArr)
+        }
+        val tmp = File(libraryFile.parentFile, "${libraryFile.name}.tmp")
+        tmp.writeText(root.toString())
+        tmp.renameTo(libraryFile)
+    }
+
+    private companion object {
+        const val DEFAULT_BOARD_ID = "board_default"
+        const val MAX_HISTORY = 30
+    }
+}

@@ -1,0 +1,17 @@
+<resources>
+    <string name="app_name">Wiggle</string>
+    <string name="tab_roulette">Ruleta</string>
+    <string name="tab_references">Tarjetas</string>
+    <string name="tab_board">Board</string>
+    <string name="tab_text">Texto</string>
+    <string name="tab_color">Color</string>
+    <string name="tab_settings">Ajustes</string>
+    <string name="auth_title">Tu estudio creativo en un solo lugar</string>
+    <string name="auth_subtitle">Gira ruletas minimalistas con colores por palabra, practica con tarjetas de referencia apilables y guarda tu progreso.</string>
+    <string name="auth_google_cta">Continuar con Google</string>
+    <string name="auth_signing_in">Conectando tu estudio…</string>
+    <string name="spin_cta">GIRAR</string>
+    <string name="add_word_placeholder">Escribe una palabra o reto…</string>
+    <string name="add_word_action">Añadir</string>
+    <string name="error_generic">Ocurrió un error inesperado. Intenta de nuevo.</string>
+</resources>

@@ -1,0 +1,1011 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.Rotate90DegreesCw
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.example.data.LocalStudioStrings
+import com.example.model.BoardGroupFrame
+import com.example.model.BoardGroupSwatches
+import com.example.model.BoardImageItem
+import com.example.model.BoardNoteItem
+import com.example.model.BoardNoteSwatches
+import com.example.model.BoardWorkspace
+import com.example.model.contrastingTextColor
+import com.example.model.toComposeColorOrNull
+import java.io.File
+import kotlin.math.roundToInt
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun BoardLibrarySheet(
+    boards: List<BoardWorkspace>,
+    activeBoardId: String,
+    onSelectBoard: (String) -> Unit,
+    onCreateBoard: (String) -> Unit,
+    onRenameBoard: (String, String) -> Unit,
+    onDeleteBoard: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val strings = LocalStudioStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var showNewBoardDialog by remember { mutableStateOf(false) }
+    var renamingBoard by remember { mutableStateOf<BoardWorkspace?>(null) }
+    var nameInput by remember { mutableStateOf("") }
+
+    if (showNewBoardDialog) {
+        AlertDialog(
+            onDismissRequest = { showNewBoardDialog = false },
+            title = { Text(strings.boardNewTitle) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { if (it.length <= 40) nameInput = it },
+                    label = { Text(strings.boardNameLabel) },
+                    placeholder = { Text(strings.boardNamePlaceholder) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = nameInput.trim()
+                        if (clean.isNotEmpty()) {
+                            onCreateBoard(clean)
+                            nameInput = ""
+                            showNewBoardDialog = false
+                            onDismiss()
+                        }
+                    }
+                ) {
+                    Text(strings.createBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showNewBoardDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
+    if (renamingBoard != null) {
+        val target = renamingBoard!!
+        AlertDialog(
+            onDismissRequest = { renamingBoard = null },
+            title = { Text(strings.boardRenameTitle) },
+            text = {
+                OutlinedTextField(
+                    value = nameInput,
+                    onValueChange = { if (it.length <= 40) nameInput = it },
+                    label = { Text(strings.nameLabel) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = nameInput.trim()
+                        if (clean.isNotEmpty()) {
+                            onRenameBoard(target.id, clean)
+                            renamingBoard = null
+                        }
+                    }
+                ) {
+                    Text(strings.saveBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingBoard = null }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .heightIn(max = 560.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = strings.boardLibraryTitle,
+                        style = MaterialTheme.typography.headlineSmall
+                    )
+                    val savedLabel = if (boards.size == 1) strings.boardSavedSingular else strings.boardSavedPlural
+                    Text(
+                        text = "${boards.size} $savedLabel",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 8.dp)
+            ) {
+                Button(
+                    onClick = {
+                        nameInput = ""
+                        showNewBoardDialog = true
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.boardCreateNewBtn)
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth(),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(boards, key = { it.id }) { board ->
+                    val isActive = board.id == activeBoardId
+                    Card(
+                        onClick = { onSelectBoard(board.id) },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (isActive) {
+                                MaterialTheme.colorScheme.surfaceContainer
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerLow
+                            }
+                        ),
+                        border = BorderStroke(
+                            width = if (isActive) 1.5.dp else 1.dp,
+                            color = if (isActive) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color(0xFF0E0E11),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                modifier = Modifier.size(52.dp)
+                            ) {
+                                val thumb = board.items.firstOrNull()
+                                if (thumb != null) {
+                                    AsyncImage(
+                                        model = File(thumb.filePath),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Dashboard,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = board.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${board.items.size} ${strings.boardImagesWord} · ${board.notes.size} ${strings.boardNotesWord}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    nameInput = board.name
+                                    renamingBoard = board
+                                }
+                            ) {
+                                Icon(Icons.Rounded.Edit, contentDescription = strings.boardRenameTitle)
+                            }
+
+                            if (boards.size > 1) {
+                                IconButton(onClick = { onDeleteBoard(board.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BoardNoteEditorDialog(
+    initialNote: BoardNoteItem?,
+    onDismiss: () -> Unit,
+    onSave: (
+        text: String,
+        colorHex: String,
+        fontSizeSp: Float,
+        textAlign: String,
+        isBold: Boolean,
+        isItalic: Boolean,
+        textColorHex: String
+    ) -> Unit
+) {
+    var text by remember(initialNote) { mutableStateOf(initialNote?.text ?: "") }
+    var colorHex by remember(initialNote) {
+        mutableStateOf(initialNote?.colorHex ?: "#25272F")
+    }
+    var fontSizeSp by remember(initialNote) { mutableFloatStateOf(initialNote?.fontSizeSp ?: 14f) }
+    var textAlign by remember(initialNote) { mutableStateOf(initialNote?.textAlign ?: "START") }
+    var isBold by remember(initialNote) { mutableStateOf(initialNote?.isBold ?: false) }
+    var isItalic by remember(initialNote) { mutableStateOf(initialNote?.isItalic ?: false) }
+    var textColorHex by remember(initialNote) {
+        mutableStateOf(initialNote?.textColorHex ?: "#FFFFFF")
+    }
+
+    val strings = LocalStudioStrings.current
+    val previewBg = colorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surfaceContainer
+    val previewFg = textColorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.onSurface
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initialNote == null) strings.boardNewNoteTitle else strings.boardEditNoteTitle) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = previewBg,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = text.ifBlank { strings.boardNotePreviewHint },
+                        color = previewFg.copy(alpha = if (text.isBlank()) 0.55f else 1f),
+                        fontSize = fontSizeSp.sp,
+                        fontWeight = if (isBold) FontWeight.Bold else FontWeight.Normal,
+                        fontStyle = if (isItalic) FontStyle.Italic else FontStyle.Normal,
+                        textAlign = when (textAlign) {
+                            "CENTER" -> TextAlign.Center
+                            "END" -> TextAlign.End
+                            else -> TextAlign.Start
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    )
+                }
+
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { if (it.length <= 240) text = it },
+                    label = { Text(strings.boardNoteTextLabel) },
+                    placeholder = { Text(strings.boardNoteTextPlaceholder) },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = strings.boardNoteSizeLabel,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${fontSizeSp.roundToInt()} sp",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = fontSizeSp,
+                        onValueChange = { fontSizeSp = it },
+                        valueRange = 11f..28f,
+                        steps = 16
+                    )
+                }
+
+                Text(
+                    text = strings.boardNoteStyleAlignLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { isBold = !isBold },
+                        colors = if (isBold) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        }
+                    ) {
+                        Icon(Icons.Rounded.FormatBold, contentDescription = "Negrita")
+                    }
+                    IconButton(
+                        onClick = { isItalic = !isItalic },
+                        colors = if (isItalic) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        }
+                    ) {
+                        Icon(Icons.Rounded.FormatItalic, contentDescription = "Cursiva")
+                    }
+                    Spacer(Modifier.width(4.dp))
+                    IconButton(
+                        onClick = { textAlign = "START" },
+                        colors = if (textAlign == "START") {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.FormatAlignLeft, contentDescription = "Alinear izquierda")
+                    }
+                    IconButton(
+                        onClick = { textAlign = "CENTER" },
+                        colors = if (textAlign == "CENTER") {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        }
+                    ) {
+                        Icon(Icons.Rounded.FormatAlignCenter, contentDescription = "Centrar")
+                    }
+                    IconButton(
+                        onClick = { textAlign = "END" },
+                        colors = if (textAlign == "END") {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.FormatAlignRight, contentDescription = "Alinear derecha")
+                    }
+                }
+
+                Text(
+                    text = strings.boardNoteTextColorLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    BoardNoteSwatches.textSwatches.forEach { hex ->
+                        val ink = hex.toComposeColorOrNull() ?: Color.White
+                        val selected = hex.equals(textColorHex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(ink)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                )
+                                .clickable { textColorHex = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = ink.contrastingTextColor(),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Text(
+                    text = strings.boardNoteBgColorLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    BoardNoteSwatches.swatches.forEach { hex ->
+                        val bg = hex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surfaceContainer
+                        val selected = hex.equals(colorHex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                )
+                                .clickable { colorHex = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = bg.contrastingTextColor(),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (text.isNotBlank()) {
+                        onSave(text, colorHex, fontSizeSp, textAlign, isBold, isItalic, textColorHex)
+                    }
+                },
+                enabled = text.isNotBlank()
+            ) {
+                Text(strings.saveBtn)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelBtn)
+            }
+        }
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BoardGroupDialog(
+    initialGroup: BoardGroupFrame?,
+    selectedCount: Int,
+    onDismiss: () -> Unit,
+    onConfirm: (title: String, colorHex: String) -> Unit
+) {
+    val strings = LocalStudioStrings.current
+    var title by remember(initialGroup) {
+        mutableStateOf(initialGroup?.title ?: strings.boardDefaultGroupName)
+    }
+    var colorHex by remember(initialGroup) {
+        mutableStateOf(initialGroup?.colorHex ?: "#25272F")
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                if (initialGroup == null) {
+                    "${strings.boardGroupTitlePrefix} ($selectedCount)"
+                } else {
+                    strings.boardEditGroupTitle
+                }
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { if (it.length <= 36) title = it },
+                    label = { Text(strings.boardGroupTitleLabel) },
+                    placeholder = { Text(strings.boardGroupTitlePlaceholder) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                )
+                Text(
+                    text = strings.boardGroupColorLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    BoardGroupSwatches.swatches.forEach { hex ->
+                        val bg = hex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surfaceContainer
+                        val selected = hex.equals(colorHex, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(bg)
+                                .border(
+                                    width = if (selected) 2.dp else 1.dp,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = CircleShape
+                                )
+                                .clickable { colorHex = hex },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = bg.contrastingTextColor(),
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val clean = title.trim().ifEmpty { strings.boardDefaultGroupName }
+                    onConfirm(clean, colorHex)
+                }
+            ) {
+                Text(if (initialGroup == null) strings.boardGroupBtn else strings.saveBtn)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancelBtn)
+            }
+        }
+    )
+}
+
+@Composable
+fun BoardFullscreenDialog(
+    visible: Boolean,
+    item: BoardImageItem?,
+    grayscaleFilter: ColorFilter?,
+    showBlurToggle: Boolean = true,
+    onDismiss: () -> Unit,
+    onToggleMirror: () -> Unit,
+    onRotate: () -> Unit,
+    onToggleGrayscale: () -> Unit,
+    onCyclePixelDim: () -> Unit,
+    onToggleBlur: () -> Unit = {},
+    onExportPixelPng: () -> Unit,
+    onExportBlurPng: () -> Unit = {}
+) {
+    val strings = LocalStudioStrings.current
+    val activeId = item?.id.orEmpty()
+    var zoom by remember(activeId) { mutableFloatStateOf(1f) }
+    var panX by remember(activeId) { mutableFloatStateOf(0f) }
+    var panY by remember(activeId) { mutableFloatStateOf(0f) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+
+    StudioOverlayPortal(
+        key = "board_fullscreen",
+        visible = visible && item != null,
+        onDismiss = onDismiss
+    ) {
+        val currentItem = item ?: return@StudioOverlayPortal
+        BackHandler { onDismiss() }
+
+        val isPix = currentItem.pixelDim in 2..24
+        val isBlurred = showBlurToggle && currentItem.blurRadius > 0.5f
+
+        val initialPixel = remember(currentItem.filePath, currentItem.pixelDim) {
+            if (isPix) {
+                PixelatedImageHelper.getCachedPixelatedFromFile(currentItem.filePath, currentItem.pixelDim)
+                    ?.let { it.bitmap.asImageBitmap() to it.aspectRatio }
+            } else {
+                null
+            }
+        }
+        val pixelBitmap by produceState<Pair<ImageBitmap, Float>?>(
+            initialValue = initialPixel,
+            currentItem.filePath,
+            currentItem.pixelDim
+        ) {
+            value = if (currentItem.pixelDim in 2..24) {
+                PixelatedImageHelper.loadPixelatedFromFile(currentItem.filePath, currentItem.pixelDim)
+                    ?.let { it.bitmap.asImageBitmap() to it.aspectRatio }
+            } else {
+                null
+            }
+        }
+
+        val initialBlur = remember(currentItem.filePath, currentItem.blurRadius, isBlurred) {
+            if (isBlurred) {
+                PixelatedImageHelper.getCachedBlurredFromFile(currentItem.filePath, currentItem.blurRadius)
+                    ?.asImageBitmap()
+            } else {
+                null
+            }
+        }
+        val blurBitmap by produceState<ImageBitmap?>(
+            initialValue = initialBlur,
+            currentItem.filePath,
+            currentItem.blurRadius,
+            isBlurred
+        ) {
+            value = if (isBlurred) {
+                PixelatedImageHelper.loadBlurredFromFile(currentItem.filePath, currentItem.blurRadius)
+                    ?.asImageBitmap()
+            } else {
+                null
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070709))
+                .onSizeChanged { containerSize = it }
+                .pointerInput(currentItem.id) {
+                    detectTapGestures(
+                        onDoubleTap = {
+                            zoom = 1f
+                            panX = 0f
+                            panY = 0f
+                        }
+                    )
+                }
+                .pointerInput(currentItem.id) {
+                    detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                        val nextZoom = (zoom * gestureZoom).coerceIn(1f, 5f)
+                        if (nextZoom > 1f) {
+                            val factor = if (zoom > 0f) nextZoom / zoom else 1f
+                            val c = Offset(
+                                centroid.x - containerSize.width / 2f,
+                                centroid.y - containerSize.height / 2f
+                            )
+                            panX = c.x - (c.x - panX) * factor + pan.x
+                            panY = c.y - (c.y - panY) * factor + pan.y
+                        } else {
+                            panX = 0f
+                            panY = 0f
+                        }
+                        zoom = nextZoom
+                    }
+                }
+        ) {
+            val isSwapped = (currentItem.rotationDeg.roundToInt() / 90) % 2 != 0
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
+            ) {
+                val targetW = if (isSwapped) maxHeight else maxWidth
+                val targetH = if (isSwapped) maxWidth else maxHeight
+
+                val pxData = pixelBitmap
+                val blData = blurBitmap
+                if (isPix) {
+                    if (pxData != null) {
+                        val (bmp, aspect) = pxData
+                        val containerRatio = if (targetH.value > 0f) targetW.value / targetH.value else 1f
+                        val drawW = if (containerRatio > aspect) targetH * aspect else targetW
+                        val drawH = if (containerRatio > aspect) targetH else targetW / aspect
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = strings.cardsFullscreenDesc,
+                            contentScale = ContentScale.FillBounds,
+                            filterQuality = FilterQuality.None,
+                            colorFilter = grayscaleFilter,
+                            modifier = Modifier
+                                .requiredSize(width = drawW, height = drawH)
+                                .graphicsLayer {
+                                    translationX = panX
+                                    translationY = panY
+                                    scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                    scaleY = zoom
+                                    rotationZ = currentItem.rotationDeg
+                                }
+                        )
+                    } else {
+                        Box(modifier = Modifier.requiredSize(width = targetW, height = targetH).background(Color(0xFF070709)))
+                    }
+                } else if (isBlurred) {
+                    if (blData != null) {
+                        Image(
+                            bitmap = blData,
+                            contentDescription = strings.cardsFullscreenDesc,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = grayscaleFilter,
+                            modifier = Modifier
+                                .requiredSize(width = targetW, height = targetH)
+                                .graphicsLayer {
+                                    translationX = panX
+                                    translationY = panY
+                                    scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                    scaleY = zoom
+                                    rotationZ = currentItem.rotationDeg
+                                }
+                        )
+                    } else {
+                        Box(modifier = Modifier.requiredSize(width = targetW, height = targetH).background(Color(0xFF070709)))
+                    }
+                } else {
+                    AsyncImage(
+                        model = File(currentItem.filePath),
+                        contentDescription = strings.cardsFullscreenDesc,
+                        contentScale = ContentScale.Fit,
+                        colorFilter = grayscaleFilter,
+                        modifier = Modifier
+                            .requiredSize(width = targetW, height = targetH)
+                            .graphicsLayer {
+                                translationX = panX
+                                translationY = panY
+                                scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                scaleY = zoom
+                                rotationZ = currentItem.rotationDeg
+                            }
+                    )
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                    modifier = Modifier.align(Alignment.TopEnd)
+                ) {
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn, tint = Color.White)
+                    }
+                }
+
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = onToggleMirror) {
+                            Icon(
+                                imageVector = Icons.Rounded.Flip,
+                                contentDescription = strings.cardsMirrorDesc,
+                                tint = if (currentItem.isMirrored) MaterialTheme.colorScheme.primary else Color.White
+                            )
+                        }
+                        IconButton(onClick = onRotate) {
+                            Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = strings.cardsRotateDesc, tint = Color.White)
+                        }
+                        IconButton(onClick = onToggleGrayscale) {
+                            Icon(
+                                imageVector = Icons.Rounded.Contrast,
+                                contentDescription = strings.cardsGrayscaleDesc,
+                                tint = if (currentItem.isGrayscale) MaterialTheme.colorScheme.primary else Color.White
+                            )
+                        }
+                        Surface(
+                            onClick = onCyclePixelDim,
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isPix) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridOn,
+                                    contentDescription = strings.cardsPixelationDesc,
+                                    tint = if (isPix) MaterialTheme.colorScheme.primary else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                if (isPix) {
+                                    Text(
+                                        text = "${currentItem.pixelDim}×${currentItem.pixelDim}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                        if (isPix) {
+                            IconButton(onClick = onExportPixelPng) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = strings.exportPixelPngDesc,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        if (showBlurToggle) {
+                            IconButton(onClick = onToggleBlur) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BlurOn,
+                                    contentDescription = strings.blurChipLabel,
+                                    tint = if (isBlurred) MaterialTheme.colorScheme.primary else Color.White
+                                )
+                            }
+                            if (isBlurred) {
+                                IconButton(onClick = onExportBlurPng) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = strings.exportBlurPngDesc,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
