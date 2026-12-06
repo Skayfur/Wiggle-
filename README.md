@@ -1,5 +1,5 @@
 Wiggle*
-Wiggle* is a visual studio and reference space built for artists, illustrators, and designers on Android. It brings your images, notebooks, timed practice sessions, and typographic compositions together in a single clean, customizable app.
+Is a visual studio and reference space built for artists, illustrators, and designers on Android. It brings your images, notebooks, timed practice sessions, and typographic compositions together in a single clean, customizable app.
 
 Status: Beta Version — Thanks for testing! If you find any bugs or have suggestions, you can open an Issue in this repository.
 
