@@ -5,8 +5,11 @@ import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -51,7 +55,9 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Slideshow
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.TextFields
@@ -71,14 +77,19 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,16 +100,27 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.delay
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
+import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.LocalStudioStrings
+import com.example.model.BoardWorkspace
 import com.example.model.ImportedFontItem
+import com.example.model.ReferenceStackWorkspace
+import com.example.model.TextCardFormatPreset
 import com.example.model.TextCardItem
+import com.example.model.TextLibraryWorkspace
+import com.example.ui.components.AspectPreservingTextCard
 import com.example.ui.components.CollageSlotPickerDialog
 import com.example.ui.components.StudioOverlayPortal
 import com.example.ui.components.StyledTextCardContent
 import com.example.ui.components.TextCardEditorSheet
 import com.example.ui.components.TextCardPngExporter
+import com.example.ui.components.TextLibrarySheet
+import kotlin.math.abs
 import kotlinx.coroutines.launch
 
 private enum class TextoViewMode {
@@ -113,6 +135,15 @@ fun TextoScreen(
     presentationSlides: List<TextCardItem> = emptyList(),
     importedFonts: List<ImportedFontItem>,
     collageCardIds: List<String>,
+    libraries: List<TextLibraryWorkspace> = emptyList(),
+    activeLibrary: TextLibraryWorkspace = TextLibraryWorkspace(id = "txtlib_default", name = "Principal", updatedAtMillis = 0L),
+    referenceStacks: List<ReferenceStackWorkspace> = emptyList(),
+    boards: List<BoardWorkspace> = emptyList(),
+    enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
+    onSelectLibrary: (String) -> Unit = {},
+    onCreateLibrary: (String) -> Unit = {},
+    onRenameLibrary: (String, String) -> Unit = { _, _ -> },
+    onDeleteLibrary: (String) -> Unit = {},
     onAddCard: (TextCardItem) -> Unit,
     onUpdateCard: (TextCardItem) -> Unit,
     onDuplicateCard: (String) -> Unit,
@@ -124,12 +155,17 @@ fun TextoScreen(
     onDeleteSlide: (String) -> Unit = {},
     onMoveSlide: (String, Int) -> Unit = { _, _ -> },
     onApplySharedText: (Set<String>, String) -> Unit,
+    onAdjustCollageTextSizes: (Set<String>, Float) -> Unit = { _, _ -> },
+    onAdjustCollageShapeScales: (Set<String>, Float) -> Unit = { _, _ -> },
     onToggleCardInCollage: (String) -> Unit,
     onSetCollageSlotCard: (Int, String) -> Unit,
     onImportCustomFont: (Uri) -> Unit,
     onImportGoogleFont: suspend (String) -> Result<ImportedFontItem> = { Result.failure(UnsupportedOperationException()) },
     onDeleteCustomFont: (String) -> Unit,
     onImportBackgroundImage: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
+    onImportBackgroundFromFile: suspend (String) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
+    onImportTextCardsToBoard: (List<TextCardItem>) -> Unit = {},
+    onImportTextCardsToReferenceStack: (List<TextCardItem>) -> Unit = {},
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -144,6 +180,7 @@ fun TextoScreen(
     var showCreateSlideEditor by remember { mutableStateOf(false) }
     var showCollageFullscreen by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
+    var showLibrarySheet by remember { mutableStateOf(false) }
     var slotPickerTarget by remember { mutableStateOf<Int?>(null) }
     var sharedTextInput by remember { mutableStateOf("") }
     var pendingExportCard by remember { mutableStateOf<TextCardItem?>(null) }
@@ -206,12 +243,16 @@ fun TextoScreen(
             initialCard = null,
             importedFonts = importedFonts,
             cardAspectRatio = 1f,
+            enabledPixelDims = enabledPixelDims,
+            referenceStacks = referenceStacks,
+            boards = boards,
             onImportFontClick = {
                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
             },
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteCustomFont,
             onImportBackgroundImage = onImportBackgroundImage,
+            onImportBackgroundFromFile = onImportBackgroundFromFile,
             onExportPng = { triggerExportPng(it) },
             onDismiss = { showCreateEditor = false },
             onSave = { draft ->
@@ -226,13 +267,17 @@ fun TextoScreen(
         TextCardEditorSheet(
             initialCard = target,
             importedFonts = importedFonts,
-            cardAspectRatio = 1f,
+            cardAspectRatio = target.aspectRatio,
+            enabledPixelDims = enabledPixelDims,
+            referenceStacks = referenceStacks,
+            boards = boards,
             onImportFontClick = {
                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
             },
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteCustomFont,
             onImportBackgroundImage = onImportBackgroundImage,
+            onImportBackgroundFromFile = onImportBackgroundFromFile,
             onExportPng = { triggerExportPng(it) },
             onDismiss = { editingTarget = null },
             onSave = { updated ->
@@ -247,12 +292,17 @@ fun TextoScreen(
             initialCard = null,
             importedFonts = importedFonts,
             cardAspectRatio = 16f / 9f,
+            allowFormatSelection = false,
+            enabledPixelDims = enabledPixelDims,
+            referenceStacks = referenceStacks,
+            boards = boards,
             onImportFontClick = {
                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
             },
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteCustomFont,
             onImportBackgroundImage = onImportBackgroundImage,
+            onImportBackgroundFromFile = onImportBackgroundFromFile,
             onExportPng = { triggerExportPng(it) },
             onDismiss = { showCreateSlideEditor = false },
             onSave = { draft ->
@@ -268,18 +318,38 @@ fun TextoScreen(
             initialCard = target,
             importedFonts = importedFonts,
             cardAspectRatio = 16f / 9f,
+            allowFormatSelection = false,
+            enabledPixelDims = enabledPixelDims,
+            referenceStacks = referenceStacks,
+            boards = boards,
             onImportFontClick = {
                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
             },
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteCustomFont,
             onImportBackgroundImage = onImportBackgroundImage,
+            onImportBackgroundFromFile = onImportBackgroundFromFile,
             onExportPng = { triggerExportPng(it) },
             onDismiss = { editingSlide = null },
             onSave = { updated ->
                 onUpdateSlide(updated.copy(aspectRatio = 16f / 9f))
                 editingSlide = null
             }
+        )
+    }
+
+    if (showLibrarySheet && libraries.isNotEmpty()) {
+        TextLibrarySheet(
+            libraries = libraries,
+            activeLibrary = activeLibrary,
+            importedFonts = importedFonts,
+            onSelectLibrary = onSelectLibrary,
+            onCreateLibrary = onCreateLibrary,
+            onRenameLibrary = onRenameLibrary,
+            onDeleteLibrary = onDeleteLibrary,
+            onSendToCards = { onImportTextCardsToReferenceStack(activeLibrary.cards) },
+            onSendToBoard = { onImportTextCardsToBoard(activeLibrary.cards) },
+            onDismiss = { showLibrarySheet = false }
         )
     }
 
@@ -316,9 +386,7 @@ fun TextoScreen(
     }
 
     BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+        modifier = modifier.fillMaxSize()
     ) {
         val horizontalPad = if (maxWidth < 360.dp) 12.dp else 16.dp
         val verticalPad = if (maxHeight < 580.dp) 8.dp else 12.dp
@@ -337,19 +405,27 @@ fun TextoScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
+                ) {
                     Text(
                         text = strings.textStudioTitle,
-                        style = MaterialTheme.typography.headlineSmall
+                        style = MaterialTheme.typography.headlineSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = if (viewMode == TextoViewMode.PRESENTATION) {
-                            "${presentationSlides.size}"
+                            "${activeLibrary.name} · ${presentationSlides.size}"
                         } else {
-                            "${cards.size}"
+                            "${activeLibrary.name} · ${cards.size}"
                         },
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -357,6 +433,21 @@ fun TextoScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    if (libraries.isNotEmpty()) {
+                        FilledTonalIconButton(
+                            onClick = { showLibrarySheet = true },
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("text_library_button")
+                        ) {
+                            Icon(
+                                Icons.Rounded.Layers,
+                                contentDescription = strings.textLibraryTitle,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
                     if (viewMode == TextoViewMode.PRESENTATION && presentationSlides.isNotEmpty()) {
                         FilledTonalIconButton(
                             onClick = { showSlideshow = true },
@@ -575,18 +666,43 @@ fun TextoScreen(
                 }
             } else if (viewMode == TextoViewMode.CARDS) {
                 val gridState = rememberLazyGridState()
-                var orderedCards by remember { mutableStateOf(cards) }
+                var draggingOrder by remember(cards) { mutableStateOf<List<TextCardItem>?>(null) }
                 var draggingCardId by remember { mutableStateOf<String?>(null) }
                 var dragOffset by remember { mutableStateOf(Offset.Zero) }
+                var lastPointerY by remember { mutableFloatStateOf(0f) }
+                var lastSwapUptimeMs by remember { mutableLongStateOf(0L) }
+                var pendingSourceOffset by remember { mutableStateOf<IntOffset?>(null) }
 
-                LaunchedEffect(cards, draggingCardId) {
-                    if (draggingCardId == null) {
-                        orderedCards = cards
+                val displayedCards = draggingOrder ?: cards
+                val latestCards by rememberUpdatedState(cards)
+                val latestDraggingOrder by rememberUpdatedState(draggingOrder)
+                val latestOnReorder by rememberUpdatedState(onReorderCards)
+
+                LaunchedEffect(draggingCardId) {
+                    while (draggingCardId != null) {
+                        val viewportHeight = gridState.layoutInfo.viewportSize.height.toFloat()
+                        if (viewportHeight > 0f) {
+                            val edgeThreshold = (viewportHeight * 0.14f).coerceIn(72f, 160f)
+                            val scrollDelta = when {
+                                lastPointerY < edgeThreshold ->
+                                    -((edgeThreshold - lastPointerY) / edgeThreshold * 18f).coerceAtLeast(4f)
+                                lastPointerY > viewportHeight - edgeThreshold ->
+                                    (((lastPointerY - (viewportHeight - edgeThreshold)) / edgeThreshold) * 18f).coerceAtLeast(4f)
+                                else -> 0f
+                            }
+                            if (scrollDelta != 0f) {
+                                val scrolled = gridState.scrollBy(scrollDelta)
+                                if (scrolled != 0f) {
+                                    dragOffset += Offset(0f, scrolled)
+                                }
+                            }
+                        }
+                        delay(16L)
                     }
                 }
 
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (orderedCards.size > 1) {
+                    if (displayedCards.size > 1) {
                         Text(
                             text = strings.dragReorderHint,
                             style = MaterialTheme.typography.labelSmall,
@@ -599,7 +715,7 @@ fun TextoScreen(
                         columns = GridCells.Adaptive(minSize = 152.dp),
                         modifier = Modifier
                             .fillMaxSize()
-                            .pointerInput(orderedCards.map { it.id }) {
+                            .pointerInput(Unit) {
                                 detectDragGesturesAfterLongPress(
                                     onDragStart = { startOffset ->
                                         val hit = gridState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
@@ -607,34 +723,56 @@ fun TextoScreen(
                                                 startOffset.y.toInt() in info.offset.y..(info.offset.y + info.size.height)
                                         }
                                         val id = hit?.key as? String
-                                        if (id != null) {
+                                        if (id != null && latestCards.size > 1) {
+                                            draggingOrder = latestCards
                                             draggingCardId = id
                                             dragOffset = Offset.Zero
+                                            lastPointerY = startOffset.y
+                                            lastSwapUptimeMs = 0L
+                                            pendingSourceOffset = null
                                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                                         }
                                     },
                                     onDrag = { change, dragAmount ->
                                         val activeId = draggingCardId ?: return@detectDragGesturesAfterLongPress
                                         change.consume()
+                                        lastPointerY = change.position.y
                                         dragOffset += dragAmount
+                                        val currentOrder = latestDraggingOrder ?: latestCards
                                         val visible = gridState.layoutInfo.visibleItemsInfo
                                         val draggedInfo = visible.firstOrNull { it.key == activeId } ?: return@detectDragGesturesAfterLongPress
-                                        val centerX = draggedInfo.offset.x + dragOffset.x + draggedInfo.size.width * 0.5f
-                                        val centerY = draggedInfo.offset.y + dragOffset.y + draggedInfo.size.height * 0.5f
+
+                                        val lockedOffset = pendingSourceOffset
+                                        if (lockedOffset != null) {
+                                            if (draggedInfo.offset == lockedOffset) {
+                                                return@detectDragGesturesAfterLongPress
+                                            }
+                                            pendingSourceOffset = null
+                                        }
+                                        if (change.uptimeMillis - lastSwapUptimeMs < 210L) {
+                                            return@detectDragGesturesAfterLongPress
+                                        }
+
+                                        val pointerX = change.position.x
+                                        val pointerY = change.position.y
                                         val targetInfo = visible.firstOrNull { candidate ->
+                                            val insetX = candidate.size.width * 0.14f
+                                            val insetY = candidate.size.height * 0.14f
                                             candidate.key != activeId &&
-                                                centerX in candidate.offset.x.toFloat()..(candidate.offset.x + candidate.size.width).toFloat() &&
-                                                centerY in candidate.offset.y.toFloat()..(candidate.offset.y + candidate.size.height).toFloat()
+                                                pointerX in (candidate.offset.x + insetX)..(candidate.offset.x + candidate.size.width - insetX) &&
+                                                pointerY in (candidate.offset.y + insetY)..(candidate.offset.y + candidate.size.height - insetY)
                                         }
                                         if (targetInfo != null) {
-                                            val fromIdx = orderedCards.indexOfFirst { it.id == activeId }
+                                            val fromIdx = currentOrder.indexOfFirst { it.id == activeId }
                                             val targetId = targetInfo.key as? String
-                                            val toIdx = orderedCards.indexOfFirst { it.id == targetId }
+                                            val toIdx = currentOrder.indexOfFirst { it.id == targetId }
                                             if (fromIdx >= 0 && toIdx >= 0 && fromIdx != toIdx) {
-                                                val mutable = orderedCards.toMutableList()
+                                                val mutable = currentOrder.toMutableList()
                                                 val moved = mutable.removeAt(fromIdx)
                                                 mutable.add(toIdx, moved)
-                                                orderedCards = mutable
+                                                draggingOrder = mutable
+                                                pendingSourceOffset = draggedInfo.offset
+                                                lastSwapUptimeMs = change.uptimeMillis
                                                 dragOffset += Offset(
                                                     x = (draggedInfo.offset.x - targetInfo.offset.x).toFloat(),
                                                     y = (draggedInfo.offset.y - targetInfo.offset.y).toFloat()
@@ -644,15 +782,23 @@ fun TextoScreen(
                                     },
                                     onDragEnd = {
                                         if (draggingCardId != null) {
-                                            onReorderCards(orderedCards.map { it.id })
+                                            val finalOrder = latestDraggingOrder ?: latestCards
+                                            val changed = finalOrder.map { it.id } != latestCards.map { it.id }
+                                            if (changed) {
+                                                latestOnReorder(finalOrder.map { it.id })
+                                            } else {
+                                                draggingOrder = null
+                                            }
                                         }
                                         draggingCardId = null
                                         dragOffset = Offset.Zero
+                                        pendingSourceOffset = null
                                     },
                                     onDragCancel = {
                                         draggingCardId = null
                                         dragOffset = Offset.Zero
-                                        orderedCards = cards
+                                        draggingOrder = null
+                                        pendingSourceOffset = null
                                     }
                                 )
                             },
@@ -660,11 +806,23 @@ fun TextoScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         contentPadding = PaddingValues(bottom = 24.dp)
                     ) {
-                        items(orderedCards, key = { it.id }) { card ->
+                        items(displayedCards, key = { it.id }) { card ->
                             val isDragging = draggingCardId == card.id
                             val slotIdx = collageCardIds.indexOf(card.id)
                             Box(
                                 modifier = Modifier
+                                    .then(
+                                        if (isDragging) {
+                                            Modifier
+                                        } else {
+                                            Modifier.animateItem(
+                                                placementSpec = spring(
+                                                    dampingRatio = Spring.DampingRatioNoBouncy,
+                                                    stiffness = Spring.StiffnessMedium
+                                                )
+                                            )
+                                        }
+                                    )
                                     .zIndex(if (isDragging) 1f else 0f)
                                     .graphicsLayer {
                                         if (isDragging) {
@@ -726,6 +884,95 @@ fun TextoScreen(
                         }
                     }
 
+                    if (collageCards.isNotEmpty()) {
+                        val collageIdsSet = remember(collageCards) { collageCards.map { it.id }.toSet() }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = strings.collageTextSizeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 2.dp)
+                                    )
+                                    FilledTonalIconButton(
+                                        onClick = { onAdjustCollageTextSizes(collageIdsSet, -3f) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("collage_text_decrease")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Remove,
+                                            contentDescription = "${strings.collageTextSizeLabel} -",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    FilledTonalIconButton(
+                                        onClick = { onAdjustCollageTextSizes(collageIdsSet, 3f) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("collage_text_increase")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = "${strings.collageTextSizeLabel} +",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = strings.collageShapeSizeLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.padding(end = 2.dp)
+                                    )
+                                    FilledTonalIconButton(
+                                        onClick = { onAdjustCollageShapeScales(collageIdsSet, -0.10f) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("collage_shape_decrease")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Remove,
+                                            contentDescription = "${strings.collageShapeSizeLabel} -",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    FilledTonalIconButton(
+                                        onClick = { onAdjustCollageShapeScales(collageIdsSet, 0.10f) },
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("collage_shape_increase")
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Add,
+                                            contentDescription = "${strings.collageShapeSizeLabel} +",
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     Collage2x2Grid(
                         collageCards = collageCards,
                         importedFonts = importedFonts,
@@ -757,33 +1004,56 @@ private fun TextCardSquareTile(
 ) {
     val strings = LocalStudioStrings.current
     Card(
-        onClick = onEdit,
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(
             width = if (isDragging || isInCollage) 1.6.dp else 1.dp,
             color = if (isDragging || isInCollage) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-        )
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onEdit)
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Strict 1:1 Square Preview (clean, without font overlay)
+            // Aspect-preserving thumbnail inside square grid tile
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .clipToBounds()
             ) {
-                StyledTextCardContent(
+                AspectPreservingTextCard(
                     card = card,
                     importedFonts = importedFonts,
-                    scaleFactor = 0.68f
+                    scaleFactor = 0.68f,
+                    fillContainerBackground = false,
+                    modifier = Modifier.fillMaxSize()
                 )
+                if (abs(card.aspectRatio - 1f) > 0.05f) {
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.62f),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(6.dp)
+                    ) {
+                        Text(
+                            text = TextCardFormatPreset.fromAspectRatio(card.aspectRatio).ratioLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
 
             // Single compact icon action row with compact Collage slot toggle
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -795,7 +1065,7 @@ private fun TextCardSquareTile(
                     modifier = Modifier.testTag("toggle_collage_${card.id}")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -815,21 +1085,21 @@ private fun TextCardSquareTile(
                         }
                     }
                 }
-                IconButton(onClick = onExportPng, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onExportPng, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.Download,
                         contentDescription = strings.exportPng,
                         modifier = Modifier.size(17.dp)
                     )
                 }
-                IconButton(onClick = onDuplicate, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDuplicate, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.ContentCopy,
                         contentDescription = strings.duplicateLabel,
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(38.dp)) {
                     Icon(
                         Icons.Rounded.DeleteOutline,
                         contentDescription = strings.deleteBtn,
@@ -875,11 +1145,18 @@ private fun Collage2x2Grid(
                                 .weight(1f)
                                 .aspectRatio(1f)
                         ) {
-                            Box(modifier = Modifier.fillMaxSize()) {
-                                StyledTextCardContent(
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .clipToBounds()
+                            ) {
+                                AspectPreservingTextCard(
                                     card = card,
                                     importedFonts = importedFonts,
-                                    scaleFactor = 0.62f
+                                    scaleFactor = 0.62f,
+                                    fillContainerBackground = false,
+                                    modifier = Modifier.fillMaxSize()
                                 )
 
                                 if (onSwapSlotClick != null) {
@@ -957,7 +1234,6 @@ private fun PresentationSlideTile(
 ) {
     val strings = LocalStudioStrings.current
     Card(
-        onClick = onEdit,
         shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -968,6 +1244,8 @@ private fun PresentationSlideTile(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(16f / 9f)
+                    .clipToBounds()
+                    .clickable(onClick = onEdit)
             ) {
                 StyledTextCardContent(
                     card = slide.copy(aspectRatio = 16f / 9f),

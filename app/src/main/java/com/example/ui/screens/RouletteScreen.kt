@@ -59,6 +59,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -86,9 +87,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.Color
 import com.example.data.LocalStudioStrings
 import com.example.data.localizedLabel
 import com.example.model.ArtistWheel
+import com.example.model.RouletteShapeMode
 import com.example.model.UiState
 import com.example.model.toHexRgb
 import com.example.ui.components.RouletteWheelCanvas
@@ -104,6 +107,9 @@ fun RouletteScreen(
     lockedWordsByWheel: Map<String, Set<String>>,
     autoLockAfterSpin: Boolean,
     useAsteriskPointer: Boolean = true,
+    showDividers: Boolean = true,
+    wheelShape: RouletteShapeMode = RouletteShapeMode.WAVY,
+    syncedSliceColors: List<Color>? = null,
     onSelectWheel: (String) -> Unit,
     onSpinStarted: () -> Unit,
     onSpinCompleted: (ArtistWheel, String) -> Unit,
@@ -269,10 +275,16 @@ fun RouletteScreen(
             val activeWheel = remember(wheels, selectedWheelId) {
                 wheels.firstOrNull { it.id == selectedWheelId } ?: wheels.first()
             }
+            val effectivePaletteColors = remember(syncedSliceColors) {
+                syncedSliceColors?.takeIf { it.isNotEmpty() }
+            }
+            fun colorForWordIndex(index: Int): Color =
+                effectivePaletteColors?.let { it[index % it.size] } ?: activeWheel.colorForIndex(index)
+
             val lockedSet = lockedWordsByWheel[activeWheel.id].orEmpty()
-            val unlockedIndexedWords = remember(activeWheel, lockedSet) {
+            val unlockedIndexedWords = remember(activeWheel, lockedSet, effectivePaletteColors) {
                 activeWheel.words.mapIndexedNotNull { idx, word ->
-                    if (word in lockedSet) null else word to activeWheel.colorForIndex(idx)
+                    if (word in lockedSet) null else word to colorForWordIndex(idx)
                 }
             }
             val unlockedWords = remember(unlockedIndexedWords) { unlockedIndexedWords.map { it.first } }
@@ -293,7 +305,7 @@ fun RouletteScreen(
                         .padding(bottom = if (isCompactOrSquare) 12.dp else 18.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                // Compact header showing active deck & Mazos manager
+                // Header showing Ruleta title, active deck subtitle & circular icon actions
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -308,45 +320,48 @@ fun RouletteScreen(
                             .padding(end = 8.dp)
                     ) {
                         Text(
-                            text = activeWheel.title,
+                            text = strings.tabRoulette,
                             style = MaterialTheme.typography.headlineSmall,
                             color = MaterialTheme.colorScheme.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${activeWheel.categoryEnum.localizedLabel(strings)} · ${unlockedWords.size}/${activeWheel.words.size}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "${activeWheel.title} · ${unlockedWords.size}/${activeWheel.words.size}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        OutlinedButton(
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FilledTonalIconButton(
                             onClick = { showDecksSheet = true },
                             enabled = !isSpinning,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("open_decks_manager_button")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("open_decks_manager_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Layers,
                                 contentDescription = strings.decksBtn,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                        OutlinedButton(
+                        FilledTonalIconButton(
                             onClick = { onEditWheel(activeWheel) },
                             enabled = !isSpinning,
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("edit_active_wheel_button")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("edit_active_wheel_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Edit,
                                 contentDescription = strings.editWheelTitle,
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -411,6 +426,8 @@ fun RouletteScreen(
                         isSpinning = isSpinning,
                         spinTriggerCount = spinTriggerCount,
                         useAsteriskPointer = useAsteriskPointer,
+                        showDividers = showDividers,
+                        wheelShape = wheelShape,
                         onSpinRequested = {
                             if (!isSpinning && unlockedWords.isNotEmpty()) {
                                 spinTriggerCount++
@@ -471,7 +488,7 @@ fun RouletteScreen(
                 ) {
                     val prompt = lastWinningWord.orEmpty()
                     val winIdx = activeWheel.words.indexOf(prompt)
-                    val winAccent = if (winIdx >= 0) activeWheel.colorForIndex(winIdx) else MaterialTheme.colorScheme.primary
+                    val winAccent = if (winIdx >= 0) colorForWordIndex(winIdx) else MaterialTheme.colorScheme.primary
 
                     Card(
                         modifier = Modifier
@@ -714,7 +731,7 @@ fun RouletteScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             activeWheel.words.forEachIndexed { idx, word ->
-                                val chipColor = activeWheel.colorForIndex(idx)
+                                val chipColor = colorForWordIndex(idx)
                                 val isWinner = word == lastWinningWord
                                 val isLocked = word in lockedSet
                                 Surface(

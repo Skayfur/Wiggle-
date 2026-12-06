@@ -44,11 +44,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.audio.StudioSoundCue
 import com.example.audio.StudioSoundEngine
+import com.example.data.AppFontChoice
 import com.example.data.LocalStudioStrings
 import com.example.ui.viewmodel.TimerUiState
 import java.util.Locale
@@ -57,6 +59,7 @@ import java.util.Locale
 @Composable
 fun PracticeTimerSheet(
     state: TimerUiState,
+    timerFontFamily: FontFamily = AppFontChoice.RAPIDARROWS.fontFamily,
     onSelectDuration: (Int) -> Unit,
     onToggleRunning: () -> Unit,
     onAddMinute: () -> Unit,
@@ -179,6 +182,7 @@ fun PracticeTimerSheet(
                     Text(
                         text = if (state.isFinished) strings.timesUpLabel else timeText,
                         style = MaterialTheme.typography.displaySmall,
+                        fontFamily = if (state.isFinished) MaterialTheme.typography.displaySmall.fontFamily else timerFontFamily,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center

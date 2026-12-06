@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
@@ -63,6 +64,7 @@ import com.example.R
 import com.example.audio.StudioSoundCue
 import com.example.audio.StudioSoundEngine
 import com.example.data.LocalStudioStrings
+import com.example.model.RouletteShapeMode
 import com.example.model.WheelPalette
 import com.example.model.contrastingTextColor
 import kotlinx.coroutines.launch
@@ -72,6 +74,80 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.random.Random
 
+private fun buildWavyScallopWheelPath(
+    center: Offset,
+    baseRadius: Float,
+    rotationDeg: Float,
+    lobes: Int = 12,
+    waveAmplitudeFraction: Float = 0.056f,
+    steps: Int = 180
+): Path {
+    val path = Path()
+    val rotRad = rotationDeg * (PI / 180.0)
+    for (i in 0..steps) {
+        val theta = i * (2.0 * PI / steps)
+        val wave = cos(lobes * (theta - rotRad)).toFloat()
+        val r = baseRadius * (1f + waveAmplitudeFraction * wave)
+        val x = center.x + r * cos(theta).toFloat()
+        val y = center.y + r * sin(theta).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
+}
+
+private fun buildCircleWheelPath(center: Offset, radius: Float): Path {
+    return Path().apply {
+        addOval(
+            androidx.compose.ui.geometry.Rect(
+                left = center.x - radius,
+                top = center.y - radius,
+                right = center.x + radius,
+                bottom = center.y + radius
+            )
+        )
+    }
+}
+
+private fun buildPolygonWheelPath(
+    center: Offset,
+    radius: Float,
+    sides: Int,
+    rotationDeg: Float
+): Path {
+    val path = Path()
+    val rotRad = (rotationDeg - 90f) * (PI / 180.0)
+    for (i in 0 until sides) {
+        val angle = rotRad + i * (2.0 * PI / sides)
+        val x = center.x + radius * cos(angle).toFloat()
+        val y = center.y + radius * sin(angle).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
+}
+
+private fun buildStarWheelPath(
+    center: Offset,
+    outerRadius: Float,
+    innerRadius: Float,
+    points: Int,
+    rotationDeg: Float
+): Path {
+    val path = Path()
+    val rotRad = (rotationDeg - 90f) * (PI / 180.0)
+    val totalVertices = points * 2
+    for (i in 0 until totalVertices) {
+        val r = if (i % 2 == 0) outerRadius else innerRadius
+        val angle = rotRad + i * (PI / points)
+        val x = center.x + r * cos(angle).toFloat()
+        val y = center.y + r * sin(angle).toFloat()
+        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+    }
+    path.close()
+    return path
+}
+
 @Composable
 fun RouletteWheelCanvas(
     words: List<String>,
@@ -80,6 +156,8 @@ fun RouletteWheelCanvas(
     isSpinning: Boolean,
     spinTriggerCount: Int,
     useAsteriskPointer: Boolean = true,
+    showDividers: Boolean = true,
+    wheelShape: RouletteShapeMode = RouletteShapeMode.WAVY,
     onSpinRequested: () -> Unit,
     onSpinStarted: () -> Unit,
     onSpinFinished: (String) -> Unit,
@@ -213,54 +291,115 @@ fun RouletteWheelCanvas(
             ) {
                 val diameter = size.minDimension
                 val center = Offset(size.width / 2f, size.height / 2f)
-                val wheelRadius = diameter * 0.44f
+                val wheelRadius = diameter * 0.42f
+                val outerCrestRadius = when (wheelShape) {
+                    RouletteShapeMode.WAVY -> wheelRadius * 1.058f
+                    RouletteShapeMode.CIRCLE -> wheelRadius
+                    RouletteShapeMode.HEXAGON -> wheelRadius * 1.05f
+                    RouletteShapeMode.STAR -> wheelRadius * 1.07f
+                }
                 val n = safeWords.size
                 val sweep = 360f / n
 
-                // Minimalist hairline outer guide ring
-                drawCircle(
-                    color = hairlineColor.copy(alpha = 0.7f),
-                    radius = wheelRadius + 7.dp.toPx(),
-                    center = center,
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
-
-                val sliceTopLeft = Offset(center.x - wheelRadius, center.y - wheelRadius)
-                val sliceSize = Size(wheelRadius * 2f, wheelRadius * 2f)
-
-                for (i in 0 until n) {
-                    val sliceColor = resolvedColors[i]
-                    val startAngle = -90f + i * sweep + rotationAnim.value
-
-                    drawArc(
-                        color = sliceColor,
-                        startAngle = startAngle,
-                        sweepAngle = sweep,
-                        useCenter = true,
-                        topLeft = sliceTopLeft,
-                        size = sliceSize
+                val shapePath = when (wheelShape) {
+                    RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
+                        center = center,
+                        baseRadius = wheelRadius,
+                        rotationDeg = rotationAnim.value,
+                        lobes = 12,
+                        waveAmplitudeFraction = 0.056f
                     )
-
-                    // Crisp minimalist 1.5dp canvas-colored gap divider
-                    val rad = startAngle * (PI / 180.0)
-                    drawLine(
-                        color = canvasBg,
-                        start = center,
-                        end = Offset(
-                            x = center.x + (wheelRadius * cos(rad)).toFloat(),
-                            y = center.y + (wheelRadius * sin(rad)).toFloat()
-                        ),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = StrokeCap.Round
+                    RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
+                        center = center,
+                        radius = wheelRadius
+                    )
+                    RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
+                        center = center,
+                        radius = wheelRadius * 1.05f,
+                        sides = 6,
+                        rotationDeg = rotationAnim.value
+                    )
+                    RouletteShapeMode.STAR -> buildStarWheelPath(
+                        center = center,
+                        outerRadius = wheelRadius * 1.07f,
+                        innerRadius = wheelRadius * 0.84f,
+                        points = 12,
+                        rotationDeg = rotationAnim.value
+                    )
+                }
+                val hairlinePath = when (wheelShape) {
+                    RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
+                        center = center,
+                        baseRadius = wheelRadius + 7.dp.toPx(),
+                        rotationDeg = rotationAnim.value,
+                        lobes = 12,
+                        waveAmplitudeFraction = 0.050f
+                    )
+                    RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
+                        center = center,
+                        radius = wheelRadius + 7.dp.toPx()
+                    )
+                    RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
+                        center = center,
+                        radius = wheelRadius * 1.05f + 7.dp.toPx(),
+                        sides = 6,
+                        rotationDeg = rotationAnim.value
+                    )
+                    RouletteShapeMode.STAR -> buildStarWheelPath(
+                        center = center,
+                        outerRadius = wheelRadius * 1.07f + 7.dp.toPx(),
+                        innerRadius = wheelRadius * 0.84f + 7.dp.toPx(),
+                        points = 12,
+                        rotationDeg = rotationAnim.value
                     )
                 }
 
-                // Minimalist crisp outer rim border
-                drawCircle(
+                // Minimalist hairline outer guide ring
+                drawPath(
+                    path = hairlinePath,
+                    color = hairlineColor.copy(alpha = 0.65f),
+                    style = Stroke(width = 1.2.dp.toPx())
+                )
+
+                val overscanRadius = wheelRadius * 1.15f
+                val sliceTopLeft = Offset(center.x - overscanRadius, center.y - overscanRadius)
+                val sliceSize = Size(overscanRadius * 2f, overscanRadius * 2f)
+
+                clipPath(shapePath) {
+                    for (i in 0 until n) {
+                        val sliceColor = resolvedColors[i]
+                        val startAngle = -90f + i * sweep + rotationAnim.value
+
+                        drawArc(
+                            color = sliceColor,
+                            startAngle = startAngle,
+                            sweepAngle = sweep,
+                            useCenter = true,
+                            topLeft = sliceTopLeft,
+                            size = sliceSize
+                        )
+
+                        if (showDividers && n > 1) {
+                            val rad = startAngle * (PI / 180.0)
+                            drawLine(
+                                color = canvasBg,
+                                start = center,
+                                end = Offset(
+                                    x = center.x + (overscanRadius * cos(rad)).toFloat(),
+                                    y = center.y + (overscanRadius * sin(rad)).toFloat()
+                                ),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                }
+
+                // Crisp outer rim border
+                drawPath(
+                    path = shapePath,
                     color = canvasBg,
-                    radius = wheelRadius,
-                    center = center,
-                    style = Stroke(width = 2.5.dp.toPx())
+                    style = Stroke(width = 2.6.dp.toPx())
                 )
 
                 // Radial minimalist typography with luminance-aware contrast
@@ -270,20 +409,29 @@ fun RouletteWheelCanvas(
                     n <= 20 -> 9.5.sp.toPx()
                     else -> 8.sp.toPx()
                 }
-                val innerTextOffset = wheelRadius * 0.28f
-                val maxTextWidth = wheelRadius * 0.62f
+                val innerTextOffset = wheelRadius * 0.27f
+                val maxTextWidth = wheelRadius * 0.60f
 
                 for (i in 0 until n) {
                     val midAngleDeg = -90f + (i + 0.5f) * sweep + rotationAnim.value
+                    val normAngle = ((midAngleDeg % 360f) + 360f) % 360f
+                    val isLeftSide = normAngle in 90f..270f
                     val textColor = resolvedColors[i].contrastingTextColor()
                     val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = textColor.toArgb()
                         textSize = textSizePx
                         this.typeface = typeface
-                        textAlign = Paint.Align.LEFT
+                        textAlign = if (isLeftSide) Paint.Align.RIGHT else Paint.Align.LEFT
+                    }
+                    val rawWord = safeWords[i]
+                    val minScaledSize = textSizePx * 0.68f
+                    var measured = paint.measureText(rawWord)
+                    if (measured > maxTextWidth && measured > 0f) {
+                        val fitted = (textSizePx * (maxTextWidth / measured)).coerceIn(minScaledSize, textSizePx)
+                        paint.textSize = fitted
                     }
                     val ellipsized = TextUtils.ellipsize(
-                        safeWords[i],
+                        rawWord,
                         paint,
                         maxTextWidth,
                         TextUtils.TruncateAt.END
@@ -291,11 +439,12 @@ fun RouletteWheelCanvas(
 
                     drawContext.canvas.nativeCanvas.apply {
                         save()
-                        rotate(midAngleDeg, center.x, center.y)
+                        rotate(if (isLeftSide) midAngleDeg + 180f else midAngleDeg, center.x, center.y)
                         val baselineOffset = (paint.descent() + paint.ascent()) / 2f
+                        val drawX = if (isLeftSide) center.x - innerTextOffset else center.x + innerTextOffset
                         drawText(
                             ellipsized,
-                            center.x + innerTextOffset,
+                            drawX,
                             center.y - baselineOffset,
                             paint
                         )
@@ -304,10 +453,10 @@ fun RouletteWheelCanvas(
                 }
 
                 // Top pointer marker (Erica One asterisk or classic triangle)
-                val pivot = Offset(center.x, center.y - wheelRadius - 12.dp.toPx())
+                val pivot = Offset(center.x, center.y - outerCrestRadius - 12.dp.toPx())
                 if (useAsteriskPointer) {
                     val markerDiameter = 34.dp.toPx()
-                    val markerCy = center.y - wheelRadius - 2.dp.toPx()
+                    val markerCy = center.y - outerCrestRadius - 2.dp.toPx()
                     drawCenteredEricaAsterisk(
                         context = context,
                         cx = center.x,

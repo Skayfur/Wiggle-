@@ -4,6 +4,9 @@ import android.graphics.BitmapFactory
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
+import com.example.data.SavedAdaptivePaletteData
+import com.example.model.toComposeColorOrNull
+import com.example.model.toHexRgb
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -25,19 +28,43 @@ data class AdaptiveCardPalette(
 
 private val adaptivePaletteCache = ConcurrentHashMap<String, AdaptiveCardPalette>()
 
-fun getCachedAdaptiveCardPalette(filePath: String?): AdaptiveCardPalette? {
+fun AdaptiveCardPalette.toSavedData(): SavedAdaptivePaletteData = SavedAdaptivePaletteData(
+    primaryHex = primary.toHexRgb(),
+    primaryContainerHex = primaryContainer.toHexRgb(),
+    secondaryHex = secondary.toHexRgb(),
+    backgroundHex = background.toHexRgb(),
+    surfaceHex = surface.toHexRgb(),
+    cardHex = card.toHexRgb(),
+    cardElevatedHex = cardElevated.toHexRgb(),
+    borderHex = border.toHexRgb(),
+    isLight = isLight
+)
+
+fun SavedAdaptivePaletteData.toAdaptiveCardPalette(): AdaptiveCardPalette = AdaptiveCardPalette(
+    primary = primaryHex.toComposeColorOrNull() ?: Color(0xFFD99B38),
+    primaryContainer = primaryContainerHex.toComposeColorOrNull() ?: Color(0xFF24262F),
+    secondary = secondaryHex.toComposeColorOrNull() ?: Color(0xFFB4B6C0),
+    background = backgroundHex.toComposeColorOrNull() ?: Color(0xFF0E0F12),
+    surface = surfaceHex.toComposeColorOrNull() ?: Color(0xFF15161B),
+    card = cardHex.toComposeColorOrNull() ?: Color(0xFF1D1E25),
+    cardElevated = cardElevatedHex.toComposeColorOrNull() ?: Color(0xFF262831),
+    border = borderHex.toComposeColorOrNull() ?: Color(0xFF343642),
+    isLight = isLight
+)
+
+fun getCachedAdaptiveCardPalette(filePath: String?, lightMode: Boolean = false): AdaptiveCardPalette? {
     if (filePath.isNullOrBlank()) return null
     val file = File(filePath)
     if (!file.exists()) return null
-    return adaptivePaletteCache["$filePath|${file.lastModified()}"]
+    return adaptivePaletteCache["$filePath|${file.lastModified()}|$lightMode"]
 }
 
-suspend fun extractAdaptiveCardPalette(filePath: String?): AdaptiveCardPalette? = withContext(Dispatchers.IO) {
+suspend fun extractAdaptiveCardPalette(filePath: String?, lightMode: Boolean = false): AdaptiveCardPalette? = withContext(Dispatchers.IO) {
     if (filePath.isNullOrBlank()) return@withContext null
     val file = File(filePath)
     if (!file.exists()) return@withContext null
 
-    val cacheKey = "$filePath|${file.lastModified()}"
+    val cacheKey = "$filePath|${file.lastModified()}|$lightMode"
     adaptivePaletteCache[cacheKey]?.let { return@withContext it }
 
     try {
@@ -137,38 +164,139 @@ suspend fun extractAdaptiveCardPalette(filePath: String?): AdaptiveCardPalette? 
 
         val accentHsv = FloatArray(3)
         android.graphics.Color.colorToHSV(accentRaw.toArgb(), accentHsv)
-        accentHsv[1] = accentHsv[1].coerceIn(0.28f, 0.78f)
-        accentHsv[2] = accentHsv[2].coerceIn(0.74f, 0.94f)
-        val primary = Color(android.graphics.Color.HSVToColor(accentHsv))
 
-        val secHsv = floatArrayOf(accentHsv[0], (accentHsv[1] * 0.55f).coerceIn(0.12f, 0.5f), 0.78f)
-        val secondary = Color(android.graphics.Color.HSVToColor(secHsv))
+        val palette = if (lightMode) {
+            accentHsv[1] = accentHsv[1].coerceIn(0.38f, 0.85f)
+            accentHsv[2] = accentHsv[2].coerceIn(0.38f, 0.62f)
+            val primary = Color(android.graphics.Color.HSVToColor(accentHsv))
+            val secHsv = floatArrayOf(accentHsv[0], (accentHsv[1] * 0.55f).coerceIn(0.16f, 0.55f), 0.48f)
+            val secondary = Color(android.graphics.Color.HSVToColor(secHsv))
+            val lightTint = lerp(Color(0xFFF6F7FA), accentRaw, 0.10f)
+            val background = lerp(lightTint, avgColor, 0.08f)
+            val surface = lerp(Color(0xFFFFFFFF), accentRaw, 0.06f)
+            val card = lerp(Color(0xFFF0F1F6), accentRaw, 0.11f)
+            val cardElevated = lerp(Color(0xFFE7E9F1), accentRaw, 0.14f)
+            val border = lerp(Color(0xFFD0D3DF), primary, 0.28f)
+            val primaryContainer = lerp(Color(0xFFE9ECF6), primary, 0.22f)
+            AdaptiveCardPalette(
+                primary = primary,
+                primaryContainer = primaryContainer,
+                secondary = secondary,
+                background = background,
+                surface = surface,
+                card = card,
+                cardElevated = cardElevated,
+                border = border,
+                isLight = true
+            )
+        } else {
+            accentHsv[1] = accentHsv[1].coerceIn(0.28f, 0.78f)
+            accentHsv[2] = accentHsv[2].coerceIn(0.74f, 0.94f)
+            val primary = Color(android.graphics.Color.HSVToColor(accentHsv))
+            val secHsv = floatArrayOf(accentHsv[0], (accentHsv[1] * 0.55f).coerceIn(0.12f, 0.5f), 0.78f)
+            val secondary = Color(android.graphics.Color.HSVToColor(secHsv))
 
-        val darkBase = Color(0xFF0E0F12)
-        val background = lerp(darkBase, avgColor, 0.14f)
-        val surface = lerp(Color(0xFF15161B), avgColor, 0.18f)
-        val card = lerp(Color(0xFF1D1E25), avgColor, 0.22f)
-        val cardElevated = lerp(Color(0xFF262831), avgColor, 0.25f)
-        val border = lerp(Color(0xFF343642), primary, 0.24f)
-        val primaryContainer = lerp(Color(0xFF24262F), primary, 0.28f)
+            val darkBase = Color(0xFF0E0F12)
+            val background = lerp(darkBase, avgColor, 0.14f)
+            val surface = lerp(Color(0xFF15161B), avgColor, 0.18f)
+            val card = lerp(Color(0xFF1D1E25), avgColor, 0.22f)
+            val cardElevated = lerp(Color(0xFF262831), avgColor, 0.25f)
+            val border = lerp(Color(0xFF343642), primary, 0.24f)
+            val primaryContainer = lerp(Color(0xFF24262F), primary, 0.28f)
 
-        val palette = AdaptiveCardPalette(
-            primary = primary,
-            primaryContainer = primaryContainer,
-            secondary = secondary,
-            background = background,
-            surface = surface,
-            card = card,
-            cardElevated = cardElevated,
-            border = border,
-            isLight = false
-        )
-        if (adaptivePaletteCache.size > 64) {
+            AdaptiveCardPalette(
+                primary = primary,
+                primaryContainer = primaryContainer,
+                secondary = secondary,
+                background = background,
+                surface = surface,
+                card = card,
+                cardElevated = cardElevated,
+                border = border,
+                isLight = false
+            )
+        }
+        if (adaptivePaletteCache.size > 96) {
             adaptivePaletteCache.clear()
         }
         adaptivePaletteCache[cacheKey] = palette
         palette
     } catch (_: Exception) {
         null
+    }
+}
+
+private val rouletteColorsCache = ConcurrentHashMap<String, List<String>>()
+
+suspend fun extractTopCardRouletteColors(filePath: String?, count: Int = 12): List<String> = withContext(Dispatchers.IO) {
+    if (filePath.isNullOrBlank()) return@withContext emptyList()
+    val file = File(filePath)
+    if (!file.exists()) return@withContext emptyList()
+
+    val cacheKey = "$filePath|${file.lastModified()}|$count"
+    rouletteColorsCache[cacheKey]?.let { return@withContext it }
+
+    try {
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.absolutePath, opts)
+        val maxDim = max(opts.outWidth, opts.outHeight).coerceAtLeast(1)
+        val sample = (maxDim / 64).coerceAtLeast(1)
+        val loadOpts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = android.graphics.Bitmap.Config.RGB_565
+        }
+        val bmp = BitmapFactory.decodeFile(file.absolutePath, loadOpts) ?: return@withContext emptyList()
+        val w = bmp.width
+        val h = bmp.height
+        val pixels = IntArray(w * h)
+        bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+        bmp.recycle()
+
+        val bucketCounts = IntArray(24)
+        val bucketSatSum = FloatArray(24)
+        val bucketR = LongArray(24)
+        val bucketG = LongArray(24)
+        val bucketB = LongArray(24)
+        val hsv = FloatArray(3)
+
+        for (y in 0 until h step 2) {
+            val row = y * w
+            for (x in 0 until w step 2) {
+                val px = pixels[row + x]
+                android.graphics.Color.colorToHSV(px, hsv)
+                val bIdx = ((hsv[0] / 15f).toInt()).coerceIn(0, 23)
+                bucketCounts[bIdx]++
+                bucketSatSum[bIdx] += hsv[1]
+                bucketR[bIdx] += android.graphics.Color.red(px).toLong()
+                bucketG[bIdx] += android.graphics.Color.green(px).toLong()
+                bucketB[bIdx] += android.graphics.Color.blue(px).toLong()
+            }
+        }
+
+        val rankedBuckets = (0 until 24)
+            .filter { bucketCounts[it] > 0 }
+            .sortedByDescending { i ->
+                val cnt = bucketCounts[i]
+                val avgSat = bucketSatSum[i] / cnt
+                cnt.toFloat() * (0.45f + avgSat * 1.9f)
+            }
+            .take(count.coerceIn(4, 16))
+
+        val colors = rankedBuckets.map { i ->
+            val cnt = bucketCounts[i]
+            val c = Color(
+                red = (bucketR[i] / cnt).toInt() / 255f,
+                green = (bucketG[i] / cnt).toInt() / 255f,
+                blue = (bucketB[i] / cnt).toInt() / 255f
+            )
+            c.toHexRgb()
+        }
+        if (colors.isNotEmpty()) {
+            if (rouletteColorsCache.size > 64) rouletteColorsCache.clear()
+            rouletteColorsCache[cacheKey] = colors
+        }
+        colors
+    } catch (_: Exception) {
+        emptyList()
     }
 }

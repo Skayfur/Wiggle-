@@ -5,6 +5,8 @@
     <string name="tab_board">Board</string>
     <string name="tab_text">Texto</string>
     <string name="tab_color">Color</string>
+    <string name="tab_sketchbook">Bocetos</string>
+    <string name="tab_organizer">Carpetas</string>
     <string name="tab_settings">Ajustes</string>
     <string name="auth_title">Tu estudio creativo en un solo lugar</string>
     <string name="auth_subtitle">Gira ruletas minimalistas con colores por palabra, practica con tarjetas de referencia apilables y guarda tu progreso.</string>

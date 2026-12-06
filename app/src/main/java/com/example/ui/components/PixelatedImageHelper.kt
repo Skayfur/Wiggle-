@@ -14,6 +14,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.util.LruCache
 import androidx.core.graphics.scale
+import com.example.model.decodePixelGrid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -37,9 +38,9 @@ object PixelatedImageHelper {
     private val pixelCache = object : LruCache<String, PixelatedBitmapResult>(48) {}
     private val blurCache = object : LruCache<String, Bitmap>(24) {}
 
-    private fun pixelCacheKey(filePath: String, gridDim: Int): String {
+    private fun pixelCacheKey(filePath: String, cols: Int, rows: Int): String {
         val mod = runCatching { File(filePath).lastModified() }.getOrDefault(0L)
-        return "pix|$filePath|$gridDim|$mod"
+        return "pix|$filePath|${cols}x${rows}|$mod"
     }
 
     private fun blurCacheKey(filePath: String, radius: Float): String {
@@ -49,9 +50,9 @@ object PixelatedImageHelper {
     }
 
     fun getCachedPixelatedFromFile(filePath: String, gridDim: Int): PixelatedBitmapResult? {
-        if (filePath.isBlank() || gridDim < 2) return null
-        val safeDim = gridDim.coerceIn(2, 24)
-        val cached = pixelCache.get(pixelCacheKey(filePath, safeDim))
+        if (filePath.isBlank()) return null
+        val spec = decodePixelGrid(gridDim) ?: return null
+        val cached = pixelCache.get(pixelCacheKey(filePath, spec.cols, spec.rows))
         return cached?.takeIf { !it.bitmap.isRecycled }
     }
 
@@ -101,16 +102,28 @@ object PixelatedImageHelper {
         source: Bitmap,
         gridDim: Int
     ): PixelatedBitmapResult {
-        val safeDim = gridDim.coerceIn(2, 24)
+        val spec = decodePixelGrid(gridDim)
+        val cols = spec?.cols ?: gridDim.coerceIn(2, 24)
+        val rows = spec?.rows ?: gridDim.coerceIn(2, 24)
+        return buildPixelatedBitmapResult(source, cols, rows)
+    }
+
+    fun buildPixelatedBitmapResult(
+        source: Bitmap,
+        cols: Int,
+        rows: Int
+    ): PixelatedBitmapResult {
+        val safeCols = cols.coerceIn(2, 24)
+        val safeRows = rows.coerceIn(2, 24)
         val aspect = if (source.height > 0) {
             (source.width.toFloat() / source.height.toFloat()).coerceIn(0.25f, 4f)
         } else {
             1f
         }
-        val gridBitmap = source.scale(safeDim, safeDim, filter = true)
-        val total = safeDim * safeDim
+        val gridBitmap = source.scale(safeCols, safeRows, filter = true)
+        val total = safeCols * safeRows
         val pixels = IntArray(total)
-        gridBitmap.getPixels(pixels, 0, safeDim, 0, 0, safeDim, safeDim)
+        gridBitmap.getPixels(pixels, 0, safeCols, 0, 0, safeCols, safeRows)
         val colors = if (total <= 30) {
             pixels.map { px -> String.format(Locale.US, "#%06X", px and 0x00FFFFFF) }
         } else {
@@ -141,14 +154,14 @@ object PixelatedImageHelper {
         filePath: String,
         gridDim: Int
     ): PixelatedBitmapResult? = withContext(Dispatchers.IO) {
-        if (filePath.isBlank() || gridDim < 2) return@withContext null
-        val safeDim = gridDim.coerceIn(2, 24)
-        val key = pixelCacheKey(filePath, safeDim)
+        if (filePath.isBlank()) return@withContext null
+        val spec = decodePixelGrid(gridDim) ?: return@withContext null
+        val key = pixelCacheKey(filePath, spec.cols, spec.rows)
         pixelCache.get(key)?.takeIf { !it.bitmap.isRecycled }?.let { return@withContext it }
 
         val src = decodeSourceSampled(filePath, maxSize = 420) ?: return@withContext null
         try {
-            val result = buildPixelatedBitmapResult(src, safeDim)
+            val result = buildPixelatedBitmapResult(src, spec.cols, spec.rows)
             pixelCache.put(key, result)
             result
         } finally {
@@ -289,22 +302,24 @@ object PixelatedImageHelper {
         maxOutputDim: Int = 1080
     ): Bitmap? {
         val src = decodeSourceSampled(sourceFilePath, maxSize = 720) ?: return null
-        val safeDim = gridDim.coerceIn(2, 24)
+        val spec = decodePixelGrid(gridDim)
+        val safeCols = spec?.cols ?: gridDim.coerceIn(2, 24)
+        val safeRows = spec?.rows ?: gridDim.coerceIn(2, 24)
         val aspect = if (src.height > 0) {
             (src.width.toFloat() / src.height.toFloat()).coerceIn(0.2f, 5f)
         } else {
             1f
         }
         val grid = try {
-            src.scale(safeDim, safeDim, filter = true)
+            src.scale(safeCols, safeRows, filter = true)
         } finally {
             src.recycle()
         }
         return try {
             val (outW, outH) = if (aspect >= 1f) {
-                maxOutputDim to (maxOutputDim / aspect).roundToInt().coerceAtLeast(safeDim)
+                maxOutputDim to (maxOutputDim / aspect).roundToInt().coerceAtLeast(safeRows)
             } else {
-                (maxOutputDim * aspect).roundToInt().coerceAtLeast(safeDim) to maxOutputDim
+                (maxOutputDim * aspect).roundToInt().coerceAtLeast(safeCols) to maxOutputDim
             }
             val output = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(output)
@@ -313,7 +328,7 @@ object PixelatedImageHelper {
                 isAntiAlias = false
                 isDither = false
             }
-            val srcRect = Rect(0, 0, safeDim, safeDim)
+            val srcRect = Rect(0, 0, safeCols, safeRows)
             val dstRect = Rect(0, 0, outW, outH)
             canvas.drawColor(Color.BLACK)
             canvas.drawBitmap(grid, srcRect, dstRect, paint)
@@ -347,8 +362,10 @@ object PixelatedImageHelper {
             val bitmap = renderCrispPixelatedBitmap(sourceFilePath, gridDim)
                 ?: error("Could not read source image")
             try {
-                val safeDim = max(2, gridDim)
-                val fileName = "wiggle_pixel_${safeDim}x${safeDim}_${System.currentTimeMillis()}.png"
+                val spec = decodePixelGrid(gridDim)
+                val cols = spec?.cols ?: max(2, gridDim)
+                val rows = spec?.rows ?: max(2, gridDim)
+                val fileName = "wiggle_pixel_${cols}x${rows}_${System.currentTimeMillis()}.png"
                 writeBitmapPngDestination(context, bitmap, fileName, targetUri, successMessage)
             } finally {
                 bitmap.recycle()

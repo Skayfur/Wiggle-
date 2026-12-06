@@ -12,11 +12,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -35,6 +38,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
@@ -43,6 +47,8 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -71,7 +77,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -82,9 +90,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -95,13 +105,17 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -110,24 +124,36 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.LocalStudioStrings
 import com.example.model.BoardGroupFrame
 import com.example.model.BoardImageItem
 import com.example.model.BoardNoteItem
 import com.example.model.BoardWorkspace
 import com.example.model.contrastingTextColor
+import com.example.model.formatPixelGridLabel
+import com.example.model.isValidPixelGridCode
 import com.example.model.toComposeColorOrNull
 import com.example.ui.components.BoardFullscreenDialog
 import com.example.ui.components.BoardGroupDialog
 import com.example.ui.components.BoardLibrarySheet
 import com.example.ui.components.BoardNoteEditorDialog
+import com.example.ui.components.PinterestImportDialog
 import com.example.ui.components.PixelatedImageHelper
+import com.example.ui.viewmodel.BoardViewportState
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import java.io.File
 import kotlin.math.abs
@@ -136,6 +162,78 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+private const val MAX_BOARD_LAYOUT_PX = 2048f
+private const val MAX_BOARD_CONSTRAINT_PX = 16_384
+
+private fun safeBoardElementLayoutZoom(
+    boardZoom: Float,
+    maxDimDp: Float,
+    density: Float,
+    maxLayoutPx: Float = MAX_BOARD_LAYOUT_PX
+): Float {
+    val safeZoom = boardZoom.coerceAtLeast(0.01f)
+    val baseCap = minOf(safeZoom, 1f)
+    val dimPx = maxDimDp.coerceAtLeast(1f) * density
+    return if (dimPx * baseCap > maxLayoutPx) {
+        (maxLayoutPx / dimPx).coerceAtLeast(0.01f)
+    } else {
+        baseCap
+    }
+}
+
+/**
+ * Measures every board world child (groups, images, headers, notes) with strictly infinite
+ * constraints so Compose's LayoutNode never clamps oversized items to the screen viewport or
+ * applies automatic centering offset (`apparentToRealOffset`) during zoom.
+ */
+@Composable
+private fun UnboundedBoardWorldLayout(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        content = content,
+        modifier = modifier
+    ) { measurables, constraints ->
+        val unbounded = Constraints(
+            minWidth = 0,
+            maxWidth = Constraints.Infinity,
+            minHeight = 0,
+            maxHeight = Constraints.Infinity
+        )
+        val placeables = measurables.map { it.measure(unbounded) }
+        layout(
+            width = constraints.maxWidth.coerceAtLeast(0),
+            height = constraints.maxHeight.coerceAtLeast(0)
+        ) {
+            placeables.forEach { it.place(0, 0) }
+        }
+    }
+}
+
+private fun Modifier.unboundedFixedSizePx(widthPx: Int, heightPx: Int): Modifier = this.layout { measurable, _ ->
+    val w = widthPx.coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+    val h = heightPx.coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+    val placeable = measurable.measure(Constraints.fixed(w, h))
+    layout(w, h) { placeable.place(0, 0) }
+}
+
+private fun Modifier.unboundedFixedWidth(width: Dp): Modifier = this.layout { measurable, constraints ->
+    val w = width.roundToPx().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+    val placeable = measurable.measure(
+        constraints.copy(minWidth = w, maxWidth = w, minHeight = 0, maxHeight = Constraints.Infinity)
+    )
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
+
+private fun Modifier.unboundedMaxWidth(maxWidth: Dp): Modifier = this.layout { measurable, constraints ->
+    val maxW = maxWidth.roundToPx().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+    val placeable = measurable.measure(
+        constraints.copy(minWidth = 0, maxWidth = maxW, minHeight = 0, maxHeight = Constraints.Infinity)
+    )
+    layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+}
 
 private sealed interface BoardSelection {
     data class Image(val id: String) : BoardSelection
@@ -158,14 +256,12 @@ private data class SnapOutcome(
     val guideY: Float?
 )
 
-private sealed interface BoardCanvasElement {
-    val zIndex: Int
-    data class ImageElement(val item: BoardImageItem) : BoardCanvasElement {
-        override val zIndex: Int get() = item.zIndex
-    }
-    data class NoteElement(val note: BoardNoteItem) : BoardCanvasElement {
-        override val zIndex: Int get() = note.zIndex
-    }
+private class BoardPointerState {
+    var pressedCount: Int = 0
+    var prevPressedCount: Int = 0
+    var hadMultiTouchInGesture: Boolean = false
+    var pendingChildDragCount: Int = 0
+    val activeDragAborts = mutableSetOf<() -> Unit>()
 }
 
 @Composable
@@ -179,11 +275,12 @@ fun PureRefBoardScreen(
     onUndo: () -> Unit,
     onRedo: () -> Unit,
     onRecordDragSnapshot: () -> Unit,
+    onCancelDragSnapshot: () -> Unit = {},
     onSelectBoard: (String) -> Unit,
     onCreateBoard: (String) -> Unit,
     onRenameBoard: (String, String) -> Unit,
     onDeleteBoard: (String) -> Unit,
-    onImportUris: (List<Uri>, Boolean) -> Unit,
+    onImportUris: (List<Uri>, Boolean, Float?, Float?) -> Unit,
     onSetItemPosition: (String, Float, Float) -> Unit,
     onMoveSelectionBy: (Set<String>, Float, Float) -> Unit,
     onMoveGroupBy: (String, Float, Float) -> Unit,
@@ -197,8 +294,9 @@ fun PureRefBoardScreen(
     onToggleGrayscale: (String) -> Unit,
     onToggleLock: (String) -> Unit,
     onToggleLockAll: (Boolean) -> Unit,
+    onDuplicateItems: (Set<String>, (List<String>) -> Unit) -> Unit = { _, _ -> },
     onDeleteItem: (String) -> Unit,
-    onAddNote: (String, String, Float, String, Boolean, Boolean, String) -> Unit,
+    onAddNote: (String, String, Float, String, Boolean, Boolean, String, Float?, Float?) -> Unit,
     onUpdateNote: (String, String, String, Float, String, Boolean, Boolean, String) -> Unit,
     onBringNoteToFront: (String) -> Unit,
     onToggleNoteLock: (String) -> Unit,
@@ -209,8 +307,13 @@ fun PureRefBoardScreen(
     onUngroup: (String) -> Unit,
     onArrangeGrid: (Int) -> Unit,
     onCyclePixelDim: (String) -> Unit = {},
-    showCardBlur: Boolean = true,
+    showCardBlur: Boolean = false,
     onToggleBlur: (String) -> Unit = {},
+    onSendBoardToCards: () -> Unit = {},
+    getSavedViewport: (String) -> BoardViewportState? = { null },
+    onSaveViewport: (String, Float, Float, Float) -> Unit = { _, _, _, _ -> },
+    isPinterestImporting: Boolean = false,
+    onImportPinterestBoard: (String, Float?, Float?, (Boolean) -> Unit) -> Unit = { _, _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -271,7 +374,7 @@ fun PureRefBoardScreen(
     )
 
     fun exportBoardPixelPng(filePath: String, pixelDim: Int) {
-        if (pixelDim !in 2..24) return
+        if (!isValidPixelGridCode(pixelDim)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             scope.launch {
                 PixelatedImageHelper.exportPixelatedPngToGalleryOrUri(
@@ -286,7 +389,7 @@ fun PureRefBoardScreen(
             }
         } else {
             pendingPixelExport = filePath to pixelDim
-            pixelPngCreateDocLauncher.launch("wiggle_pixel_${pixelDim}x${pixelDim}_${System.currentTimeMillis()}.png")
+            pixelPngCreateDocLauncher.launch("wiggle_pixel_${formatPixelGridLabel(pixelDim)}_${System.currentTimeMillis()}.png")
         }
     }
 
@@ -310,11 +413,70 @@ fun PureRefBoardScreen(
         }
     }
 
+    val density = LocalDensity.current
+    val initialViewport = remember(activeBoard.id) { getSavedViewport(activeBoard.id) }
+    var boardPanX by remember(activeBoard.id) { mutableFloatStateOf(initialViewport?.panX ?: 0f) }
+    var boardPanY by remember(activeBoard.id) { mutableFloatStateOf(initialViewport?.panY ?: 0f) }
+    var boardZoom by remember(activeBoard.id) { mutableFloatStateOf(initialViewport?.zoom ?: 1f) }
+    var boardViewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    val latestBoardId by rememberUpdatedState(activeBoard.id)
+    val latestPanX by rememberUpdatedState(boardPanX)
+    val latestPanY by rememberUpdatedState(boardPanY)
+    val latestZoom by rememberUpdatedState(boardZoom)
+
+    @OptIn(FlowPreview::class)
+    LaunchedEffect(activeBoard.id) {
+        snapshotFlow { Triple(boardPanX, boardPanY, boardZoom) }
+            .distinctUntilChanged()
+            .debounce(150L)
+            .collect { (px, py, zm) ->
+                onSaveViewport(latestBoardId, px, py, zm)
+            }
+    }
+
+    DisposableEffect(activeBoard.id) {
+        onDispose {
+            onSaveViewport(latestBoardId, latestPanX, latestPanY, latestZoom)
+        }
+    }
+
+    val activeLod = remember(boardZoom) { computeBoardImageLod(boardZoom) }
+    LaunchedEffect(items, activeLod) {
+        if (items.isEmpty()) return@LaunchedEffect
+        val loader = context.imageLoader
+        val preloadLimit = when (activeLod) {
+            BoardImageLodTier.MICRO -> 72
+            BoardImageLodTier.LOW -> 48
+            BoardImageLodTier.MID -> 30
+            BoardImageLodTier.HIGH -> 12
+        }
+        items.take(preloadLimit).forEachIndexed { idx, boardItem ->
+            if (idx > 0 && idx % 6 == 0) delay(12L)
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(File(boardItem.filePath))
+                    .size(activeLod.decodeMaxPx)
+                    .precision(Precision.INEXACT)
+                    .memoryCacheKey("${boardItem.filePath}_${activeLod.keySuffix}")
+                    .build()
+            )
+        }
+    }
+
+    fun viewportCenterBoardDp(): Pair<Float, Float>? {
+        if (boardViewportSize.width <= 0 || boardViewportSize.height <= 0 || boardZoom <= 0f) return null
+        val cxDp = ((boardViewportSize.width * 0.5f - boardPanX) / density.density) / boardZoom
+        val cyDp = ((boardViewportSize.height * 0.5f - boardPanY) / density.density) / boardZoom
+        return cxDp to cyDp
+    }
+
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
-                onImportUris(uris, effectiveLockAll)
+                val center = viewportCenterBoardDp()
+                onImportUris(uris, effectiveLockAll, center?.first, center?.second)
             }
         }
     )
@@ -323,9 +485,6 @@ fun PureRefBoardScreen(
     var multiSelectMode by remember(activeBoard.id) { mutableStateOf(false) }
     var multiSelectedIds by remember(activeBoard.id) { mutableStateOf<Set<String>>(emptySet()) }
 
-    var boardPanX by remember(activeBoard.id) { mutableFloatStateOf(0f) }
-    var boardPanY by remember(activeBoard.id) { mutableFloatStateOf(0f) }
-    var boardZoom by remember(activeBoard.id) { mutableFloatStateOf(1f) }
     var globalGrayscale by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(false) }
     var snapGuideX by remember { mutableStateOf<Float?>(null) }
@@ -336,10 +495,12 @@ fun PureRefBoardScreen(
     var showCreateNoteDialog by remember { mutableStateOf(false) }
     var showCreateGroupDialog by remember { mutableStateOf(false) }
     var editingGroupTarget by remember { mutableStateOf<BoardGroupFrame?>(null) }
-    var boardViewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var showPinterestDialog by remember { mutableStateOf(false) }
     var pendingFitGrid by remember { mutableStateOf(false) }
 
-    val density = LocalDensity.current
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+        val viewportAvailMaxWidth = maxWidth
 
     fun fitBoardToContent() {
         if (boardViewportSize.width <= 0 || boardViewportSize.height <= 0) return
@@ -372,7 +533,7 @@ fun PureRefBoardScreen(
         val contentH = (maxY - minY).coerceAtLeast(120f)
         val vw = boardViewportSize.width / density.density
         val vh = boardViewportSize.height / density.density
-        val topInsetDp = if (isFullscreen) 64f else 132f
+        val topInsetDp = if (isFullscreen) 56f else if (isCompactLandscape) 72f else 132f
         val availW = (vw - 36f).coerceAtLeast(120f)
         val availH = (vh - topInsetDp - 24f).coerceAtLeast(120f)
         val targetZoom = min(availW / contentW, availH / contentH).coerceIn(0.04f, 1.35f)
@@ -420,7 +581,7 @@ fun PureRefBoardScreen(
         onToggleBlur = { fullscreenItem?.let { onToggleBlur(it.id) } },
         onExportPixelPng = {
             fullscreenItem?.let { item ->
-                if (item.pixelDim in 2..24) exportBoardPixelPng(item.filePath, item.pixelDim)
+                if (isValidPixelGridCode(item.pixelDim)) exportBoardPixelPng(item.filePath, item.pixelDim)
             }
         },
         onExportBlurPng = {
@@ -441,6 +602,10 @@ fun PureRefBoardScreen(
             onCreateBoard = onCreateBoard,
             onRenameBoard = onRenameBoard,
             onDeleteBoard = onDeleteBoard,
+            onSendBoardToCards = {
+                onSendBoardToCards()
+                showBoardLibrary = false
+            },
             onDismiss = { showBoardLibrary = false }
         )
     }
@@ -450,7 +615,8 @@ fun PureRefBoardScreen(
             initialNote = null,
             onDismiss = { showCreateNoteDialog = false },
             onSave = { text, colorHex, fontSizeSp, textAlign, isBold, isItalic, textColorHex ->
-                onAddNote(text, colorHex, fontSizeSp, textAlign, isBold, isItalic, textColorHex)
+                val center = viewportCenterBoardDp()
+                onAddNote(text, colorHex, fontSizeSp, textAlign, isBold, isItalic, textColorHex, center?.first, center?.second)
                 showCreateNoteDialog = false
             }
         )
@@ -495,6 +661,19 @@ fun PureRefBoardScreen(
         )
     }
 
+    if (showPinterestDialog) {
+        PinterestImportDialog(
+            isImporting = isPinterestImporting,
+            onDismiss = { showPinterestDialog = false },
+            onConfirmImport = { url ->
+                val center = viewportCenterBoardDp()
+                onImportPinterestBoard(url, center?.first, center?.second) { ok ->
+                    if (ok) showPinterestDialog = false
+                }
+            }
+        )
+    }
+
     val allSnapBounds = remember(items, notes) {
         val imgBounds = items.map { item ->
             val swapped = (item.rotationDeg.roundToInt() / 90) % 2 != 0
@@ -511,21 +690,39 @@ fun PureRefBoardScreen(
     val latestMultiSelectMode by rememberUpdatedState(multiSelectMode)
     val latestMultiSelectedIds by rememberUpdatedState(multiSelectedIds)
 
-    val combinedElements = remember(items, notes) {
-        (items.map { BoardCanvasElement.ImageElement(it) } +
-            notes.map { BoardCanvasElement.NoteElement(it) })
-            .sortedBy { it.zIndex }
-    }
+    val sortedItems = remember(items) { items.sortedBy { it.zIndex } }
+    val sortedNotes = remember(notes) { notes.sortedBy { it.zIndex } }
+    val sortedGroups = remember(groups) { groups.sortedBy { it.zIndex } }
+    val pointerState = remember(activeBoard.id) { BoardPointerState() }
 
     val boardBg = MaterialTheme.colorScheme.background
     val dotColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.065f)
     val guideColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
 
     Box(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(boardBg)
             .onSizeChanged { boardViewportSize = it }
+            .pointerInput(activeBoard.id) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val count = event.changes.count { it.pressed }
+                        if (pointerState.prevPressedCount == 0 && count > 0) {
+                            pointerState.hadMultiTouchInGesture = count > 1
+                        } else if (count > 1) {
+                            pointerState.hadMultiTouchInGesture = true
+                        }
+                        pointerState.pressedCount = count
+                        pointerState.prevPressedCount = count
+                        if (count > 1) {
+                            pointerState.activeDragAborts.toList().forEach { abort -> abort() }
+                        }
+                    }
+                }
+            }
             .drawBehind {
                 var step = 28.dp.toPx() * boardZoom
                 val minStepPx = 18.dp.toPx()
@@ -557,10 +754,15 @@ fun PureRefBoardScreen(
                 }
             }
             .pointerInput(activeBoard.id) {
-                detectTapGestures(onTap = { selection = null })
+                detectSinglePointerTap(
+                    pointerState = pointerState,
+                    onTap = { selection = null }
+                )
             }
             .pointerInput(activeBoard.id) {
-                detectTransformGestures { centroid, pan, zoom, _ ->
+                detectBoardCanvasGestures(
+                    pointerState = pointerState
+                ) { centroid, pan, zoom ->
                     val nextZoom = (boardZoom * zoom).coerceIn(0.04f, 4.0f)
                     val factor = if (boardZoom > 0f) nextZoom / boardZoom else 1f
                     boardPanX = centroid.x - (centroid.x - boardPanX) * factor + pan.x
@@ -569,81 +771,106 @@ fun PureRefBoardScreen(
                 }
             }
     ) {
+        UnboundedBoardWorldLayout(modifier = Modifier.fillMaxSize()) {
         // 1. Group Frame Boxes rendered behind images & notes
-        groups.sortedBy { it.zIndex }.forEach { group ->
+        sortedGroups.forEach { group ->
             key("grp_${group.id}") {
                 val isSelected = selection == BoardSelection.Group(group.id)
                 val frameColor = group.colorHex.toComposeColorOrNull() ?: Color(0xFF272D38)
-                val displayWidthDp = group.widthDp * boardZoom
-                val displayHeightDp = group.heightDp * boardZoom
-                val xPx = with(density) { (group.x * boardZoom).dp.toPx() } + boardPanX
-                val yPx = with(density) { (group.y * boardZoom).dp.toPx() } + boardPanY
+                val densityPx = density.density
+                val layoutZoom = safeBoardElementLayoutZoom(
+                    boardZoom = boardZoom,
+                    maxDimDp = max(group.widthDp, group.heightDp),
+                    density = densityPx
+                )
+                val wPxInt = (group.widthDp * layoutZoom * densityPx).roundToInt().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+                val hPxInt = (group.heightDp * layoutZoom * densityPx).roundToInt().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+                val exactTargetWPx = group.widthDp * boardZoom * densityPx
+                val exactTargetHPx = group.heightDp * boardZoom * densityPx
+                val scaleXExact = (exactTargetWPx / wPxInt.toFloat()).coerceAtLeast(0.001f)
+                val scaleYExact = (exactTargetHPx / hPxInt.toFloat()).coerceAtLeast(0.001f)
+                val extraScale = max(scaleXExact, scaleYExact)
+                val xPx = group.x * boardZoom * densityPx + boardPanX
+                val yPx = group.y * boardZoom * densityPx + boardPanY
+
+                val members = remember(group.memberIds) { group.memberIds.toSet() }
+                val hasLockedMembers = remember(items, notes, members) {
+                    items.any { it.id in members && it.isLocked } ||
+                        notes.any { it.id in members && it.isLocked }
+                }
+                val canDragGroupBody = isSelected && !group.isLocked && !hasLockedMembers
 
                 val latestGroup by rememberUpdatedState(group)
-                val latestZoom by rememberUpdatedState(boardZoom)
+                val latestScaleX by rememberUpdatedState(scaleXExact)
+                val latestScaleY by rememberUpdatedState(scaleYExact)
+                val latestExtraScale by rememberUpdatedState(extraScale)
 
-            val dragGroupModifier = if (!group.isLocked) {
-                Modifier.pointerInput(group.id) {
-                    detectSinglePointerDrag(
-                        onDragStart = {
-                            onRecordDragSnapshot()
-                            selection = BoardSelection.Group(latestGroup.id)
-                        },
-                        onDragEnd = { onPersistBoard() },
-                        onDragCancel = { onPersistBoard() }
-                    ) { dragAmount ->
-                        val zoomNow = latestZoom
-                        val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
-                        val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
-                        onMoveGroupBy(latestGroup.id, dxDp, dyDp)
-                    }
-                }
-            } else {
-                Modifier
-            }
-
-            Surface(
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = xPx
-                        translationY = yPx
-                    }
-                    .size(width = displayWidthDp.dp, height = displayHeightDp.dp)
-                    .pointerInput(group.id) {
-                        detectSinglePointerTap(
-                            onTap = {
-                                if (!latestMultiSelectMode) {
-                                    selection = BoardSelection.Group(group.id)
-                                }
+                val dragGroupModifier = if (canDragGroupBody) {
+                    Modifier.pointerInput(group.id, true) {
+                        detectSinglePointerDrag(
+                            pointerState = pointerState,
+                            localScaleProvider = { latestExtraScale },
+                            onDragStart = {
+                                onRecordDragSnapshot()
+                                selection = BoardSelection.Group(latestGroup.id)
                             },
-                            onDoubleTap = {
-                                editingGroupTarget = group
-                            }
-                        )
+                            onDragEnd = { onPersistBoard() },
+                            onDragCancel = { onCancelDragSnapshot() },
+                            onMultiTouchAbort = { onCancelDragSnapshot() }
+                        ) { dragAmount ->
+                            val denom = (latestZoom * density.density).coerceAtLeast(0.001f)
+                            val dxDp = (dragAmount.x * latestScaleX) / denom
+                            val dyDp = (dragAmount.y * latestScaleY) / denom
+                            onMoveGroupBy(latestGroup.id, dxDp, dyDp)
+                        }
                     }
-                    .then(dragGroupModifier),
-                shape = RoundedCornerShape((14f * boardZoom).coerceIn(3f, 16f).dp),
-                color = frameColor.copy(alpha = 0.28f),
-                border = BorderStroke(
-                    width = if (isSelected) 2.dp else 1.25.dp,
-                    color = if (isSelected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        frameColor.copy(alpha = 0.85f)
-                    }
+                } else {
+                    Modifier
+                }
+
+                val groupShape = RoundedCornerShape((14f * layoutZoom).coerceIn(2f, 16f).dp)
+                val groupBorderW = ((if (isSelected) 2f else 1.25f) / extraScale).coerceIn(0.4f, 2.5f).dp
+                val groupBorderColor = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    frameColor.copy(alpha = 0.85f)
+                }
+
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = xPx
+                            translationY = yPx
+                            scaleX = scaleXExact
+                            scaleY = scaleYExact
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                        .unboundedFixedSizePx(widthPx = wPxInt, heightPx = hPxInt)
+                        .clip(groupShape)
+                        .background(frameColor.copy(alpha = 0.28f), groupShape)
+                        .border(width = groupBorderW, color = groupBorderColor, shape = groupShape)
+                        .testTag("board_group_${group.id}")
+                        .pointerInput(group.id) {
+                            detectSinglePointerTap(
+                                pointerState = pointerState,
+                                onTap = {
+                                    if (!latestMultiSelectMode) {
+                                        selection = BoardSelection.Group(latestGroup.id)
+                                    }
+                                },
+                                onDoubleTap = {
+                                    editingGroupTarget = latestGroup
+                                }
+                            )
+                        }
+                        .then(dragGroupModifier)
                 )
-            ) {
-                Box(modifier = Modifier.fillMaxSize())
-            }
             }
         }
 
-        // 2. Freeform Board Elements (Images + Notes)
-        combinedElements.forEach { element ->
-            when (element) {
-                is BoardCanvasElement.ImageElement -> {
-                    val item = element.item
-                    key("img_${item.id}") {
+        // 2a. Freeform Board Images
+        sortedItems.forEach { item ->
+            key("img_${item.id}") {
                     val isSingleSelected = !multiSelectMode && selection == BoardSelection.Image(item.id)
                     val isMultiSelected = multiSelectMode && item.id in multiSelectedIds
                     val isHighlighted = isSingleSelected || isMultiSelected
@@ -654,48 +881,94 @@ fun PureRefBoardScreen(
                     } else {
                         item.aspectRatio
                     }
-                    val displayWidthDp = item.widthDp * boardZoom
-                    val displayHeightDp = displayWidthDp / effectiveRatio
-                    val innerWidthDp = if (isSwapped) displayHeightDp else displayWidthDp
-                    val innerHeightDp = if (isSwapped) displayWidthDp else displayHeightDp
-                    val xPx = with(density) { (item.x * boardZoom).dp.toPx() } + boardPanX
-                    val yPx = with(density) { (item.y * boardZoom).dp.toPx() } + boardPanY
+                    val densityPx = density.density
+                    val itemHeightDp = item.widthDp / effectiveRatio
+                    val layoutZoom = safeBoardElementLayoutZoom(
+                        boardZoom = boardZoom,
+                        maxDimDp = max(item.widthDp, itemHeightDp),
+                        density = densityPx
+                    )
+                    val wPxInt = (item.widthDp * layoutZoom * densityPx).roundToInt().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+                    val hPxInt = (itemHeightDp * layoutZoom * densityPx).roundToInt().coerceIn(1, MAX_BOARD_CONSTRAINT_PX)
+                    val exactTargetWPx = item.widthDp * boardZoom * densityPx
+                    val exactTargetHPx = itemHeightDp * boardZoom * densityPx
+                    val scaleXExact = (exactTargetWPx / wPxInt.toFloat()).coerceAtLeast(0.001f)
+                    val scaleYExact = (exactTargetHPx / hPxInt.toFloat()).coerceAtLeast(0.001f)
+                    val extraScale = max(scaleXExact, scaleYExact)
+                    val innerWidthDp = (if (isSwapped) hPxInt else wPxInt) / densityPx
+                    val innerHeightDp = (if (isSwapped) wPxInt else hPxInt) / densityPx
+                    val xPx = item.x * boardZoom * densityPx + boardPanX
+                    val yPx = item.y * boardZoom * densityPx + boardPanY
+
+                    val isVisibleInViewport = remember(
+                        xPx,
+                        yPx,
+                        exactTargetWPx,
+                        exactTargetHPx,
+                        boardViewportSize,
+                        isHighlighted
+                    ) {
+                        if (isHighlighted || boardViewportSize.width <= 0 || boardViewportSize.height <= 0) {
+                            true
+                        } else {
+                            val margin = max(boardViewportSize.width, boardViewportSize.height) * 0.35f
+                            (xPx + exactTargetWPx >= -margin) &&
+                                (xPx <= boardViewportSize.width + margin) &&
+                                (yPx + exactTargetHPx >= -margin) &&
+                                (yPx <= boardViewportSize.height + margin)
+                        }
+                    }
 
                     val latestItem by rememberUpdatedState(item)
-                    val latestZoom by rememberUpdatedState(boardZoom)
+                    val latestScaleX by rememberUpdatedState(scaleXExact)
+                    val latestScaleY by rememberUpdatedState(scaleYExact)
+                    val latestExtraScale by rememberUpdatedState(extraScale)
 
                     val dragImageModifier = if (!item.isLocked) {
                         Modifier.pointerInput(item.id) {
                             var rawX = 0f
                             var rawY = 0f
+                            var prevSelection: BoardSelection? = null
                             detectSinglePointerDrag(
+                                pointerState = pointerState,
+                                localScaleProvider = { latestExtraScale },
                                 onDragStart = {
                                     onRecordDragSnapshot()
                                     rawX = latestItem.x
                                     rawY = latestItem.y
+                                    prevSelection = selection
                                     if (latestMultiSelectMode) {
                                         if (latestItem.id !in latestMultiSelectedIds) {
                                             multiSelectedIds = latestMultiSelectedIds + latestItem.id
                                         }
                                     } else {
                                         selection = BoardSelection.Image(latestItem.id)
-                                        onBringItemToFront(latestItem.id)
                                     }
                                 },
                                 onDragEnd = {
                                     snapGuideX = null
                                     snapGuideY = null
+                                    if (!latestMultiSelectMode) {
+                                        onBringItemToFront(latestItem.id)
+                                    }
                                     onPersistBoard()
                                 },
                                 onDragCancel = {
                                     snapGuideX = null
                                     snapGuideY = null
-                                    onPersistBoard()
+                                    if (!latestMultiSelectMode) selection = prevSelection
+                                    onCancelDragSnapshot()
+                                },
+                                onMultiTouchAbort = {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    if (!latestMultiSelectMode) selection = prevSelection
+                                    onCancelDragSnapshot()
                                 }
                             ) { dragAmount ->
-                                val zoomNow = latestZoom
-                                val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
-                                val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
+                                val denom = (latestZoom * density.density).coerceAtLeast(0.001f)
+                                val dxDp = (dragAmount.x * latestScaleX) / denom
+                                val dyDp = (dragAmount.y * latestScaleY) / denom
 
                                 if (latestMultiSelectMode && latestMultiSelectedIds.size > 1) {
                                     snapGuideX = null
@@ -738,11 +1011,16 @@ fun PureRefBoardScreen(
                             .graphicsLayer {
                                 translationX = xPx
                                 translationY = yPx
+                                scaleX = scaleXExact
+                                scaleY = scaleYExact
+                                transformOrigin = TransformOrigin(0f, 0f)
                             }
-                            .size(width = displayWidthDp.dp, height = displayHeightDp.dp)
+                            .unboundedFixedSizePx(widthPx = wPxInt, heightPx = hPxInt)
                             .clip(RoundedCornerShape(4.dp))
+                            .testTag("board_item_${item.id}")
                             .pointerInput(item.id) {
                                 detectSinglePointerTap(
+                                    pointerState = pointerState,
                                     onTap = {
                                         if (latestMultiSelectMode) {
                                             multiSelectedIds = if (item.id in latestMultiSelectedIds) {
@@ -766,7 +1044,7 @@ fun PureRefBoardScreen(
                             .then(dragImageModifier),
                         contentAlignment = Alignment.Center
                     ) {
-                        val isPixel = item.pixelDim in 2..24
+                        val isPixel = isValidPixelGridCode(item.pixelDim)
                         val isBlurred = showCardBlur && item.blurRadius > 0.5f
 
                         val initialPixel = remember(item.filePath, item.pixelDim) {
@@ -782,7 +1060,7 @@ fun PureRefBoardScreen(
                             item.filePath,
                             item.pixelDim
                         ) {
-                            value = if (item.pixelDim in 2..24) {
+                            value = if (isValidPixelGridCode(item.pixelDim)) {
                                 PixelatedImageHelper.loadPixelatedFromFile(item.filePath, item.pixelDim)
                                     ?.bitmap
                                     ?.asImageBitmap()
@@ -814,7 +1092,17 @@ fun PureRefBoardScreen(
                             }
                         }
 
-                        if (isPixel) {
+                        if (!isVisibleInViewport) {
+                            Box(
+                                modifier = Modifier
+                                    .requiredSize(width = innerWidthDp.dp, height = innerHeightDp.dp)
+                                    .graphicsLayer {
+                                        scaleX = if (item.isMirrored) -1f else 1f
+                                        rotationZ = item.rotationDeg
+                                    }
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                            )
+                        } else if (isPixel) {
                             if (pixelBmp != null) {
                                 Image(
                                     bitmap = pixelBmp!!,
@@ -846,6 +1134,7 @@ fun PureRefBoardScreen(
                                     bitmap = blurBmp!!,
                                     contentDescription = strings.boardImagesBtn,
                                     contentScale = ContentScale.FillBounds,
+                                    filterQuality = if (boardZoom < 0.7f) FilterQuality.Low else FilterQuality.Medium,
                                     colorFilter = if (item.isGrayscale || globalGrayscale) grayscaleFilter else null,
                                     modifier = Modifier
                                         .requiredSize(width = innerWidthDp.dp, height = innerHeightDp.dp)
@@ -866,10 +1155,21 @@ fun PureRefBoardScreen(
                                 )
                             }
                         } else {
-                            val imageReq = remember(item.filePath) {
+                            val lod = computeBoardImageLod(boardZoom)
+                            val memKey = "${item.filePath}_${lod.keySuffix}"
+                            var lastLoadedMemKey by remember(item.filePath) { mutableStateOf<String?>(null) }
+                            val imageReq = remember(item.filePath, lod.decodeMaxPx) {
+                                val fallbackKey = lastLoadedMemKey?.takeIf { it != memKey }
                                 ImageRequest.Builder(context)
                                     .data(File(item.filePath))
-                                    .size(512)
+                                    .size(lod.decodeMaxPx)
+                                    .precision(Precision.INEXACT)
+                                    .memoryCacheKey(memKey)
+                                    .apply {
+                                        if (fallbackKey != null) {
+                                            placeholderMemoryCacheKey(fallbackKey)
+                                        }
+                                    }
                                     .crossfade(false)
                                     .build()
                             }
@@ -877,7 +1177,9 @@ fun PureRefBoardScreen(
                                 model = imageReq,
                                 contentDescription = strings.boardImagesBtn,
                                 contentScale = ContentScale.FillBounds,
+                                filterQuality = if (lod == BoardImageLodTier.HIGH) FilterQuality.Medium else FilterQuality.Low,
                                 colorFilter = if (item.isGrayscale || globalGrayscale) grayscaleFilter else null,
+                                onSuccess = { lastLoadedMemKey = memKey },
                                 modifier = Modifier
                                     .requiredSize(width = innerWidthDp.dp, height = innerHeightDp.dp)
                                     .graphicsLayer {
@@ -939,25 +1241,30 @@ fun PureRefBoardScreen(
                         }
 
                         if (isSingleSelected && !item.isLocked) {
+                            val handleSizeDp = (30f / extraScale).coerceIn(12f, 30f).dp
+                            val handlePadDp = (4f / extraScale).coerceIn(1f, 4f).dp
                             Surface(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.primary,
                                 shadowElevation = 4.dp,
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
-                                    .padding(4.dp)
-                                    .size(30.dp)
+                                    .padding(handlePadDp)
+                                    .size(handleSizeDp)
                                     .pointerInput(item.id) {
                                         detectSinglePointerDrag(
+                                            pointerState = pointerState,
                                             requireUnconsumedDown = false,
                                             consumeDownImmediately = true,
+                                            localScaleProvider = { latestExtraScale },
                                             onDragStart = { onRecordDragSnapshot() },
                                             onDragEnd = { onPersistBoard() },
-                                            onDragCancel = { onPersistBoard() }
+                                            onDragCancel = { onCancelDragSnapshot() },
+                                            onMultiTouchAbort = { onCancelDragSnapshot() }
                                         ) { dragAmount ->
-                                            val zoomNow = latestZoom
-                                            val dominantPx = (dragAmount.x + dragAmount.y * 0.45f)
-                                            val deltaDp = with(density) { (dominantPx / zoomNow).toDp().value }
+                                            val denom = (latestZoom * density.density).coerceAtLeast(0.001f)
+                                            val dominantPx = (dragAmount.x * latestScaleX + dragAmount.y * latestScaleY * 0.45f)
+                                            val deltaDp = dominantPx / denom
                                             onResizeItemBy(latestItem.id, deltaDp)
                                         }
                                     }
@@ -971,57 +1278,186 @@ fun PureRefBoardScreen(
                                     )
                                 }
                             }
-                        }
-                    }
                     }
                 }
+            }
 
-                is BoardCanvasElement.NoteElement -> {
-                    val note = element.note
-                    key("note_${note.id}") {
-                    val isSingleSelected = !multiSelectMode && selection == BoardSelection.Note(note.id)
-                    val isMultiSelected = multiSelectMode && note.id in multiSelectedIds
-                    val isHighlighted = isSingleSelected || isMultiSelected
+        // 2b. Group Header Titles rendered ABOVE group boxes & images (draggable anytime when unlocked)
+        sortedGroups.forEach { group ->
+            key("grphdr_${group.id}") {
+                val frameColor = group.colorHex.toComposeColorOrNull() ?: Color(0xFF272D38)
+                val layoutZoom = minOf(boardZoom, 1f)
+                val extraScale = if (layoutZoom > 0f) boardZoom / layoutZoom else 1f
+                val densityPx = density.density
+                val xPx = group.x * boardZoom * densityPx + boardPanX
+                val yPx = group.y * boardZoom * densityPx + boardPanY
+                val maxBadgeW = (group.widthDp * layoutZoom).coerceIn(64f, 1000f)
 
-                    val displayWidthDp = note.widthDp * boardZoom
-                    val xPx = with(density) { (note.x * boardZoom).dp.toPx() } + boardPanX
-                    val yPx = with(density) { (note.y * boardZoom).dp.toPx() } + boardPanY
-                    val noteBg = note.colorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surfaceContainer
-                    val noteFg = note.textColorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.onSurface
+                val members = remember(group.memberIds) { group.memberIds.toSet() }
+                val hasLockedMembers = remember(items, notes, members) {
+                    items.any { it.id in members && it.isLocked } ||
+                        notes.any { it.id in members && it.isLocked }
+                }
+                val latestGroup by rememberUpdatedState(group)
+                val latestLayoutZoom by rememberUpdatedState(layoutZoom)
+                val latestExtraScale by rememberUpdatedState(extraScale)
 
-                    val latestNote by rememberUpdatedState(note)
-                    val latestZoom by rememberUpdatedState(boardZoom)
+                val dragHeaderModifier = if (!group.isLocked && !hasLockedMembers) {
+                    Modifier.pointerInput(group.id) {
+                        var prevSelection: BoardSelection? = null
+                        detectSinglePointerDrag(
+                            pointerState = pointerState,
+                            localScaleProvider = { latestExtraScale },
+                            onDragStart = {
+                                onRecordDragSnapshot()
+                                prevSelection = selection
+                                selection = BoardSelection.Group(latestGroup.id)
+                            },
+                            onDragEnd = { onPersistBoard() },
+                            onDragCancel = {
+                                selection = prevSelection
+                                onCancelDragSnapshot()
+                            },
+                            onMultiTouchAbort = {
+                                selection = prevSelection
+                                onCancelDragSnapshot()
+                            }
+                        ) { dragAmount ->
+                            val zoomNow = latestLayoutZoom
+                            val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
+                            val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
+                            onMoveGroupBy(latestGroup.id, dxDp, dyDp)
+                        }
+                    }
+                } else {
+                    Modifier
+                }
 
-                    val dragNoteModifier = if (!note.isLocked) {
-                        Modifier.pointerInput(note.id) {
-                            var rawX = 0f
-                            var rawY = 0f
-                            detectSinglePointerDrag(
-                                onDragStart = {
-                                    onRecordDragSnapshot()
-                                    rawX = latestNote.x
-                                    rawY = latestNote.y
-                                    if (latestMultiSelectMode) {
-                                        if (latestNote.id !in latestMultiSelectedIds) {
-                                            multiSelectedIds = latestMultiSelectedIds + latestNote.id
-                                        }
-                                    } else {
-                                        selection = BoardSelection.Note(latestNote.id)
-                                        onBringNoteToFront(latestNote.id)
+                val badgeShape = RoundedCornerShape(
+                    topStart = (10f * layoutZoom).coerceIn(3f, 12f).dp,
+                    bottomEnd = (10f * layoutZoom).coerceIn(3f, 12f).dp
+                )
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer {
+                            translationX = xPx
+                            translationY = yPx
+                            scaleX = extraScale
+                            scaleY = extraScale
+                            transformOrigin = TransformOrigin(0f, 0f)
+                        }
+                        .unboundedMaxWidth(maxBadgeW.dp)
+                        .clip(badgeShape)
+                        .background(frameColor.copy(alpha = 0.94f), badgeShape)
+                        .testTag("board_group_header_${group.id}")
+                        .pointerInput(group.id) {
+                            detectSinglePointerTap(
+                                pointerState = pointerState,
+                                onTap = {
+                                    if (!latestMultiSelectMode) {
+                                        selection = BoardSelection.Group(latestGroup.id)
                                     }
                                 },
-                                onDragEnd = {
-                                    snapGuideX = null
-                                    snapGuideY = null
-                                    onPersistBoard()
-                                },
-                                onDragCancel = {
-                                    snapGuideX = null
-                                    snapGuideY = null
-                                    onPersistBoard()
+                                onDoubleTap = {
+                                    editingGroupTarget = latestGroup
                                 }
-                            ) { dragAmount ->
-                                val zoomNow = latestZoom
+                            )
+                        }
+                        .then(dragHeaderModifier)
+                ) {
+                    val badgeTint = frameColor.contrastingTextColor()
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (group.isLocked) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = strings.lockedBadge,
+                                tint = badgeTint,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                        Text(
+                            text = group.title,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = badgeTint,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2c. Board Notes rendered ABOVE Group Boxes, Images, and Group Header Titles
+        sortedNotes.forEach { note ->
+            key("note_${note.id}") {
+                val isSingleSelected = !multiSelectMode && selection == BoardSelection.Note(note.id)
+                val isMultiSelected = multiSelectMode && note.id in multiSelectedIds
+                val isHighlighted = isSingleSelected || isMultiSelected
+
+                val densityPx = density.density
+                val layoutZoom = safeBoardElementLayoutZoom(
+                    boardZoom = boardZoom,
+                    maxDimDp = note.widthDp,
+                    density = densityPx
+                )
+                val extraScale = if (layoutZoom > 0f) boardZoom / layoutZoom else 1f
+                val displayWidthDp = note.widthDp * layoutZoom
+                val xPx = note.x * boardZoom * densityPx + boardPanX
+                val yPx = note.y * boardZoom * densityPx + boardPanY
+                val noteBg = note.colorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surfaceContainer
+                val noteFg = note.textColorHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.onSurface
+
+                val latestNote by rememberUpdatedState(note)
+                val latestLayoutZoom by rememberUpdatedState(layoutZoom)
+                val latestExtraScale by rememberUpdatedState(extraScale)
+
+                val dragNoteModifier = if (!note.isLocked) {
+                    Modifier.pointerInput(note.id) {
+                        var rawX = 0f
+                        var rawY = 0f
+                        var prevSelection: BoardSelection? = null
+                        detectSinglePointerDrag(
+                            pointerState = pointerState,
+                            localScaleProvider = { latestExtraScale },
+                            onDragStart = {
+                                onRecordDragSnapshot()
+                                rawX = latestNote.x
+                                rawY = latestNote.y
+                                prevSelection = selection
+                                if (latestMultiSelectMode) {
+                                    if (latestNote.id !in latestMultiSelectedIds) {
+                                        multiSelectedIds = latestMultiSelectedIds + latestNote.id
+                                    }
+                                } else {
+                                    selection = BoardSelection.Note(latestNote.id)
+                                }
+                            },
+                            onDragEnd = {
+                                snapGuideX = null
+                                snapGuideY = null
+                                if (!latestMultiSelectMode) {
+                                    onBringNoteToFront(latestNote.id)
+                                }
+                                onPersistBoard()
+                            },
+                            onDragCancel = {
+                                snapGuideX = null
+                                snapGuideY = null
+                                if (!latestMultiSelectMode) selection = prevSelection
+                                onCancelDragSnapshot()
+                            },
+                            onMultiTouchAbort = {
+                                snapGuideX = null
+                                snapGuideY = null
+                                if (!latestMultiSelectMode) selection = prevSelection
+                                onCancelDragSnapshot()
+                            }
+                        ) { dragAmount ->
+                                val zoomNow = latestLayoutZoom
                                 val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
                                 val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
 
@@ -1057,21 +1493,25 @@ fun PureRefBoardScreen(
                         Modifier
                     }
 
-                    val noteCornerDp = (10f * boardZoom).coerceIn(1.5f, 14f).dp
-                    val notePadDp = (12f * boardZoom).coerceIn(1f, 18f).dp
-                    val handlePadDp = (22f * boardZoom).coerceIn(4f, 26f).dp
-                    val noteFontSp = (note.fontSizeSp * boardZoom).coerceIn(1.2f, 44f).sp
-                    val noteLineHeightSp = (note.fontSizeSp * 1.32f * boardZoom).coerceIn(1.6f, 56f).sp
+                    val noteCornerDp = (10f * layoutZoom).coerceIn(1.5f, 14f).dp
+                    val notePadDp = (12f * layoutZoom).coerceIn(1f, 18f).dp
+                    val handlePadDp = (22f * layoutZoom).coerceIn(4f, 26f).dp
+                    val noteFontSp = (note.fontSizeSp * layoutZoom).coerceIn(1.2f, 44f).sp
+                    val noteLineHeightSp = (note.fontSizeSp * 1.32f * layoutZoom).coerceIn(1.6f, 56f).sp
 
                     Surface(
                         modifier = Modifier
                             .graphicsLayer {
                                 translationX = xPx
                                 translationY = yPx
+                                scaleX = extraScale
+                                scaleY = extraScale
+                                transformOrigin = TransformOrigin(0f, 0f)
                             }
-                            .width(displayWidthDp.dp)
+                            .unboundedFixedWidth(displayWidthDp.dp)
                             .pointerInput(note.id) {
                                 detectSinglePointerTap(
+                                    pointerState = pointerState,
                                     onTap = {
                                         if (latestMultiSelectMode) {
                                             multiSelectedIds = if (note.id in latestMultiSelectedIds) {
@@ -1086,8 +1526,8 @@ fun PureRefBoardScreen(
                                     },
                                     onDoubleTap = {
                                         if (!latestMultiSelectMode) {
-                                            selection = BoardSelection.Note(note.id)
-                                            noteEditorTarget = note
+                                            selection = BoardSelection.Note(latestNote.id)
+                                            noteEditorTarget = latestNote
                                         }
                                     }
                                 )
@@ -1096,14 +1536,14 @@ fun PureRefBoardScreen(
                         shape = RoundedCornerShape(noteCornerDp),
                         color = noteBg,
                         border = BorderStroke(
-                            width = if (isHighlighted) 1.85.dp else 1.dp,
+                            width = ((if (isHighlighted) 1.85f else 1f) / extraScale).coerceIn(0.6f, 2f).dp,
                             color = if (isHighlighted) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.outlineVariant
                             }
                         ),
-                        shadowElevation = (4f * boardZoom).coerceIn(1f, 6f).dp
+                        shadowElevation = (4f * layoutZoom).coerceIn(1f, 6f).dp
                     ) {
                         Box(modifier = Modifier.padding(notePadDp)) {
                             Text(
@@ -1151,13 +1591,16 @@ fun PureRefBoardScreen(
                                         .size(24.dp)
                                         .pointerInput(note.id) {
                                             detectSinglePointerDrag(
+                                                pointerState = pointerState,
                                                 requireUnconsumedDown = false,
                                                 consumeDownImmediately = true,
+                                                localScaleProvider = { latestExtraScale },
                                                 onDragStart = { onRecordDragSnapshot() },
                                                 onDragEnd = { onPersistBoard() },
-                                                onDragCancel = { onPersistBoard() }
+                                                onDragCancel = { onCancelDragSnapshot() },
+                                                onMultiTouchAbort = { onCancelDragSnapshot() }
                                             ) { dragAmount ->
-                                                val zoomNow = latestZoom
+                                                val zoomNow = latestLayoutZoom
                                                 val deltaDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
                                                 onResizeNoteBy(latestNote.id, deltaDp)
                                             }
@@ -1176,68 +1619,9 @@ fun PureRefBoardScreen(
                         }
                     }
                     }
-                }
             }
         }
-
-        // 2b. Group Header Titles rendered ABOVE images & notes so they are never hidden underneath
-        groups.sortedBy { it.zIndex }.forEach { group ->
-            key("grphdr_${group.id}") {
-            val frameColor = group.colorHex.toComposeColorOrNull() ?: Color(0xFF272D38)
-            val xPx = with(density) { (group.x * boardZoom).dp.toPx() } + boardPanX
-            val yPx = with(density) { (group.y * boardZoom).dp.toPx() } + boardPanY
-            val maxBadgeW = (group.widthDp * boardZoom).coerceAtLeast(64f)
-            Surface(
-                shape = RoundedCornerShape(
-                    topStart = (10f * boardZoom).coerceIn(3f, 12f).dp,
-                    bottomEnd = (10f * boardZoom).coerceIn(3f, 12f).dp
-                ),
-                color = frameColor.copy(alpha = 0.94f),
-                shadowElevation = 2.dp,
-                modifier = Modifier
-                    .graphicsLayer {
-                        translationX = xPx
-                        translationY = yPx
-                    }
-                    .widthIn(max = maxBadgeW.dp)
-                    .pointerInput(group.id) {
-                        detectSinglePointerTap(
-                            onTap = {
-                                if (!latestMultiSelectMode) {
-                                    selection = BoardSelection.Group(group.id)
-                                }
-                            },
-                            onDoubleTap = {
-                                editingGroupTarget = group
-                            }
-                        )
-                    }
-            ) {
-                val badgeTint = frameColor.contrastingTextColor()
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    if (group.isLocked) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = strings.lockedBadge,
-                            tint = badgeTint,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                    Text(
-                        text = group.title,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = badgeTint,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            }
-        }
+        } // End UnboundedBoardWorldLayout
 
         // 3. Smart Snapping Guide Lines Overlay
         if (snapGuideX != null || snapGuideY != null) {
@@ -1275,71 +1659,93 @@ fun PureRefBoardScreen(
             Surface(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(24.dp)
-                    .widthIn(max = 390.dp),
+                    .padding(horizontal = 24.dp, vertical = if (isCompactLandscape) 12.dp else 24.dp)
+                    .padding(top = if (isCompactLandscape && !isFullscreen) 46.dp else 0.dp)
+                    .widthIn(max = if (isCompactLandscape) 460.dp else 390.dp),
                 shape = RoundedCornerShape(22.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.94f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
-                    modifier = Modifier.padding(26.dp),
+                    modifier = Modifier
+                        .verticalScroll(rememberScrollState())
+                        .padding(if (isCompactLandscape) 16.dp else 26.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.surfaceContainer,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.size(60.dp)
+                        modifier = Modifier.size(if (isCompactLandscape) 44.dp else 60.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Dashboard,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(if (isCompactLandscape) 22.dp else 28.dp)
                             )
                         }
                     }
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(if (isCompactLandscape) 8.dp else 14.dp))
                     Text(
                         text = activeBoard.name,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = if (isCompactLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(if (isCompactLandscape) 4.dp else 8.dp))
                     Text(
                         text = strings.boardEmptyHint,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(18.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    Spacer(Modifier.height(if (isCompactLandscape) 12.dp else 18.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("empty_import_board_button")
+                            ) {
+                                Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.boardImagesBtn, maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = { showCreateNoteDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NoteAdd,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("empty_import_board_button")
-                        ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(strings.boardImagesBtn)
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.boardNoteBtn, maxLines = 1, softWrap = false)
+                            }
                         }
                         OutlinedButton(
-                            onClick = { showCreateNoteDialog = true },
+                            onClick = { showPinterestDialog = true },
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("board_empty_pinterest_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.NoteAdd,
+                                imageVector = Icons.Rounded.CloudDownload,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(strings.boardNoteBtn)
+                            Text(strings.pinterestImportTitle, maxLines = 1, softWrap = false)
                         }
                     }
                 }
@@ -1386,6 +1792,185 @@ fun PureRefBoardScreen(
                         modifier = Modifier.testTag("board_exit_fullscreen_button")
                     ) {
                         Icon(Icons.Rounded.FullscreenExit, contentDescription = strings.exitFullscreen)
+                    }
+                }
+            }
+        } else if (isCompactLandscape) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .widthIn(max = (viewportAvailMaxWidth - 20.dp).coerceAtLeast(200.dp)),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    IconButton(
+                        onClick = { showBoardLibrary = true },
+                        modifier = Modifier.testTag("open_board_library_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Layers,
+                            contentDescription = "${strings.boardLibraryTitle} (${activeBoard.name})",
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    IconButton(
+                        onClick = onUndo,
+                        enabled = canUndo,
+                        modifier = Modifier.testTag("board_undo_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Undo, contentDescription = strings.boardUndoDesc)
+                    }
+                    IconButton(
+                        onClick = onRedo,
+                        enabled = canRedo,
+                        modifier = Modifier.testTag("board_redo_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = strings.boardRedoDesc)
+                    }
+                    IconButton(
+                        onClick = { showCreateNoteDialog = true },
+                        modifier = Modifier.testTag("board_add_note_button")
+                    ) {
+                        Icon(Icons.Rounded.NoteAdd, contentDescription = strings.boardNewNoteTitle)
+                    }
+                    IconButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.testTag("board_import_button")
+                    ) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = strings.boardImagesBtn)
+                    }
+                    IconButton(
+                        onClick = { showPinterestDialog = true },
+                        modifier = Modifier.testTag("board_pinterest_import_button")
+                    ) {
+                        Icon(Icons.Rounded.CloudDownload, contentDescription = strings.pinterestImportTitle)
+                    }
+                    VerticalDivider(
+                        modifier = Modifier
+                            .height(22.dp)
+                            .padding(horizontal = 2.dp)
+                    )
+                    Surface(
+                        onClick = { fitBoardToContent() },
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Text(
+                            text = "${(boardZoom * 100).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            multiSelectMode = !multiSelectMode
+                            if (!multiSelectMode) {
+                                multiSelectedIds = emptySet()
+                            } else {
+                                selection = null
+                            }
+                        },
+                        colors = if (multiSelectMode) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                        modifier = Modifier.testTag("board_multiselect_button")
+                    ) {
+                        Icon(Icons.Rounded.Checklist, contentDescription = strings.boardSelSuffix)
+                    }
+                    IconButton(
+                        onClick = {
+                            val next = !effectiveLockAll
+                            lockNewImports = next
+                            if (items.isNotEmpty()) {
+                                onToggleLockAll(next)
+                            }
+                        },
+                        colors = if (effectiveLockAll) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                        modifier = Modifier.testTag("board_lock_all_button")
+                    ) {
+                        Icon(
+                            imageVector = if (effectiveLockAll) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = if (effectiveLockAll) strings.boardUnlockAllDesc else strings.boardLockAllDesc
+                        )
+                    }
+                    IconButton(
+                        onClick = { snapEnabled = !snapEnabled },
+                        colors = if (snapEnabled) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                        modifier = Modifier.testTag("board_snap_button")
+                    ) {
+                        Icon(Icons.Rounded.GridOn, contentDescription = strings.boardSnapDesc)
+                    }
+                    IconButton(
+                        onClick = { globalGrayscale = !globalGrayscale },
+                        colors = if (globalGrayscale) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                        modifier = Modifier.testTag("board_global_grayscale_button")
+                    ) {
+                        Icon(Icons.Rounded.Contrast, contentDescription = strings.cardsGrayscaleDesc)
+                    }
+                    IconButton(
+                        onClick = {
+                            val totalCount = (items.size + notes.size).coerceAtLeast(1)
+                            val adaptiveCols = ceil(sqrt(totalCount.toDouble())).toInt().coerceIn(2, 6)
+                            val cols = if (boardViewportSize.width > boardViewportSize.height * 1.15f) {
+                                adaptiveCols.coerceAtLeast(3)
+                            } else {
+                                adaptiveCols
+                            }
+                            pendingFitGrid = true
+                            onArrangeGrid(cols)
+                        },
+                        enabled = items.isNotEmpty() || notes.isNotEmpty(),
+                        modifier = Modifier.testTag("board_arrange_button")
+                    ) {
+                        Icon(Icons.Rounded.GridView, contentDescription = strings.boardArrangeGridDesc)
+                    }
+                    IconButton(
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier.testTag("board_fullscreen_button")
+                    ) {
+                        Icon(Icons.Rounded.Fullscreen, contentDescription = strings.cardsFullscreenDesc)
                     }
                 }
             }
@@ -1454,6 +2039,13 @@ fun PureRefBoardScreen(
                             modifier = Modifier.testTag("board_import_button")
                         ) {
                             Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = strings.boardImagesBtn)
+                        }
+
+                        IconButton(
+                            onClick = { showPinterestDialog = true },
+                            modifier = Modifier.testTag("board_pinterest_import_button")
+                        ) {
+                            Icon(Icons.Rounded.CloudDownload, contentDescription = strings.pinterestImportTitle)
                         }
 
                         IconButton(
@@ -1587,7 +2179,7 @@ fun PureRefBoardScreen(
         val dockModifier = Modifier
             .align(Alignment.BottomCenter)
             .then(if (isFullscreen) Modifier.navigationBarsPadding() else Modifier)
-            .padding(horizontal = 14.dp, vertical = 14.dp)
+            .padding(horizontal = 12.dp, vertical = if (isCompactLandscape) 6.dp else 14.dp)
 
         if (multiSelectMode) {
             Surface(
@@ -1598,7 +2190,9 @@ fun PureRefBoardScreen(
                 shadowElevation = 8.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = if (isCompactLandscape) 4.dp else 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1628,6 +2222,18 @@ fun PureRefBoardScreen(
                     ) {
                         Text(strings.boardGroupBtn, maxLines = 1, softWrap = false)
                     }
+                    val selectedImageIds = items.asSequence().map { it.id }.filter { it in multiSelectedIds }.toSet()
+                    IconButton(
+                        onClick = {
+                            onDuplicateItems(selectedImageIds) { newIds ->
+                                multiSelectedIds = newIds.toSet()
+                            }
+                        },
+                        enabled = selectedImageIds.isNotEmpty(),
+                        modifier = Modifier.testTag("board_multi_duplicate_button")
+                    ) {
+                        Icon(Icons.Rounded.ContentCopy, contentDescription = strings.duplicateLabel)
+                    }
                     IconButton(
                         onClick = {
                             multiSelectMode = false
@@ -1639,121 +2245,147 @@ fun PureRefBoardScreen(
                 }
             }
         } else if (selectedImage != null) {
-            Surface(
-                modifier = dockModifier.widthIn(max = 580.dp),
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                shadowElevation = 8.dp
+            Column(
+                modifier = dockModifier.widthIn(max = if (isCompactLandscape) 720.dp else 580.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 3.dp else 6.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                 ) {
-                    IconButton(onClick = { onToggleMirror(selectedImage.id) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Flip,
-                            contentDescription = strings.cardsMirrorDesc,
-                            tint = if (selectedImage.isMirrored) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { onRotateItem(selectedImage.id) }) {
-                        Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = strings.cardsRotateDesc)
-                    }
-                    IconButton(onClick = { onToggleGrayscale(selectedImage.id) }) {
-                        Icon(
-                            imageVector = Icons.Rounded.Contrast,
-                            contentDescription = strings.cardsGrayscaleDesc,
-                            tint = if (selectedImage.isGrayscale) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    val isPix = selectedImage.pixelDim in 2..24
-                    Surface(
-                        onClick = { onCyclePixelDim(selectedImage.id) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isPix) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                        modifier = Modifier.testTag("board_image_pixel_button")
+                    Text(
+                        text = strings.boardDoubleTapFullscreenHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp)
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    shadowElevation = 8.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                        ) {
+                        IconButton(onClick = { onToggleMirror(selectedImage.id) }) {
                             Icon(
-                                imageVector = Icons.Rounded.GridOn,
-                                contentDescription = strings.cardsPixelationDesc,
-                                tint = if (isPix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(19.dp)
+                                imageVector = Icons.Rounded.Flip,
+                                contentDescription = strings.cardsMirrorDesc,
+                                tint = if (selectedImage.isMirrored) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                             )
-                            if (isPix) {
-                                Text(
-                                    text = "${selectedImage.pixelDim}×${selectedImage.pixelDim}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    maxLines = 1,
-                                    softWrap = false
+                        }
+                        IconButton(onClick = { onRotateItem(selectedImage.id) }) {
+                            Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = strings.cardsRotateDesc)
+                        }
+                        IconButton(onClick = { onToggleGrayscale(selectedImage.id) }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Contrast,
+                                contentDescription = strings.cardsGrayscaleDesc,
+                                tint = if (selectedImage.isGrayscale) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        val isPix = isValidPixelGridCode(selectedImage.pixelDim)
+                        Surface(
+                            onClick = { onCyclePixelDim(selectedImage.id) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isPix) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                            modifier = Modifier.testTag("board_image_pixel_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridOn,
+                                    contentDescription = strings.cardsPixelationDesc,
+                                    tint = if (isPix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(19.dp)
                                 )
+                                if (isPix) {
+                                    Text(
+                                        text = formatPixelGridLabel(selectedImage.pixelDim),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
-                    }
-                    if (isPix) {
-                        IconButton(
-                            onClick = { exportBoardPixelPng(selectedImage.filePath, selectedImage.pixelDim) },
-                            modifier = Modifier.testTag("board_export_pixel_png_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = strings.exportPixelPngDesc,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    if (showCardBlur) {
-                        val isBlurred = selectedImage.blurRadius > 0.5f
-                        IconButton(
-                            onClick = { onToggleBlur(selectedImage.id) },
-                            modifier = Modifier.testTag("board_image_blur_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.BlurOn,
-                                contentDescription = strings.blurChipLabel,
-                                tint = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        if (isBlurred) {
+                        if (isPix) {
                             IconButton(
-                                onClick = { exportBoardBlurPng(selectedImage.filePath, selectedImage.blurRadius) },
-                                modifier = Modifier.testTag("board_export_blur_png_button")
+                                onClick = { exportBoardPixelPng(selectedImage.filePath, selectedImage.pixelDim) },
+                                modifier = Modifier.testTag("board_export_pixel_png_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
-                                    contentDescription = strings.exportBlurPngDesc,
+                                    contentDescription = strings.exportPixelPngDesc,
                                     tint = MaterialTheme.colorScheme.primary
                                 )
                             }
                         }
-                    }
-                    IconButton(onClick = { onToggleLock(selectedImage.id) }) {
-                        Icon(
-                            imageVector = if (selectedImage.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                            contentDescription = if (selectedImage.isLocked) strings.unlockShortBtn else strings.lockedBadge,
-                            tint = if (selectedImage.isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    IconButton(onClick = { fullscreenItemId = selectedImage.id }) {
-                        Icon(Icons.Rounded.Fullscreen, contentDescription = strings.cardsFullscreenDesc)
-                    }
-                    IconButton(
-                        onClick = {
-                            val id = selectedImage.id
-                            selection = null
-                            onDeleteItem(id)
+                        if (showCardBlur) {
+                            val isBlurred = selectedImage.blurRadius > 0.5f
+                            IconButton(
+                                onClick = { onToggleBlur(selectedImage.id) },
+                                modifier = Modifier.testTag("board_image_blur_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BlurOn,
+                                    contentDescription = strings.blurChipLabel,
+                                    tint = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            if (isBlurred) {
+                                IconButton(
+                                    onClick = { exportBoardBlurPng(selectedImage.filePath, selectedImage.blurRadius) },
+                                    modifier = Modifier.testTag("board_export_blur_png_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Download,
+                                        contentDescription = strings.exportBlurPngDesc,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
-                    ) {
-                        Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
+                        IconButton(onClick = { onToggleLock(selectedImage.id) }) {
+                            Icon(
+                                imageVector = if (selectedImage.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (selectedImage.isLocked) strings.unlockShortBtn else strings.lockedBadge,
+                                tint = if (selectedImage.isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                onDuplicateItems(setOf(selectedImage.id)) { newIds ->
+                                    newIds.firstOrNull()?.let { selection = BoardSelection.Image(it) }
+                                }
+                            },
+                            modifier = Modifier.testTag("board_image_duplicate_button")
+                        ) {
+                            Icon(Icons.Rounded.ContentCopy, contentDescription = strings.duplicateLabel)
+                        }
+                        IconButton(
+                            onClick = {
+                                val id = selectedImage.id
+                                selection = null
+                                onDeleteItem(id)
+                            }
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
+                        }
                     }
                 }
             }
@@ -1766,7 +2398,9 @@ fun PureRefBoardScreen(
                 shadowElevation = 8.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1800,7 +2434,9 @@ fun PureRefBoardScreen(
                 shadowElevation = 8.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1837,6 +2473,7 @@ fun PureRefBoardScreen(
                 }
             }
         }
+    }
     }
 }
 
@@ -1919,24 +2556,94 @@ private fun computeSnap(
     return SnapOutcome(x = bestX, y = bestY, guideX = guideX, guideY = guideY)
 }
 
+private suspend fun PointerInputScope.detectBoardCanvasGestures(
+    pointerState: BoardPointerState,
+    onGesture: (centroid: Offset, pan: Offset, zoom: Float) -> Unit
+) {
+    awaitEachGesture {
+        var zoom = 1f
+        var pan = Offset.Zero
+        var pastTouchSlop = false
+        val touchSlop = viewConfiguration.touchSlop
+        var sawMultiTouch = false
+
+        awaitFirstDown(requireUnconsumed = false)
+        do {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            val pressedChanges = event.changes.filter { it.pressed }
+            if (pressedChanges.size > 1 ||
+                pointerState.pressedCount > 1 ||
+                pointerState.hadMultiTouchInGesture
+            ) {
+                sawMultiTouch = true
+            }
+            val anyConsumed = event.changes.any { it.isConsumed }
+            val waitingForChildDrag = pressedChanges.size == 1 && !sawMultiTouch && pointerState.pendingChildDragCount > 0
+            if ((!sawMultiTouch && anyConsumed) || waitingForChildDrag) {
+                zoom = 1f
+                pan = Offset.Zero
+                pastTouchSlop = false
+                continue
+            }
+            val zoomChange = if (pressedChanges.size >= 2) event.calculateZoom() else 1f
+            val panChange = if (sawMultiTouch && pressedChanges.size < 2) {
+                Offset.Zero
+            } else {
+                event.calculatePan()
+            }
+            if (!pastTouchSlop) {
+                zoom *= zoomChange
+                pan += panChange
+                val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                val zoomMotion = abs(1 - zoom) * centroidSize
+                val panMotion = pan.getDistance()
+                if (zoomMotion > touchSlop || panMotion > touchSlop) {
+                    pastTouchSlop = true
+                }
+            }
+            if (pastTouchSlop) {
+                val centroid = event.calculateCentroid(useCurrent = false)
+                if (zoomChange != 1f || panChange != Offset.Zero) {
+                    onGesture(centroid, panChange, zoomChange)
+                }
+                event.changes.forEach {
+                    if (it.positionChanged()) {
+                        it.consume()
+                    }
+                }
+            }
+        } while (event.changes.any { it.pressed })
+    }
+}
+
 private suspend fun PointerInputScope.detectSinglePointerTap(
+    pointerState: BoardPointerState? = null,
     onTap: () -> Unit,
     onDoubleTap: (() -> Unit)? = null
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
+        if (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture)) {
+            return@awaitEachGesture
+        }
         val startPos = down.position
         val downId = down.id
         var cancelled = false
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Main)
-            if (event.changes.count { it.pressed } > 1) {
+            val isMultiTouch = event.changes.count { it.pressed } > 1 ||
+                (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture))
+            if (isMultiTouch) {
                 cancelled = true
                 break
             }
             val change = event.changes.firstOrNull { it.id == downId } ?: break
             if (change.changedToUpIgnoreConsumed()) {
-                change.consume()
+                if (pointerState != null && pointerState.hadMultiTouchInGesture) {
+                    cancelled = true
+                } else {
+                    change.consume()
+                }
                 break
             }
             if ((change.position - startPos).getDistance() > viewConfiguration.touchSlop) {
@@ -1955,7 +2662,12 @@ private suspend fun PointerInputScope.detectSinglePointerTap(
             awaitFirstDown(requireUnconsumed = false)
         }
         if (secondDown == null) {
-            onTap()
+            if (pointerState == null || !pointerState.hadMultiTouchInGesture) {
+                onTap()
+            }
+            return@awaitEachGesture
+        }
+        if (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture)) {
             return@awaitEachGesture
         }
         val secondStart = secondDown.position
@@ -1963,13 +2675,19 @@ private suspend fun PointerInputScope.detectSinglePointerTap(
         var secondCancelled = false
         while (true) {
             val event = awaitPointerEvent(PointerEventPass.Main)
-            if (event.changes.count { it.pressed } > 1) {
+            val isMultiTouch = event.changes.count { it.pressed } > 1 ||
+                (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture))
+            if (isMultiTouch) {
                 secondCancelled = true
                 break
             }
             val change = event.changes.firstOrNull { it.id == secondId } ?: break
             if (change.changedToUpIgnoreConsumed()) {
-                change.consume()
+                if (pointerState != null && pointerState.hadMultiTouchInGesture) {
+                    secondCancelled = true
+                } else {
+                    change.consume()
+                }
                 break
             }
             if ((change.position - secondStart).getDistance() > viewConfiguration.touchSlop) {
@@ -1977,46 +2695,88 @@ private suspend fun PointerInputScope.detectSinglePointerTap(
                 break
             }
         }
-        if (!secondCancelled) {
+        if (!secondCancelled && (pointerState == null || !pointerState.hadMultiTouchInGesture)) {
             onDoubleTap()
         }
     }
 }
 
 private suspend fun PointerInputScope.detectSinglePointerDrag(
+    pointerState: BoardPointerState? = null,
     requireUnconsumedDown: Boolean = true,
     consumeDownImmediately: Boolean = false,
+    localScaleProvider: () -> Float = { 1f },
     onDragStart: () -> Unit,
     onDragEnd: () -> Unit,
     onDragCancel: () -> Unit,
+    onMultiTouchAbort: (() -> Unit)? = null,
     onDrag: (dragAmount: Offset) -> Unit
 ) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = requireUnconsumedDown)
+        if (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture)) {
+            return@awaitEachGesture
+        }
         if (consumeDownImmediately) {
             down.consume()
         }
         val pointerId = down.id
+        val downTimeMs = down.uptimeMillis
+        val disambiguationMs = if (consumeDownImmediately) 0L else 95L
         var started = false
+        var aborted = false
         var totalDelta = Offset.Zero
         val slop = viewConfiguration.touchSlop
+        var registeredPending = false
+        if (!consumeDownImmediately && pointerState != null) {
+            pointerState.pendingChildDragCount++
+            registeredPending = true
+        }
+        val releasePending: () -> Unit = {
+            if (registeredPending) {
+                registeredPending = false
+                if (pointerState != null && pointerState.pendingChildDragCount > 0) {
+                    pointerState.pendingChildDragCount--
+                }
+            }
+        }
+
+        val abortDragCallback: () -> Unit = {
+            if (!aborted) {
+                aborted = true
+                releasePending()
+                if (started) {
+                    started = false
+                    if (onMultiTouchAbort != null) {
+                        onMultiTouchAbort()
+                    } else {
+                        onDragCancel()
+                    }
+                }
+            }
+        }
+        pointerState?.activeDragAborts?.add(abortDragCallback)
 
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Main)
-                if (event.changes.count { it.pressed } > 1) {
-                    if (started) {
-                        started = false
-                        onDragCancel()
-                    }
+                val isMultiTouch = aborted ||
+                    event.changes.count { it.pressed } > 1 ||
+                    (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture))
+                if (isMultiTouch) {
+                    abortDragCallback()
                     return@awaitEachGesture
                 }
                 val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                 if (requireUnconsumedDown && !started && change.isConsumed) {
+                    releasePending()
                     return@awaitEachGesture
                 }
                 if (!change.pressed || change.changedToUpIgnoreConsumed()) {
-                    if (started) {
+                    releasePending()
+                    if (aborted || (pointerState != null && pointerState.hadMultiTouchInGesture)) {
+                        abortDragCallback()
+                    } else if (started) {
                         change.consume()
                         started = false
                         onDragEnd()
@@ -2026,11 +2786,18 @@ private suspend fun PointerInputScope.detectSinglePointerDrag(
                 val delta = change.position - change.previousPosition
                 if (!started) {
                     totalDelta += delta
-                    if (totalDelta.getDistance() > slop) {
+                    val elapsedMs = change.uptimeMillis - downTimeMs
+                    val effectiveSlop = slop / localScaleProvider().coerceAtLeast(1f)
+                    if (totalDelta.getDistance() > effectiveSlop && elapsedMs >= disambiguationMs) {
+                        if (aborted || (pointerState != null && (pointerState.pressedCount > 1 || pointerState.hadMultiTouchInGesture))) {
+                            abortDragCallback()
+                            return@awaitEachGesture
+                        }
                         started = true
+                        releasePending()
                         change.consume()
                         onDragStart()
-                        if (delta != Offset.Zero) onDrag(delta)
+                        if (!aborted && delta != Offset.Zero) onDrag(delta)
                     }
                 } else if (delta != Offset.Zero) {
                     change.consume()
@@ -2038,8 +2805,34 @@ private suspend fun PointerInputScope.detectSinglePointerDrag(
                 }
             }
         } catch (e: Exception) {
-            if (started) onDragCancel()
+            releasePending()
+            if (started) {
+                started = false
+                onDragCancel()
+            }
             throw e
+        } finally {
+            releasePending()
+            pointerState?.activeDragAborts?.remove(abortDragCallback)
+            if (started && (aborted || (pointerState != null && pointerState.hadMultiTouchInGesture))) {
+                started = false
+                if (onMultiTouchAbort != null) onMultiTouchAbort() else onDragCancel()
+            }
         }
     }
 }
+
+internal enum class BoardImageLodTier(val decodeMaxPx: Int, val keySuffix: String) {
+    MICRO(180, "lod_micro"),
+    LOW(360, "lod_low"),
+    MID(640, "lod_mid"),
+    HIGH(1440, "lod_hi")
+}
+
+internal fun computeBoardImageLod(zoom: Float): BoardImageLodTier = when {
+    zoom <= 0.30f -> BoardImageLodTier.MICRO
+    zoom <= 0.70f -> BoardImageLodTier.LOW
+    zoom < 1.55f -> BoardImageLodTier.MID
+    else -> BoardImageLodTier.HIGH
+}
+

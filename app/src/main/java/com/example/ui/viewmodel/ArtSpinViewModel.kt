@@ -1,5 +1,6 @@
 package com.example.ui.viewmodel
 
+import android.content.Context
 import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
@@ -9,26 +10,44 @@ import com.example.audio.StudioSoundEngine
 import com.example.data.ArtSpinDataSource
 import com.example.data.BoardRepository
 import com.example.data.ColorPalettesRepository
+import com.example.data.ImageOrganizerRepository
+import com.example.data.PinterestBoardImporter
+import com.example.data.PinterestFailureReason
+import com.example.data.PinterestImportException
 import com.example.data.ReferenceCardsRepository
+import com.example.data.SketchbookRepository
 import com.example.data.TextCardsRepository
 import com.example.data.WheelLocksSnapshot
 import com.example.data.WheelLocksStore
 import com.example.model.ArtistWheel
 import com.example.model.BoardWorkspace
+import com.example.model.ColorPaletteLibrary
 import com.example.model.ImportedFontItem
+import com.example.model.OrganizedImageItem
+import com.example.model.OrganizerFolder
+import com.example.model.OrganizerTag
+import com.example.model.POMODORO_STACK_ID
 import com.example.model.PracticeEntry
 import com.example.model.ReferenceCard
 import com.example.model.ReferencePixelMode
 import com.example.model.ReferenceStackWorkspace
 import com.example.model.SavedColorPalette
+import com.example.model.SketchbookFormat
+import com.example.model.SketchbookWorkspace
 import com.example.model.TextCardItem
+import com.example.model.TextLibraryWorkspace
 import com.example.model.UiState
 import com.example.model.WheelCategory
 import com.example.model.WheelPalette
 import com.example.model.toHexRgb
+import com.example.ui.components.TextCardPngExporter
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,10 +82,31 @@ data class ReferenceSessionState(
     val grayscaleMode: Boolean = false,
     val isMirrored: Boolean = false,
     val rotationQuarterTurns: Int = 0,
+    val transformCardId: String? = null,
     val pixelMode: ReferencePixelMode = ReferencePixelMode.OFF,
     val pixelDim: Int = 0,
     val blurRadius: Float = 0f,
     val completedInSession: Int = 0
+)
+
+data class BoardViewportState(
+    val panX: Float = 0f,
+    val panY: Float = 0f,
+    val zoom: Float = 1f
+)
+
+data class SketchbookViewState(
+    val openedBookId: String? = null,
+    val isGridView: Boolean = false,
+    val shelfIsGridView: Boolean = false,
+    val spreadIndexByBook: Map<String, Int> = emptyMap(),
+    val zoomBookId: String? = null,
+    val zoomSlotIdx: Int = -1,
+    val bookZoom: Float = 1f,
+    val bookPanX: Float = 0f,
+    val bookPanY: Float = 0f,
+    val shelfScrollIndex: Int = 0,
+    val shelfScrollOffset: Int = 0
 )
 
 class ArtSpinViewModel(
@@ -75,6 +115,8 @@ class ArtSpinViewModel(
     private val boardRepository: BoardRepository,
     private val textCardsRepository: TextCardsRepository,
     private val colorPalettesRepository: ColorPalettesRepository,
+    private val sketchbookRepository: SketchbookRepository,
+    private val imageOrganizerRepository: ImageOrganizerRepository,
     private val wheelLocksStore: WheelLocksStore,
     private val currentUserId: String
 ) : ViewModel() {
@@ -164,6 +206,26 @@ class ArtSpinViewModel(
             initialValue = emptyList()
         )
 
+    val textLibraries: StateFlow<List<TextLibraryWorkspace>> = textCardsRepository.libraries
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val activeTextLibrary: StateFlow<TextLibraryWorkspace> = combine(
+        textCardsRepository.libraries,
+        textCardsRepository.activeLibraryId
+    ) { list, activeId ->
+        list.firstOrNull { it.id == activeId }
+            ?: list.firstOrNull()
+            ?: TextLibraryWorkspace(id = "txtlib_default", name = "Principal", updatedAtMillis = 0L)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = TextLibraryWorkspace(id = "txtlib_default", name = "Principal", updatedAtMillis = 0L)
+    )
+
     val importedFonts: StateFlow<List<ImportedFontItem>> = textCardsRepository.importedFonts
         .stateIn(
             scope = viewModelScope,
@@ -185,6 +247,26 @@ class ArtSpinViewModel(
             initialValue = emptyList()
         )
 
+    val colorLibraries: StateFlow<List<ColorPaletteLibrary>> = colorPalettesRepository.libraries
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val activeColorLibrary: StateFlow<ColorPaletteLibrary> = combine(
+        colorPalettesRepository.libraries,
+        colorPalettesRepository.activeLibraryId
+    ) { libs, activeId ->
+        libs.firstOrNull { it.id == activeId }
+            ?: libs.firstOrNull()
+            ?: ColorPaletteLibrary(id = "collib_default", name = "Principal", updatedAtMillis = 0L)
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = ColorPaletteLibrary(id = "collib_default", name = "Principal", updatedAtMillis = 0L)
+    )
+
     val activeBoard: StateFlow<BoardWorkspace> = combine(
         boardRepository.boards,
         boardRepository.activeBoardId
@@ -197,6 +279,41 @@ class ArtSpinViewModel(
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = BoardWorkspace(id = "board_default", name = "Board principal", updatedAtMillis = 0L)
     )
+
+    val sketchbooks: StateFlow<List<SketchbookWorkspace>> = sketchbookRepository.sketchbooks
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val activeSketchbookId: StateFlow<String?> = sketchbookRepository.activeSketchbookId
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
+        )
+
+    val organizerFolders: StateFlow<List<OrganizerFolder>> = imageOrganizerRepository.folders
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val organizerTags: StateFlow<List<OrganizerTag>> = imageOrganizerRepository.tags
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val organizerItems: StateFlow<List<OrganizedImageItem>> = imageOrganizerRepository.items
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
 
     private val _selectedWheelId = MutableStateFlow<String?>(null)
     val selectedWheelId: StateFlow<String?> = _selectedWheelId.asStateFlow()
@@ -232,6 +349,8 @@ class ArtSpinViewModel(
             boardRepository.loadIfNeeded()
             textCardsRepository.loadIfNeeded()
             colorPalettesRepository.loadIfNeeded()
+            sketchbookRepository.loadIfNeeded()
+            imageOrganizerRepository.loadIfNeeded()
             val snapshot = wheelLocksStore.load()
             _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
             _autoLockAfterSpin.value = snapshot.autoLockAfterSpin
@@ -642,53 +761,82 @@ class ArtSpinViewModel(
         }
     }
 
+    fun addReferenceTextCard(textCard: TextCardItem, renderedFilePath: String) {
+        viewModelScope.launch {
+            referenceRepository.addTextCard(textCard, renderedFilePath)
+                .onFailure { emitMessage("No se pudo crear la tarjeta de texto.") }
+        }
+    }
+
+    fun updateReferenceTextCard(cardId: String, textCard: TextCardItem, renderedFilePath: String) {
+        viewModelScope.launch {
+            referenceRepository.updateTextCard(cardId, textCard, renderedFilePath)
+                .onFailure { emitMessage("No se pudo actualizar la tarjeta de texto.") }
+        }
+    }
+
+    fun sendReferenceTextCardToTextTab(textCard: TextCardItem) {
+        viewModelScope.launch {
+            textCardsRepository.createCard(
+                textCard.copy(
+                    id = "",
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+            emitMessage("Tarjeta enviada a Texto.")
+        }
+    }
+
     fun nextReferenceCard(fromTimerAutoAdvance: Boolean = false) {
+        val interval = _refSessionState.value.intervalSeconds
+        _refSessionState.update { state ->
+            state.copy(
+                remainingSeconds = interval,
+                isMirrored = false,
+                rotationQuarterTurns = 0,
+                transformCardId = null,
+                completedInSession = if (fromTimerAutoAdvance) state.completedInSession + 1 else state.completedInSession
+            )
+        }
         viewModelScope.launch {
             referenceRepository.moveTopToBack()
-            val interval = _refSessionState.value.intervalSeconds
-            _refSessionState.update { state ->
-                state.copy(
-                    remainingSeconds = interval,
-                    isMirrored = false,
-                    rotationQuarterTurns = 0,
-                    completedInSession = if (fromTimerAutoAdvance) state.completedInSession + 1 else state.completedInSession
-                )
-            }
         }
     }
 
     fun previousReferenceCard() {
+        val interval = _refSessionState.value.intervalSeconds
+        _refSessionState.update {
+            it.copy(
+                remainingSeconds = interval,
+                isMirrored = false,
+                rotationQuarterTurns = 0,
+                transformCardId = null
+            )
+        }
         viewModelScope.launch {
             referenceRepository.moveBackToTop()
-            val interval = _refSessionState.value.intervalSeconds
-            _refSessionState.update {
-                it.copy(
-                    remainingSeconds = interval,
-                    isMirrored = false,
-                    rotationQuarterTurns = 0
-                )
-            }
         }
     }
 
     fun shuffleReferenceCards() {
+        val interval = _refSessionState.value.intervalSeconds
+        _refSessionState.update {
+            it.copy(
+                remainingSeconds = interval,
+                isMirrored = false,
+                rotationQuarterTurns = 0,
+                transformCardId = null
+            )
+        }
         viewModelScope.launch {
             referenceRepository.shuffleCards()
-            val interval = _refSessionState.value.intervalSeconds
-            _refSessionState.update {
-                it.copy(
-                    remainingSeconds = interval,
-                    isMirrored = false,
-                    rotationQuarterTurns = 0
-                )
-            }
         }
     }
 
     fun deleteReferenceCard(cardId: String) {
+        _refSessionState.update { it.copy(isMirrored = false, rotationQuarterTurns = 0, transformCardId = null) }
         viewModelScope.launch {
             referenceRepository.deleteCard(cardId)
-            _refSessionState.update { it.copy(isMirrored = false, rotationQuarterTurns = 0) }
             if (referenceCards.value.size <= 1) {
                 refTimerJob?.cancel()
                 _refSessionState.update { it.copy(isRunning = false) }
@@ -712,18 +860,54 @@ class ArtSpinViewModel(
     }
 
     fun toggleReferenceMirror() {
-        _refSessionState.update { it.copy(isMirrored = !it.isMirrored) }
+        val topId = referenceCards.value.firstOrNull()?.id
+        _refSessionState.update { state ->
+            val sameCard = state.transformCardId == null || state.transformCardId == topId
+            val currentMirrored = if (sameCard) state.isMirrored else false
+            val currentTurns = if (sameCard) state.rotationQuarterTurns else 0
+            state.copy(
+                isMirrored = !currentMirrored,
+                rotationQuarterTurns = currentTurns,
+                transformCardId = topId
+            )
+        }
     }
 
     fun rotateReferenceRight() {
-        _refSessionState.update { it.copy(rotationQuarterTurns = it.rotationQuarterTurns + 1) }
+        val topId = referenceCards.value.firstOrNull()?.id
+        _refSessionState.update { state ->
+            val sameCard = state.transformCardId == null || state.transformCardId == topId
+            val currentMirrored = if (sameCard) state.isMirrored else false
+            val currentTurns = if (sameCard) state.rotationQuarterTurns else 0
+            state.copy(
+                rotationQuarterTurns = currentTurns + 1,
+                isMirrored = currentMirrored,
+                transformCardId = topId
+            )
+        }
     }
 
     fun cycleReferencePixelMode(enabledDims: List<Int> = listOf(2, 3, 4, 5)) {
         _refSessionState.update { state ->
             val nextDim = com.example.model.nextPixelDimInList(state.pixelDim, enabledDims)
-            val nextMode = ReferencePixelMode.entries.firstOrNull { it.gridDim == nextDim } ?: ReferencePixelMode.OFF
+            val nextMode = ReferencePixelMode.entries.firstOrNull { it.gridDim == nextDim }
+                ?: if (nextDim > 0) ReferencePixelMode.GRID_5X5 else ReferencePixelMode.OFF
             state.copy(pixelMode = nextMode, pixelDim = nextDim)
+        }
+    }
+
+    fun setReferenceCardSecondaryImage(cardId: String, uri: Uri) {
+        viewModelScope.launch {
+            referenceRepository.setCardSecondaryImage(cardId, uri)
+                .onSuccess { emitMessage("Imagen comparativa añadida.") }
+                .onFailure { emitMessage("No se pudo añadir la imagen comparativa.") }
+        }
+    }
+
+    fun clearReferenceCardSecondaryImage(cardId: String) {
+        viewModelScope.launch {
+            referenceRepository.clearCardSecondaryImage(cardId)
+            emitMessage("Imagen comparativa eliminada.")
         }
     }
 
@@ -741,7 +925,8 @@ class ArtSpinViewModel(
                 isRunning = false,
                 remainingSeconds = it.intervalSeconds,
                 isMirrored = false,
-                rotationQuarterTurns = 0
+                rotationQuarterTurns = 0,
+                transformCardId = null
             )
         }
         viewModelScope.launch { referenceRepository.selectStack(stackId) }
@@ -754,7 +939,8 @@ class ArtSpinViewModel(
                 isRunning = false,
                 remainingSeconds = it.intervalSeconds,
                 isMirrored = false,
-                rotationQuarterTurns = 0
+                rotationQuarterTurns = 0,
+                transformCardId = null
             )
         }
         viewModelScope.launch { referenceRepository.createStack(name) }
@@ -770,7 +956,8 @@ class ArtSpinViewModel(
 
     fun toggleReferenceTimerRunning() {
         val state = _refSessionState.value
-        if (state.intervalSeconds <= 0 || referenceCards.value.isEmpty()) return
+        val isPomodoro = activeReferenceStack.value.id == POMODORO_STACK_ID
+        if (state.intervalSeconds <= 0 || (referenceCards.value.isEmpty() && !isPomodoro)) return
         if (state.isRunning) {
             refTimerJob?.cancel()
             _refSessionState.update { it.copy(isRunning = false) }
@@ -787,13 +974,16 @@ class ArtSpinViewModel(
             while (true) {
                 delay(1000L)
                 val current = _refSessionState.value
-                if (!current.isRunning || current.intervalSeconds <= 0 || referenceCards.value.isEmpty()) {
+                val isPomodoro = activeReferenceStack.value.id == POMODORO_STACK_ID
+                if (!current.isRunning || current.intervalSeconds <= 0 || (referenceCards.value.isEmpty() && !isPomodoro)) {
                     _refSessionState.update { it.copy(isRunning = false) }
                     break
                 }
                 if (current.remainingSeconds <= 1) {
                     StudioSoundEngine.play(StudioSoundCue.TIMER_FINISH)
-                    referenceRepository.moveTopToBack()
+                    if (referenceCards.value.isNotEmpty()) {
+                        referenceRepository.moveTopToBack()
+                    }
                     _refSessionState.update { state ->
                         state.copy(
                             remainingSeconds = state.intervalSeconds,
@@ -835,10 +1025,15 @@ class ArtSpinViewModel(
         }
     }
 
-    fun importBoardImages(uris: List<Uri>, lockNewImages: Boolean = false) {
+    fun importBoardImages(
+        uris: List<Uri>,
+        lockNewImages: Boolean = false,
+        centerX: Float? = null,
+        centerY: Float? = null
+    ) {
         if (uris.isEmpty()) return
         viewModelScope.launch {
-            boardRepository.importImages(uris, lockNewImages)
+            boardRepository.importImages(uris, lockNewImages, centerX, centerY)
                 .onSuccess { count ->
                     if (count > 0) {
                         emitMessage("$count ${if (count == 1) "imagen añadida al board" else "imágenes añadidas al board"}.")
@@ -876,6 +1071,11 @@ class ArtSpinViewModel(
 
     fun recordBoardDragSnapshot() {
         boardRepository.recordUndoSnapshotForGesture()
+    }
+
+    fun cancelBoardDragSnapshot() {
+        boardRepository.cancelDragRestoreInMemory()
+        viewModelScope.launch { boardRepository.cancelDragRestoreSnapshot() }
     }
 
     fun undoBoard() {
@@ -947,6 +1147,16 @@ class ArtSpinViewModel(
         viewModelScope.launch { boardRepository.deleteItem(id) }
     }
 
+    fun duplicateBoardItems(itemIds: Set<String>, onDuplicated: (List<String>) -> Unit = {}) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val newIds = boardRepository.duplicateItems(itemIds)
+            if (newIds.isNotEmpty()) {
+                onDuplicated(newIds)
+            }
+        }
+    }
+
     fun addBoardNote(
         text: String,
         colorHex: String,
@@ -954,7 +1164,9 @@ class ArtSpinViewModel(
         textAlign: String,
         isBold: Boolean,
         isItalic: Boolean,
-        textColorHex: String
+        textColorHex: String,
+        centerX: Float? = null,
+        centerY: Float? = null
     ) {
         viewModelScope.launch {
             boardRepository.addNote(
@@ -964,7 +1176,9 @@ class ArtSpinViewModel(
                 textAlign = textAlign,
                 isBold = isBold,
                 isItalic = isItalic,
-                textColorHex = textColorHex
+                textColorHex = textColorHex,
+                x = centerX ?: 36f,
+                y = centerY ?: 44f
             )
         }
     }
@@ -1043,7 +1257,29 @@ class ArtSpinViewModel(
         viewModelScope.launch { boardRepository.arrangeGrid(columns) }
     }
 
-    // --- Texto (Logo & Typography Studio Cards) ---
+    // --- Texto (Logo & Typography Studio Cards + Multi-Library) ---
+
+    fun selectTextLibrary(libraryId: String) {
+        viewModelScope.launch { textCardsRepository.selectLibrary(libraryId) }
+    }
+
+    fun createTextLibrary(name: String) {
+        viewModelScope.launch {
+            textCardsRepository.createLibrary(name)
+            emitMessage("Librería \"$name\" creada.")
+        }
+    }
+
+    fun renameTextLibrary(libraryId: String, newName: String) {
+        viewModelScope.launch { textCardsRepository.renameLibrary(libraryId, newName) }
+    }
+
+    fun deleteTextLibrary(libraryId: String) {
+        viewModelScope.launch {
+            textCardsRepository.deleteLibrary(libraryId)
+            emitMessage("Librería eliminada.")
+        }
+    }
 
     fun addTextCard(draft: TextCardItem) {
         viewModelScope.launch {
@@ -1105,6 +1341,14 @@ class ArtSpinViewModel(
         viewModelScope.launch { textCardsRepository.setCollageSlotCard(slotIndex, cardId) }
     }
 
+    fun adjustCollageTextSizes(cardIds: Set<String>, deltaSp: Float) {
+        viewModelScope.launch { textCardsRepository.adjustCollageSizes(cardIds, textDeltaSp = deltaSp) }
+    }
+
+    fun adjustCollageShapeScales(cardIds: Set<String>, deltaScale: Float) {
+        viewModelScope.launch { textCardsRepository.adjustCollageSizes(cardIds, shapeScaleDelta = deltaScale) }
+    }
+
     fun importCustomFont(uri: Uri) {
         viewModelScope.launch {
             textCardsRepository.importFontFromUri(uri)
@@ -1118,6 +1362,83 @@ class ArtSpinViewModel(
 
     suspend fun importTextCardBackgroundImage(uri: Uri): Result<String> =
         textCardsRepository.importCardBackgroundFromUri(uri)
+
+    suspend fun importFileAsTextCardBackground(sourcePath: String): Result<String> =
+        textCardsRepository.importBackgroundFromFile(sourcePath)
+
+    // --- Cross-section Shared Libraries Actions ---
+
+    fun importImagesToReferenceStack(paths: List<String>) {
+        if (paths.isEmpty()) return
+        viewModelScope.launch {
+            referenceRepository.importCardFiles(paths)
+                .onSuccess { count ->
+                    if (count > 0) emitMessage("$count imágenes añadidas a Tarjetas.")
+                }
+                .onFailure { emitMessage("No se pudieron importar a Tarjetas.") }
+        }
+    }
+
+    fun importImagesToBoard(paths: List<String>, lockNewImages: Boolean = false) {
+        if (paths.isEmpty()) return
+        viewModelScope.launch {
+            boardRepository.importImageFiles(paths, lockNewImages)
+                .onSuccess { count ->
+                    if (count > 0) emitMessage("$count imágenes añadidas al Board.")
+                }
+                .onFailure { emitMessage("No se pudieron añadir al Board.") }
+        }
+    }
+
+    fun importTextCardsToBoard(context: Context, cards: List<TextCardItem>, lockNewImages: Boolean = false) {
+        if (cards.isEmpty()) return
+        viewModelScope.launch {
+            val fonts = importedFonts.value
+            val bitmaps = withContext(Dispatchers.IO) {
+                cards.map { TextCardPngExporter.renderCardBitmap(context.applicationContext, it, fonts) }
+            }
+            boardRepository.importBitmaps(bitmaps, lockNewImages)
+                .onSuccess { count ->
+                    bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                    if (count > 0) emitMessage("$count tarjetas enviadas al Board.")
+                }
+                .onFailure {
+                    bitmaps.forEach { if (!it.isRecycled) it.recycle() }
+                    emitMessage("No se pudieron enviar al Board.")
+                }
+        }
+    }
+
+    fun importTextCardsToReferenceStack(context: Context, cards: List<TextCardItem>) {
+        if (cards.isEmpty()) return
+        viewModelScope.launch {
+            val fonts = importedFonts.value
+            val tempDir = File(context.cacheDir, "shared_text_refs").apply { mkdirs() }
+            val tempPaths = withContext(Dispatchers.IO) {
+                cards.map { card ->
+                    val bmp = TextCardPngExporter.renderCardBitmap(context.applicationContext, card, fonts)
+                    val out = File(tempDir, "txref_${UUID.randomUUID().toString().replace("-", "").take(10)}.png")
+                    try {
+                        out.outputStream().use { stream ->
+                            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, stream)
+                        }
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                    out.absolutePath
+                }
+            }
+            referenceRepository.importCardFiles(tempPaths)
+                .onSuccess { count ->
+                    tempPaths.forEach { runCatching { File(it).delete() } }
+                    if (count > 0) emitMessage("$count tarjetas enviadas a Tarjetas.")
+                }
+                .onFailure {
+                    tempPaths.forEach { runCatching { File(it).delete() } }
+                    emitMessage("No se pudieron enviar a Tarjetas.")
+                }
+        }
+    }
 
     fun deleteCustomFont(fontId: String) {
         viewModelScope.launch {
@@ -1139,8 +1460,542 @@ class ArtSpinViewModel(
         }
     }
 
+    fun selectColorLibrary(libraryId: String) {
+        viewModelScope.launch { colorPalettesRepository.selectLibrary(libraryId) }
+    }
+
+    fun createColorLibrary(name: String) {
+        viewModelScope.launch {
+            colorPalettesRepository.createLibrary(name)
+            emitMessage("Biblioteca \"$name\" creada.")
+        }
+    }
+
+    fun renameColorLibrary(libraryId: String, newName: String) {
+        viewModelScope.launch { colorPalettesRepository.renameLibrary(libraryId, newName) }
+    }
+
+    fun deleteColorLibrary(libraryId: String) {
+        viewModelScope.launch {
+            colorPalettesRepository.deleteLibrary(libraryId)
+            emitMessage("Biblioteca eliminada.")
+        }
+    }
+
     fun showStudioMessage(msg: String) {
         emitMessage(msg)
+    }
+
+    // --- Sketchbook Actions ---
+
+    fun selectSketchbook(id: String) {
+        viewModelScope.launch { sketchbookRepository.selectSketchbook(id) }
+    }
+
+    fun createSketchbook(
+        title: String,
+        coverColorHex: String,
+        formatKey: String = SketchbookFormat.PORTRAIT_3_4.name,
+        paperColorHex: String = "#F6F2E9",
+        showPageNumbers: Boolean = true
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.createSketchbook(
+                title = title,
+                coverColorHex = coverColorHex,
+                formatKey = formatKey,
+                paperColorHex = paperColorHex,
+                showPageNumbers = showPageNumbers
+            )
+        }
+    }
+
+    fun renameSketchbook(id: String, newTitle: String) {
+        viewModelScope.launch { sketchbookRepository.renameSketchbook(id, newTitle) }
+    }
+
+    fun updateSketchbookCoverColor(id: String, colorHex: String) {
+        viewModelScope.launch { sketchbookRepository.updateCoverColor(id, colorHex) }
+    }
+
+    fun updateSketchbookSettings(
+        id: String,
+        formatKey: String? = null,
+        paperColorHex: String? = null,
+        showPageNumbers: Boolean? = null,
+        coverColorHex: String? = null,
+        bulkFitMode: String? = null,
+        bulkDoubleSpread: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.updateBookSettings(
+                id = id,
+                formatKey = formatKey,
+                paperColorHex = paperColorHex,
+                showPageNumbers = showPageNumbers,
+                coverColorHex = coverColorHex,
+                bulkFitMode = bulkFitMode,
+                bulkDoubleSpread = bulkDoubleSpread
+            )
+        }
+    }
+
+    fun setSketchbookCoverImageFromUri(id: String, uri: Uri) {
+        viewModelScope.launch { sketchbookRepository.setCoverImageFromUri(id, uri) }
+    }
+
+    fun setSketchbookBackCoverImageFromUri(id: String, uri: Uri) {
+        viewModelScope.launch { sketchbookRepository.setBackCoverImageFromUri(id, uri) }
+    }
+
+    fun setSketchbookCoverPage(sketchbookId: String, filePath: String?) {
+        viewModelScope.launch {
+            sketchbookRepository.setCoverPage(sketchbookId, filePath)
+            emitMessage("Portada actualizada.")
+        }
+    }
+
+    fun setSketchbookBackCoverPage(sketchbookId: String, filePath: String?) {
+        viewModelScope.launch {
+            sketchbookRepository.setBackCoverPage(sketchbookId, filePath)
+            emitMessage("Contraportada actualizada.")
+        }
+    }
+
+    fun setSketchbookCoverTextCard(id: String, textCard: TextCardItem?, renderedSourcePath: String?) {
+        viewModelScope.launch {
+            sketchbookRepository.setCoverTextCard(id, textCard, renderedSourcePath)
+            emitMessage("Portada actualizada.")
+        }
+    }
+
+    fun setSketchbookBackCoverTextCard(id: String, textCard: TextCardItem?, renderedSourcePath: String?) {
+        viewModelScope.launch {
+            sketchbookRepository.setBackCoverTextCard(id, textCard, renderedSourcePath)
+            emitMessage("Contraportada actualizada.")
+        }
+    }
+
+    fun updateSketchbookCoverFitMode(sketchbookId: String, isFrontCover: Boolean, fitMode: String) {
+        viewModelScope.launch { sketchbookRepository.updateCoverFitMode(sketchbookId, isFrontCover, fitMode) }
+    }
+
+    fun swapSketchbookCovers(id: String) {
+        viewModelScope.launch { sketchbookRepository.swapCovers(id) }
+    }
+
+    fun deleteSketchbook(id: String) {
+        viewModelScope.launch { sketchbookRepository.deleteSketchbook(id) }
+    }
+
+    fun addSketchbookPagesFromUris(sketchbookId: String, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            sketchbookRepository.addPagesFromUris(sketchbookId, uris)
+                .onSuccess { count ->
+                    if (count > 0) emitMessage("$count páginas añadidas.")
+                }
+                .onFailure { emitMessage("No se pudieron añadir páginas.") }
+        }
+    }
+
+    fun addSketchbookTextCardPage(
+        sketchbookId: String,
+        textCard: TextCardItem,
+        renderedSourcePath: String,
+        isDoubleSpread: Boolean = false
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.addTextCardPage(sketchbookId, textCard, renderedSourcePath, isDoubleSpread)
+                .onFailure { emitMessage("No se pudo añadir la página de texto.") }
+        }
+    }
+
+    fun updateSketchbookTextCardPage(
+        sketchbookId: String,
+        pageId: String,
+        textCard: TextCardItem,
+        renderedSourcePath: String
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.updateTextCardPage(sketchbookId, pageId, textCard, renderedSourcePath)
+                .onFailure { emitMessage("No se pudo actualizar la página.") }
+        }
+    }
+
+    fun updateSketchbookPageOptions(
+        sketchbookId: String,
+        pageId: String,
+        fitMode: String? = null,
+        isDoubleSpread: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.updatePageOptions(sketchbookId, pageId, fitMode, isDoubleSpread)
+        }
+    }
+
+    fun addSketchbookBlankPage(
+        sketchbookId: String,
+        insertAtIndex: Int? = null,
+        isDoubleSpread: Boolean = false
+    ) {
+        viewModelScope.launch {
+            sketchbookRepository.addBlankPage(sketchbookId, insertAtIndex, isDoubleSpread)
+        }
+    }
+
+    fun clearSketchbookPageToBlank(sketchbookId: String, pageId: String) {
+        viewModelScope.launch {
+            sketchbookRepository.clearPageToBlank(sketchbookId, pageId)
+        }
+    }
+
+    fun setSketchbookPageImageFromUri(sketchbookId: String, pageId: String, uri: Uri) {
+        viewModelScope.launch {
+            sketchbookRepository.setPageImageFromUri(sketchbookId, pageId, uri)
+                .onFailure { emitMessage("No se pudo cargar la imagen.") }
+        }
+    }
+
+    fun deleteSketchbookPage(sketchbookId: String, pageId: String) {
+        viewModelScope.launch { sketchbookRepository.deletePage(sketchbookId, pageId) }
+    }
+
+    fun reorderSketchbookPages(sketchbookId: String, fromIndex: Int, toIndex: Int) {
+        viewModelScope.launch { sketchbookRepository.reorderPages(sketchbookId, fromIndex, toIndex) }
+    }
+
+    fun reorderSketchbookPagesById(sketchbookId: String, orderedPageIds: List<String>) {
+        viewModelScope.launch { sketchbookRepository.reorderPagesById(sketchbookId, orderedPageIds) }
+    }
+
+    fun reorderSketchbooks(orderedIds: List<String>) {
+        viewModelScope.launch { sketchbookRepository.reorderSketchbooks(orderedIds) }
+    }
+
+    fun stackSketchbooks(sourceBookId: String, targetBookId: String, preferredTitle: String? = null) {
+        viewModelScope.launch { sketchbookRepository.stackSketchbooks(sourceBookId, targetBookId, preferredTitle) }
+    }
+
+    fun unstackSketchbook(bookId: String) {
+        viewModelScope.launch { sketchbookRepository.unstackBook(bookId) }
+    }
+
+    fun renameSketchbookStack(stackId: String, newTitle: String) {
+        viewModelScope.launch { sketchbookRepository.renameStack(stackId, newTitle) }
+    }
+
+    fun disbandSketchbookStack(stackId: String) {
+        viewModelScope.launch { sketchbookRepository.disbandStack(stackId) }
+    }
+
+    // --- Play-Compliant Image & Tag Organizer Actions ---
+
+    fun linkOrganizerSafFolder(treeUri: Uri) {
+        viewModelScope.launch {
+            imageOrganizerRepository.linkSafFolder(treeUri)
+                .onSuccess { count -> emitMessage("Carpeta vinculada ($count imágenes).") }
+                .onFailure { emitMessage("No se pudo vincular la carpeta.") }
+        }
+    }
+
+    fun createOrganizerInternalFolder(name: String) {
+        viewModelScope.launch { imageOrganizerRepository.createInternalFolder(name) }
+    }
+
+    fun importOrganizerPhotos(folderId: String?, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            imageOrganizerRepository.importPhotosToInternalFolder(folderId, uris)
+                .onSuccess { count ->
+                    if (count > 0) emitMessage("$count imágenes importadas.")
+                }
+                .onFailure { emitMessage("No se pudieron importar las imágenes.") }
+        }
+    }
+
+    fun refreshOrganizerSafFolders() {
+        viewModelScope.launch { imageOrganizerRepository.refreshSafFolders() }
+    }
+
+    fun deleteOrganizerFolder(folderId: String) {
+        viewModelScope.launch { imageOrganizerRepository.deleteFolder(folderId) }
+    }
+
+    fun deleteOrganizerImages(itemIds: Set<String>) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.deleteImages(itemIds)
+            if (count > 0) {
+                emitMessage(
+                    if (count == 1) "1 imagen eliminada."
+                    else "$count imágenes eliminadas."
+                )
+            }
+        }
+    }
+
+    fun setOrganizerFolderCover(folderId: String, coverUriString: String?) {
+        viewModelScope.launch { imageOrganizerRepository.setFolderCover(folderId, coverUriString) }
+    }
+
+    private val _isPinterestImporting = MutableStateFlow(false)
+    val isPinterestImporting: StateFlow<Boolean> = _isPinterestImporting.asStateFlow()
+
+    fun importPinterestBoardToOrganizer(
+        url: String,
+        targetFolderId: String?,
+        cacheDir: File,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (_isPinterestImporting.value) return
+        viewModelScope.launch {
+            _isPinterestImporting.value = true
+            val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
+            var succeeded = false
+            try {
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val download = downloadRes.getOrElse { err ->
+                    emitMessage(formatPinterestError(err))
+                    return@launch
+                }
+                imageOrganizerRepository.importFilesToInternalFolder(
+                    folderId = targetFolderId,
+                    sourceFiles = download.downloadedFiles,
+                    preferredFolderName = download.boardTitle ?: "Pinterest"
+                ).onSuccess { count ->
+                    succeeded = count > 0
+                    if (count > 0) {
+                        val titleSuffix = download.boardTitle?.let { " · $it" }.orEmpty()
+                        emitMessage("$count imágenes importadas$titleSuffix.")
+                    } else {
+                        emitMessage("No se encontraron imágenes descargables en ese enlace de Pinterest.")
+                    }
+                }.onFailure {
+                    emitMessage("No se pudieron importar las imágenes de Pinterest.")
+                }
+            } finally {
+                withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
+                _isPinterestImporting.value = false
+                onComplete(succeeded)
+            }
+        }
+    }
+
+    fun importPinterestBoardToReferences(
+        url: String,
+        cacheDir: File,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (_isPinterestImporting.value) return
+        viewModelScope.launch {
+            _isPinterestImporting.value = true
+            val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
+            var succeeded = false
+            try {
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val download = downloadRes.getOrElse { err ->
+                    emitMessage(formatPinterestError(err))
+                    return@launch
+                }
+                val paths = download.downloadedFiles.map { it.absolutePath }
+                referenceRepository.importCardFiles(paths).onSuccess { count ->
+                    succeeded = count > 0
+                    if (count > 0) {
+                        val titleSuffix = download.boardTitle?.let { " · $it" }.orEmpty()
+                        emitMessage("$count referencias importadas$titleSuffix.")
+                    } else {
+                        emitMessage("No se encontraron imágenes descargables en ese enlace de Pinterest.")
+                    }
+                }.onFailure {
+                    emitMessage("No se pudieron importar las imágenes de Pinterest.")
+                }
+            } finally {
+                withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
+                _isPinterestImporting.value = false
+                onComplete(succeeded)
+            }
+        }
+    }
+
+    fun importPinterestBoardToBoard(
+        url: String,
+        cacheDir: File,
+        centerX: Float? = null,
+        centerY: Float? = null,
+        onComplete: (Boolean) -> Unit
+    ) {
+        if (_isPinterestImporting.value) return
+        viewModelScope.launch {
+            _isPinterestImporting.value = true
+            val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
+            var succeeded = false
+            try {
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val download = downloadRes.getOrElse { err ->
+                    emitMessage(formatPinterestError(err))
+                    return@launch
+                }
+                val paths = download.downloadedFiles.map { it.absolutePath }
+                boardRepository.importImageFiles(
+                    paths = paths,
+                    lockNewImages = false,
+                    centerX = centerX,
+                    centerY = centerY
+                ).onSuccess { count ->
+                    succeeded = count > 0
+                    if (count > 0) {
+                        val titleSuffix = download.boardTitle?.let { " · $it" }.orEmpty()
+                        emitMessage("$count imágenes importadas al board$titleSuffix.")
+                    } else {
+                        emitMessage("No se encontraron imágenes descargables en ese enlace de Pinterest.")
+                    }
+                }.onFailure {
+                    emitMessage("No se pudieron importar las imágenes de Pinterest.")
+                }
+            } finally {
+                withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
+                _isPinterestImporting.value = false
+                onComplete(succeeded)
+            }
+        }
+    }
+
+    private fun formatPinterestError(error: Throwable): String {
+        val reason = (error as? PinterestImportException)?.reason
+        return when (reason) {
+            PinterestFailureReason.INVALID_URL -> "Usa un enlace HTTPS válido de Pinterest."
+            PinterestFailureReason.UNSAFE_HOST_OR_NETWORK -> "El enlace no pertenece a un servidor público de Pinterest."
+            PinterestFailureReason.NO_IMAGES_FOUND -> "No se encontraron imágenes públicas en ese tablero."
+            PinterestFailureReason.HTTP_ERROR, null -> "No se pudo abrir el tablero público de Pinterest."
+        }
+    }
+
+    fun createOrganizerTag(name: String, colorHex: String?) {
+        viewModelScope.launch { imageOrganizerRepository.createTag(name, colorHex) }
+    }
+
+    fun deleteOrganizerTag(tagName: String) {
+        viewModelScope.launch { imageOrganizerRepository.deleteTag(tagName) }
+    }
+
+    fun toggleOrganizerTagOnImages(itemIds: Set<String>, tagName: String) {
+        viewModelScope.launch { imageOrganizerRepository.toggleTagOnImages(itemIds, tagName) }
+    }
+
+    fun sendOrganizerUrisToReferenceStack(uriStrings: List<String>) {
+        if (uriStrings.isEmpty()) return
+        viewModelScope.launch {
+            val tempPaths = imageOrganizerRepository.exportUriItemsToTempFiles(uriStrings)
+            if (tempPaths.isNotEmpty()) {
+                referenceRepository.importCardFiles(tempPaths)
+                    .onSuccess { count ->
+                        if (count > 0) emitMessage("$count imágenes enviadas a Tarjetas.")
+                    }
+            }
+        }
+    }
+
+    fun sendOrganizerUrisToBoard(uriStrings: List<String>) {
+        if (uriStrings.isEmpty()) return
+        viewModelScope.launch {
+            val tempPaths = imageOrganizerRepository.exportUriItemsToTempFiles(uriStrings)
+            if (tempPaths.isNotEmpty()) {
+                boardRepository.importImageFiles(tempPaths, lockNewImages = false)
+                    .onSuccess { count ->
+                        if (count > 0) emitMessage("$count imágenes enviadas al Board.")
+                    }
+            }
+        }
+    }
+
+    fun sendOrganizerUrisToSketchbook(sketchbookId: String, uriStrings: List<String>) {
+        if (uriStrings.isEmpty()) return
+        viewModelScope.launch {
+            val tempPaths = imageOrganizerRepository.exportUriItemsToTempFiles(uriStrings)
+            if (tempPaths.isNotEmpty()) {
+                sketchbookRepository.addPagesFromFiles(sketchbookId, tempPaths)
+                    .onSuccess { count ->
+                        if (count > 0) emitMessage("$count páginas añadidas al Sketchbook.")
+                    }
+            }
+        }
+    }
+
+    private val boardViewportsMap = HashMap<String, BoardViewportState>()
+
+    fun getBoardViewport(boardId: String): BoardViewportState? = boardViewportsMap[boardId]
+
+    fun saveBoardViewport(boardId: String, panX: Float, panY: Float, zoom: Float) {
+        boardViewportsMap[boardId] = BoardViewportState(panX = panX, panY = panY, zoom = zoom)
+    }
+
+    private val _sketchbookViewState = MutableStateFlow(SketchbookViewState())
+    val sketchbookViewState: StateFlow<SketchbookViewState> = _sketchbookViewState.asStateFlow()
+
+    private var savedBookZoomState: SketchbookViewState = SketchbookViewState()
+
+    fun openSketchbook(bookId: String, isGridView: Boolean, initialSpreadIndex: Int? = null) {
+        _sketchbookViewState.update { prev ->
+            val nextSpreads = if (initialSpreadIndex != null) {
+                prev.spreadIndexByBook + (bookId to initialSpreadIndex)
+            } else {
+                prev.spreadIndexByBook
+            }
+            prev.copy(
+                openedBookId = bookId,
+                isGridView = isGridView,
+                spreadIndexByBook = nextSpreads
+            )
+        }
+    }
+
+    fun closeSketchbook() {
+        _sketchbookViewState.update { it.copy(openedBookId = null, isGridView = false) }
+    }
+
+    fun setSketchbookGridView(isGridView: Boolean) {
+        _sketchbookViewState.update { it.copy(isGridView = isGridView) }
+    }
+
+    fun setSketchbookShelfGridView(isGridView: Boolean) {
+        _sketchbookViewState.update { it.copy(shelfIsGridView = isGridView) }
+    }
+
+    fun setSketchbookSpreadIndex(bookId: String, slotIndex: Int) {
+        _sketchbookViewState.update { prev ->
+            if (prev.spreadIndexByBook[bookId] == slotIndex) prev
+            else prev.copy(spreadIndexByBook = prev.spreadIndexByBook + (bookId to slotIndex))
+        }
+    }
+
+    fun getSketchbookZoom(bookId: String, slotIdx: Int): Triple<Float, Float, Float>? {
+        val st = savedBookZoomState
+        return if (st.zoomBookId == bookId && st.zoomSlotIdx == slotIdx) {
+            Triple(st.bookZoom, st.bookPanX, st.bookPanY)
+        } else {
+            null
+        }
+    }
+
+    fun saveSketchbookZoom(bookId: String, slotIdx: Int, zoom: Float, panX: Float, panY: Float) {
+        savedBookZoomState = savedBookZoomState.copy(
+            zoomBookId = bookId,
+            zoomSlotIdx = slotIdx,
+            bookZoom = zoom,
+            bookPanX = panX,
+            bookPanY = panY
+        )
+    }
+
+    fun getSketchbookShelfScroll(): Pair<Int, Int> =
+        savedBookZoomState.shelfScrollIndex to savedBookZoomState.shelfScrollOffset
+
+    fun saveSketchbookShelfScroll(index: Int, offset: Int) {
+        savedBookZoomState = savedBookZoomState.copy(
+            shelfScrollIndex = index,
+            shelfScrollOffset = offset
+        )
     }
 
     private fun emitMessage(msg: String) {

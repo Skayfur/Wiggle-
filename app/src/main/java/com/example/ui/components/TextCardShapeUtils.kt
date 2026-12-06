@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import com.example.model.PatternStyleMode
 import com.example.model.ShapeFillMode
 import com.example.model.TextCardItem
 import com.example.model.TextCardShapeLayer
@@ -33,6 +34,75 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+data class PatternTileSpec(
+    val shapeIndex: Int,
+    val centerX: Float,
+    val centerY: Float,
+    val rotationDeg: Float,
+    val scaleFactor: Float
+)
+
+fun shouldRenderPatternCell(r: Int, c: Int, mode: PatternStyleMode): Boolean {
+    return !(mode == PatternStyleMode.CHECKER && ((r + c) and 1) != 0)
+}
+
+fun resolvePatternTileSpec(
+    r: Int,
+    c: Int,
+    cellW: Float,
+    cellH: Float,
+    shiftX: Float,
+    shiftY: Float,
+    mode: PatternStyleMode,
+    legacyStagger: Boolean,
+    baseRotationDeg: Float,
+    shapeCount: Int
+): PatternTileSpec {
+    val staggerX = when {
+        mode == PatternStyleMode.BRICK || (mode == PatternStyleMode.GRID && legacyStagger) ->
+            if ((r and 1) != 0) cellW * 0.5f else 0f
+        mode == PatternStyleMode.DIAG_FLIP -> {
+            val band = ((r % 3) + 3) % 3
+            band * (cellW / 3f)
+        }
+        else -> 0f
+    }
+    val waveY = if (mode == PatternStyleMode.WAVE) {
+        (sin(c * 0.95) * cellH * 0.24).toFloat()
+    } else {
+        0f
+    }
+    val cx = (c + 0.5f) * cellW + staggerX + shiftX
+    val cy = (r + 0.5f) * cellH + waveY + shiftY
+    val altChecker = ((r + c) and 1) != 0
+    val tileRot = when (mode) {
+        PatternStyleMode.FLIP_ALT -> if (altChecker) baseRotationDeg + 180f else baseRotationDeg
+        PatternStyleMode.ROTATE_90_ALT -> if (altChecker) baseRotationDeg + 90f else baseRotationDeg
+        PatternStyleMode.DIAG_FLIP -> if ((c and 1) != 0) baseRotationDeg + 180f else baseRotationDeg
+        PatternStyleMode.PINWHEEL_ALT -> baseRotationDeg + (((r and 1) * 2 + (c and 1)) * 90f)
+        else -> baseRotationDeg
+    }
+    val tileScale = when (mode) {
+        PatternStyleMode.SCALE_ALT -> if (altChecker) 0.62f else 1.14f
+        PatternStyleMode.PINWHEEL_ALT -> if (altChecker) 0.84f else 1.0f
+        else -> 1f
+    }
+    val rawIdx = when {
+        shapeCount <= 1 -> 0
+        mode == PatternStyleMode.CHECKER -> java.lang.Math.floorDiv(c - r, 2) + r
+        mode == PatternStyleMode.PINWHEEL_ALT -> ((r and 1) * 2) + (c and 1)
+        else -> r + c
+    }
+    val shapeIdx = if (shapeCount <= 1) 0 else ((rawIdx % shapeCount) + shapeCount) % shapeCount
+    return PatternTileSpec(
+        shapeIndex = shapeIdx,
+        centerX = cx,
+        centerY = cy,
+        rotationDeg = tileRot,
+        scaleFactor = tileScale
+    )
+}
 
 fun computeComposeLinearGradient(
     color1: Color,
@@ -91,6 +161,27 @@ fun computeAndroidLinearGradient(
     )
 }
 
+data class ShapeLayerGeometry(
+    val cx: Float,
+    val cy: Float,
+    val rx: Float,
+    val ry: Float,
+    val rotationDeg: Float
+)
+
+fun computeShapeLayerGeometry(
+    width: Float,
+    height: Float,
+    layer: TextCardShapeLayer
+): ShapeLayerGeometry {
+    val cx = width * (0.5f + layer.offsetX.coerceIn(-0.75f, 0.75f))
+    val cy = height * (0.5f + layer.offsetY.coerceIn(-0.75f, 0.75f))
+    val baseRadius = (min(width, height) * 0.5f) * layer.scale.coerceIn(0.10f, 2.20f)
+    val rx = baseRadius * layer.scaleX.coerceIn(0.20f, 2.50f)
+    val ry = baseRadius * layer.scaleY.coerceIn(0.20f, 2.50f)
+    return ShapeLayerGeometry(cx = cx, cy = cy, rx = rx, ry = ry, rotationDeg = layer.rotationDeg)
+}
+
 fun DrawScope.drawTextCardShapeLayer(
     context: Context,
     card: TextCardItem,
@@ -103,7 +194,7 @@ fun DrawScope.drawTextCardShapeLayer(
     }
 }
 
-private fun DrawScope.drawSingleComposeShapeLayer(
+fun DrawScope.drawSingleComposeShapeLayer(
     context: Context,
     layer: TextCardShapeLayer,
     scaleFactor: Float
@@ -115,18 +206,110 @@ private fun DrawScope.drawSingleComposeShapeLayer(
     val gradColor = layer.gradientHex?.toComposeColorOrNull()
     val alpha = layer.alpha.coerceIn(0.05f, 1f)
     val fillMode = layer.fillModeEnum
-
-    val cx = size.width * (0.5f + layer.offsetX.coerceIn(-0.75f, 0.75f))
-    val cy = size.height * (0.5f + layer.offsetY.coerceIn(-0.75f, 0.75f))
-    val baseRadius = (min(size.width, size.height) * 0.5f) * layer.scale.coerceIn(0.10f, 2.20f)
-    val rx = baseRadius * layer.scaleX.coerceIn(0.20f, 2.50f)
-    val ry = baseRadius * layer.scaleY.coerceIn(0.20f, 2.50f)
-    val strokePx = (layer.strokeDp * scaleFactor).coerceAtLeast(0.5f).dp.toPx()
+    val strokePx = (layer.strokeDp * scaleFactor).dp.toPx().coerceAtLeast(0.5f)
 
     val fillAlpha = if (fillMode == ShapeFillMode.BOTH) alpha * 0.34f else alpha
     val fillCol = baseColor.copy(alpha = fillAlpha)
     val strokeCol = baseColor.copy(alpha = alpha)
 
+    if (!layer.patternEnabled) {
+        val geom = computeShapeLayerGeometry(size.width, size.height, layer)
+        drawComposeShapeInstance(
+            context = context,
+            type = type,
+            layer = layer,
+            cx = geom.cx,
+            cy = geom.cy,
+            rx = geom.rx,
+            ry = geom.ry,
+            strokePx = strokePx,
+            baseColor = baseColor,
+            gradColor = gradColor,
+            fillAlpha = fillAlpha,
+            alpha = alpha,
+            fillCol = fillCol,
+            strokeCol = strokeCol,
+            fillMode = fillMode
+        )
+        return
+    }
+
+    val cols = layer.patternCols.coerceIn(2, 6)
+    val rows = layer.patternRows.coerceIn(2, 6)
+    val cellW = size.width / cols.toFloat()
+    val cellH = size.height / rows.toFloat()
+    val tileBaseR = (min(cellW, cellH) * 0.44f) * layer.scale.coerceIn(0.10f, 2.20f)
+    val tileRx = tileBaseR * layer.scaleX.coerceIn(0.20f, 2.50f)
+    val tileRy = tileBaseR * layer.scaleY.coerceIn(0.20f, 2.50f)
+    val patStrokePx = (strokePx / max(cols, rows).toFloat().coerceAtLeast(2f) * 1.4f).coerceAtLeast(0.4f)
+    val shiftX = layer.offsetX.coerceIn(-0.75f, 0.75f) * cellW
+    val shiftY = layer.offsetY.coerceIn(-0.75f, 0.75f) * cellH
+    val patMode = layer.patternStyleEnum
+    val shapePool = layer.resolvedPatternShapes()
+    if (shapePool.isEmpty()) return
+
+    for (r in -1..rows) {
+        for (c in -1..cols) {
+            if (!shouldRenderPatternCell(r, c, patMode)) continue
+            val tileSpec = resolvePatternTileSpec(
+                r = r,
+                c = c,
+                cellW = cellW,
+                cellH = cellH,
+                shiftX = shiftX,
+                shiftY = shiftY,
+                mode = patMode,
+                legacyStagger = layer.patternStagger,
+                baseRotationDeg = layer.rotationDeg,
+                shapeCount = shapePool.size
+            )
+            val cy = tileSpec.centerY
+            val cx = tileSpec.centerX
+            val scaledRx = tileRx * tileSpec.scaleFactor
+            val scaledRy = tileRy * tileSpec.scaleFactor
+            if (cy + scaledRy < -2f || cy - scaledRy > size.height + 2f) continue
+            if (cx + scaledRx < -2f || cx - scaledRx > size.width + 2f) continue
+            val tileType = shapePool[tileSpec.shapeIndex]
+            drawComposeShapeInstance(
+                context = context,
+                type = tileType,
+                layer = layer,
+                rotationOverride = tileSpec.rotationDeg,
+                cx = cx,
+                cy = cy,
+                rx = scaledRx,
+                ry = scaledRy,
+                strokePx = patStrokePx * tileSpec.scaleFactor.coerceAtLeast(0.5f),
+                baseColor = baseColor,
+                gradColor = gradColor,
+                fillAlpha = fillAlpha,
+                alpha = alpha,
+                fillCol = fillCol,
+                strokeCol = strokeCol,
+                fillMode = fillMode
+            )
+        }
+    }
+}
+
+private fun DrawScope.drawComposeShapeInstance(
+    context: Context,
+    type: TextCardShapeType,
+    layer: TextCardShapeLayer,
+    cx: Float,
+    cy: Float,
+    rx: Float,
+    ry: Float,
+    strokePx: Float,
+    baseColor: Color,
+    gradColor: Color?,
+    fillAlpha: Float,
+    alpha: Float,
+    fillCol: Color,
+    strokeCol: Color,
+    fillMode: ShapeFillMode,
+    rotationOverride: Float = layer.rotationDeg
+) {
     val fillBrush = gradColor?.let { c2 ->
         computeComposeLinearGradient(
             color1 = fillCol,
@@ -154,7 +337,7 @@ private fun DrawScope.drawSingleComposeShapeLayer(
     val minR = min(rx, ry)
     val pointedCornerPx = if (cornerRatio > 0.005f) minR * cornerRatio * 0.34f else 0f
 
-    rotate(degrees = layer.rotationDeg, pivot = Offset(cx, cy)) {
+    rotate(degrees = rotationOverride, pivot = Offset(cx, cy)) {
         val androidPath = buildAndroidShapePath(
             context = context,
             type = type,
@@ -288,7 +471,7 @@ fun drawAndroidShapeLayer(
     }
 }
 
-private fun drawSingleAndroidShapeLayer(
+fun drawSingleAndroidShapeLayer(
     context: Context,
     canvas: Canvas,
     widthPx: Int,
@@ -305,15 +488,105 @@ private fun drawSingleAndroidShapeLayer(
     }
     val alpha = layer.alpha.coerceIn(0.05f, 1f)
     val fillMode = layer.fillModeEnum
-
     val minDim = min(widthPx, heightPx)
-    val cx = widthPx * (0.5f + layer.offsetX.coerceIn(-0.75f, 0.75f))
-    val cy = heightPx * (0.5f + layer.offsetY.coerceIn(-0.75f, 0.75f))
-    val baseRadius = (minDim * 0.5f) * layer.scale.coerceIn(0.10f, 2.20f)
-    val rx = baseRadius * layer.scaleX.coerceIn(0.20f, 2.50f)
-    val ry = baseRadius * layer.scaleY.coerceIn(0.20f, 2.50f)
     val strokePx = layer.strokeDp * (minDim / 340f)
 
+    if (!layer.patternEnabled) {
+        val cx = widthPx * (0.5f + layer.offsetX.coerceIn(-0.75f, 0.75f))
+        val cy = heightPx * (0.5f + layer.offsetY.coerceIn(-0.75f, 0.75f))
+        val baseRadius = (minDim * 0.5f) * layer.scale.coerceIn(0.10f, 2.20f)
+        val rx = baseRadius * layer.scaleX.coerceIn(0.20f, 2.50f)
+        val ry = baseRadius * layer.scaleY.coerceIn(0.20f, 2.50f)
+        drawAndroidShapeInstance(
+            context = context,
+            canvas = canvas,
+            type = type,
+            layer = layer,
+            cx = cx,
+            cy = cy,
+            rx = rx,
+            ry = ry,
+            strokePx = strokePx,
+            baseInt = baseInt,
+            gradInt = gradInt,
+            alpha = alpha,
+            fillMode = fillMode
+        )
+        return
+    }
+
+    val cols = layer.patternCols.coerceIn(2, 6)
+    val rows = layer.patternRows.coerceIn(2, 6)
+    val cellW = widthPx / cols.toFloat()
+    val cellH = heightPx / rows.toFloat()
+    val tileBaseR = (min(cellW, cellH) * 0.44f) * layer.scale.coerceIn(0.10f, 2.20f)
+    val tileRx = tileBaseR * layer.scaleX.coerceIn(0.20f, 2.50f)
+    val tileRy = tileBaseR * layer.scaleY.coerceIn(0.20f, 2.50f)
+    val patStrokePx = (strokePx / max(cols, rows).toFloat().coerceAtLeast(2f) * 1.4f).coerceAtLeast(1f)
+    val shiftX = layer.offsetX.coerceIn(-0.75f, 0.75f) * cellW
+    val shiftY = layer.offsetY.coerceIn(-0.75f, 0.75f) * cellH
+    val patMode = layer.patternStyleEnum
+    val shapePool = layer.resolvedPatternShapes()
+    if (shapePool.isEmpty()) return
+
+    for (r in -1..rows) {
+        for (c in -1..cols) {
+            if (!shouldRenderPatternCell(r, c, patMode)) continue
+            val tileSpec = resolvePatternTileSpec(
+                r = r,
+                c = c,
+                cellW = cellW,
+                cellH = cellH,
+                shiftX = shiftX,
+                shiftY = shiftY,
+                mode = patMode,
+                legacyStagger = layer.patternStagger,
+                baseRotationDeg = layer.rotationDeg,
+                shapeCount = shapePool.size
+            )
+            val cy = tileSpec.centerY
+            val cx = tileSpec.centerX
+            val scaledRx = tileRx * tileSpec.scaleFactor
+            val scaledRy = tileRy * tileSpec.scaleFactor
+            if (cy + scaledRy < -2f || cy - scaledRy > heightPx + 2f) continue
+            if (cx + scaledRx < -2f || cx - scaledRx > widthPx + 2f) continue
+            val tileType = shapePool[tileSpec.shapeIndex]
+            drawAndroidShapeInstance(
+                context = context,
+                canvas = canvas,
+                type = tileType,
+                layer = layer,
+                rotationOverride = tileSpec.rotationDeg,
+                cx = cx,
+                cy = cy,
+                rx = scaledRx,
+                ry = scaledRy,
+                strokePx = patStrokePx * tileSpec.scaleFactor.coerceAtLeast(0.5f),
+                baseInt = baseInt,
+                gradInt = gradInt,
+                alpha = alpha,
+                fillMode = fillMode
+            )
+        }
+    }
+}
+
+private fun drawAndroidShapeInstance(
+    context: Context,
+    canvas: Canvas,
+    type: TextCardShapeType,
+    layer: TextCardShapeLayer,
+    cx: Float,
+    cy: Float,
+    rx: Float,
+    ry: Float,
+    strokePx: Float,
+    baseInt: Int,
+    gradInt: Int?,
+    alpha: Float,
+    fillMode: ShapeFillMode,
+    rotationOverride: Float = layer.rotationDeg
+) {
     val fillAlpha = ((if (fillMode == ShapeFillMode.BOTH) alpha * 0.34f else alpha) * 255f).roundToInt().coerceIn(5, 255)
     val sAlpha = (alpha * 255f).roundToInt().coerceIn(5, 255)
 
@@ -397,7 +670,7 @@ private fun drawSingleAndroidShapeLayer(
     ) ?: return
 
     canvas.save()
-    canvas.rotate(layer.rotationDeg, cx, cy)
+    canvas.rotate(rotationOverride, cx, cy)
     if (fillMode == ShapeFillMode.FILL || fillMode == ShapeFillMode.BOTH) {
         canvas.drawPath(path, fillPaint)
     }
@@ -473,15 +746,23 @@ fun buildAndroidShapePath(
         }
         TextCardShapeType.CLOUD -> {
             path.addRoundRect(
-                RectF(cx - rx * 0.85f, cy - ry * 0.15f, cx + rx * 0.85f, cy + ry * 0.55f),
-                ry * 0.35f,
-                ry * 0.35f,
+                RectF(cx - rx * 0.85f, cy - ry * 0.12f, cx + rx * 0.85f, cy + ry * 0.56f),
+                ry * 0.34f,
+                ry * 0.34f,
                 android.graphics.Path.Direction.CW
             )
-            path.addOval(RectF(cx - rx * 0.62f, cy - ry * 0.45f, cx + rx * 0.05f, cy + ry * 0.28f), android.graphics.Path.Direction.CW)
-            path.addOval(RectF(cx - rx * 0.18f, cy - ry * 0.62f, cx + rx * 0.56f, cy + ry * 0.20f), android.graphics.Path.Direction.CW)
-            path.addOval(RectF(cx + rx * 0.24f, cy - ry * 0.32f, cx + rx * 0.90f, cy + ry * 0.36f), android.graphics.Path.Direction.CW)
-            path.addOval(RectF(cx - rx * 0.92f, cy - ry * 0.25f, cx - rx * 0.26f, cy + ry * 0.44f), android.graphics.Path.Direction.CW)
+            val lobes = listOf(
+                RectF(cx - rx * 0.64f, cy - ry * 0.44f, cx + rx * 0.06f, cy + ry * 0.28f),
+                RectF(cx - rx * 0.20f, cy - ry * 0.62f, cx + rx * 0.54f, cy + ry * 0.22f),
+                RectF(cx + rx * 0.22f, cy - ry * 0.32f, cx + rx * 0.90f, cy + ry * 0.38f),
+                RectF(cx - rx * 0.92f, cy - ry * 0.24f, cx - rx * 0.24f, cy + ry * 0.44f)
+            )
+            lobes.forEach { oval ->
+                val part = android.graphics.Path().apply {
+                    addOval(oval, android.graphics.Path.Direction.CW)
+                }
+                path.op(part, android.graphics.Path.Op.UNION)
+            }
         }
         TextCardShapeType.SPEECH_BUBBLE -> {
             val cr = minR * max(0.18f, cornerPct.coerceIn(0f, 0.42f))
@@ -547,13 +828,19 @@ fun buildAndroidShapePath(
             path.close()
         }
         TextCardShapeType.RING -> {
-            path.fillType = android.graphics.Path.FillType.EVEN_ODD
-            val thicknessRatio = (0.38f + cornerPct.coerceIn(0f, 0.45f)).coerceIn(0.25f, 0.86f)
-            path.addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), android.graphics.Path.Direction.CW)
-            path.addOval(
-                RectF(cx - rx * thicknessRatio, cy - ry * thicknessRatio, cx + rx * thicknessRatio, cy + ry * thicknessRatio),
-                android.graphics.Path.Direction.CW
-            )
+            val thicknessRatio = (0.44f + cornerPct.coerceIn(0f, 0.40f)).coerceIn(0.32f, 0.84f)
+            val outer = android.graphics.Path().apply {
+                addOval(RectF(cx - rx, cy - ry, cx + rx, cy + ry), android.graphics.Path.Direction.CW)
+            }
+            val inner = android.graphics.Path().apply {
+                addOval(
+                    RectF(cx - rx * thicknessRatio, cy - ry * thicknessRatio, cx + rx * thicknessRatio, cy + ry * thicknessRatio),
+                    android.graphics.Path.Direction.CW
+                )
+            }
+            outer.op(inner, android.graphics.Path.Op.DIFFERENCE)
+            outer.fillType = android.graphics.Path.FillType.EVEN_ODD
+            return outer
         }
         else -> {
             val pts = buildShapePolygonPoints(type, cx, cy, rx, ry, sides)

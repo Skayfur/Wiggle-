@@ -7,6 +7,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import com.example.R
 import com.example.model.ImportedFontItem
+import com.example.model.RouletteShapeMode
 import com.example.model.StudioFontOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -17,13 +18,17 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+import com.example.model.isValidPixelGridCode
+
 enum class AppThemeMode(val labelEs: String, val subtitleEs: String) {
     OBSIDIAN("Obsidiana", "Oscuro profundo"),
     AMOLED("AMOLED", "Negro puro"),
     DARK_GRAY("Gris oscuro", "Grafito mate"),
     SLATE("Pizarra", "Gris neutro"),
     PAPER("Papel", "Claro de estudio"),
-    ADAPTIVE_CARD("Adaptativo", "Colores de tarjeta");
+    ADAPTIVE_CARD("Adaptativo Oscuro", "Colores de tarjeta"),
+    ADAPTIVE_CARD_LIGHT("Adaptativo Claro", "Tarjeta en modo claro"),
+    SAVED_ADAPTIVE("Adaptativo Guardado", "Tema fijado");
 
     companion object {
         fun fromKey(raw: String): AppThemeMode =
@@ -31,10 +36,31 @@ enum class AppThemeMode(val labelEs: String, val subtitleEs: String) {
     }
 }
 
+data class SavedAdaptivePaletteData(
+    val primaryHex: String,
+    val primaryContainerHex: String,
+    val secondaryHex: String,
+    val backgroundHex: String,
+    val surfaceHex: String,
+    val cardHex: String,
+    val cardElevatedHex: String,
+    val borderHex: String,
+    val isLight: Boolean
+)
+
 enum class AppFontChoice(
     val displayName: String,
     val fontFamily: FontFamily
 ) {
+    RAPIDARROWS(
+        "Rapidarrows Regular",
+        FontFamily(
+            Font(R.font.rapid_arrows_regular, FontWeight.Normal),
+            Font(R.font.rapid_arrows_regular, FontWeight.Medium),
+            Font(R.font.rapid_arrows_regular, FontWeight.SemiBold),
+            Font(R.font.rapid_arrows_regular, FontWeight.Bold)
+        )
+    ),
     ERICA_ONE(
         "Erica One",
         FontFamily(
@@ -114,10 +140,17 @@ enum class AppFontChoice(
     }
 }
 
+fun defaultPrimaryFontKeyForLanguage(language: AppLanguage): String =
+    if (language.supportsRapidarrows()) AppFontChoice.RAPIDARROWS.name else AppFontChoice.GOOGLE_SANS.name
+
 fun resolveUiFontFamily(
     fontKey: String,
-    importedFonts: List<ImportedFontItem>
+    importedFonts: List<ImportedFontItem>,
+    language: AppLanguage? = null
 ): FontFamily {
+    if (language != null && !language.supportsRapidarrows() && fontKey == AppFontChoice.RAPIDARROWS.name) {
+        return FontFamily.SansSerif
+    }
     if (fontKey.startsWith(ImportedFontItem.CUSTOM_FONT_PREFIX)) {
         val id = fontKey.removePrefix(ImportedFontItem.CUSTOM_FONT_PREFIX)
         val item = importedFonts.firstOrNull { it.id == id }
@@ -133,8 +166,12 @@ fun resolveUiFontFamily(
 
 fun resolveUiFontDisplayName(
     fontKey: String,
-    importedFonts: List<ImportedFontItem>
+    importedFonts: List<ImportedFontItem>,
+    language: AppLanguage? = null
 ): String {
+    if (language != null && !language.supportsRapidarrows() && fontKey == AppFontChoice.RAPIDARROWS.name) {
+        return AppFontChoice.GOOGLE_SANS.displayName
+    }
     if (fontKey.startsWith(ImportedFontItem.CUSTOM_FONT_PREFIX)) {
         val id = fontKey.removePrefix(ImportedFontItem.CUSTOM_FONT_PREFIX)
         importedFonts.firstOrNull { it.id == id }?.let { return it.displayName }
@@ -149,18 +186,40 @@ val ALL_DEFAULT_TABS: Set<String> = setOf(
     "BOARD",
     "TEXTO",
     "COLOR",
+    "SKETCHBOOK",
+    "ORGANIZER",
+    "SETTINGS"
+)
+
+val DEFAULT_TAB_ORDER: List<String> = listOf(
+    "REFERENCES",
+    "BOARD",
+    "TEXTO",
+    "COLOR",
+    "SKETCHBOOK",
+    "ORGANIZER",
     "ROULETTE",
     "SETTINGS"
 )
+
+fun normalizeTabOrder(
+    rawOrder: List<String>,
+    defaultOrder: List<String> = DEFAULT_TAB_ORDER
+): List<String> {
+    val allowed = defaultOrder.toSet()
+    val filtered = rawOrder.asSequence().filter { it in allowed }.distinct().toList()
+    val missing = defaultOrder.filter { it !in filtered }
+    return filtered + missing
+}
 
 val DEFAULT_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5)
 val ALL_AVAILABLE_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5, 6, 8, 12, 16, 24)
 
 data class StudioSettings(
     val themeMode: AppThemeMode = AppThemeMode.OBSIDIAN,
-    val primaryFontKey: String = AppFontChoice.ERICA_ONE.name,
-    val secondaryFontKey: String = AppFontChoice.GOOGLE_SANS.name,
-    val timerFontKey: String = AppFontChoice.LIBRE_CASLON_CONDENSED.name,
+    val primaryFontKey: String = AppFontChoice.RAPIDARROWS.name,
+    val secondaryFontKey: String = AppFontChoice.RAPIDARROWS.name,
+    val timerFontKey: String = AppFontChoice.RAPIDARROWS.name,
     val language: AppLanguage = AppLanguage.ES,
     val hideTabLabels: Boolean = true,
     val asteriskTabIcons: Boolean = true,
@@ -169,10 +228,20 @@ data class StudioSettings(
     val soundEnabled: Boolean = true,
     val showCardPixelation: Boolean = true,
     val enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
-    val showCardBlur: Boolean = true,
+    val showCardBlur: Boolean = false,
     val blurIntensity: Int = 18,
     val isAppFullscreen: Boolean = false,
-    val enabledTabs: Set<String> = ALL_DEFAULT_TABS
+    val enabledTabs: Set<String> = ALL_DEFAULT_TABS,
+    val tabOrder: List<String> = DEFAULT_TAB_ORDER,
+    val enableDoubleReferenceCards: Boolean = true,
+    val showReferenceBlackMargin: Boolean = false,
+    val savedAdaptivePalette: SavedAdaptivePaletteData? = null,
+    val customTabNames: Map<String, String> = emptyMap(),
+    val rouletteShowDividers: Boolean = true,
+    val rouletteShape: RouletteShapeMode = RouletteShapeMode.WAVY,
+    val rouletteSyncCardColors: Boolean = false,
+    val refCustomTimerSeconds: Int = 0,
+    val uiWidthDpOverride: Int = 0
 )
 
 class StudioSettingsStore(context: Context) {
@@ -191,32 +260,103 @@ class StudioSettingsStore(context: Context) {
         return runCatching {
             if (!file.exists()) return StudioSettings()
             val obj = JSONObject(file.readText())
+            val schemaVersion = obj.optInt("tabsSchemaVersion", 1)
             val tabsArr = obj.optJSONArray("enabledTabs")
             val parsedTabs = if (tabsArr != null) {
                 buildSet {
                     for (i in 0 until tabsArr.length()) {
                         add(tabsArr.optString(i))
                     }
+                    if (schemaVersion < 2) {
+                        remove("ROULETTE")
+                        add("SKETCHBOOK")
+                        add("ORGANIZER")
+                    }
                     add("SETTINGS")
                 }
             } else {
                 ALL_DEFAULT_TABS
+            }
+            val orderArr = obj.optJSONArray("tabOrder")
+            val parsedTabOrder = if (orderArr != null) {
+                val raw = buildList {
+                    for (i in 0 until orderArr.length()) {
+                        add(orderArr.optString(i))
+                    }
+                }
+                normalizeTabOrder(raw)
+            } else {
+                DEFAULT_TAB_ORDER
             }
             val dimsArr = obj.optJSONArray("enabledPixelDims")
             val parsedDims = if (dimsArr != null) {
                 buildList {
                     for (i in 0 until dimsArr.length()) {
                         val v = dimsArr.optInt(i, -1)
-                        if (v in ALL_AVAILABLE_PIXEL_DIMS) add(v)
+                        if (isValidPixelGridCode(v)) add(v)
                     }
-                }.distinct().sorted().ifEmpty { DEFAULT_PIXEL_DIMS }
+                }.distinct().ifEmpty { DEFAULT_PIXEL_DIMS }
             } else {
                 DEFAULT_PIXEL_DIMS
             }
-            val legacyFont = obj.optString("appFont", AppFontChoice.ERICA_ONE.name)
-            val primaryKey = obj.optString("primaryFontKey", "").ifBlank { legacyFont }
-            val secondaryKey = obj.optString("secondaryFontKey", "").ifBlank { AppFontChoice.GOOGLE_SANS.name }
-            val timerKey = obj.optString("timerFontKey", "").ifBlank { AppFontChoice.LIBRE_CASLON_CONDENSED.name }
+            val savedObj = obj.optJSONObject("savedAdaptivePalette")
+            val parsedSavedPalette = savedObj?.let { s ->
+                val p = s.optString("primaryHex", "")
+                if (p.isNotBlank()) {
+                    SavedAdaptivePaletteData(
+                        primaryHex = p,
+                        primaryContainerHex = s.optString("primaryContainerHex", p),
+                        secondaryHex = s.optString("secondaryHex", p),
+                        backgroundHex = s.optString("backgroundHex", "#0E0F12"),
+                        surfaceHex = s.optString("surfaceHex", "#15161B"),
+                        cardHex = s.optString("cardHex", "#1D1E25"),
+                        cardElevatedHex = s.optString("cardElevatedHex", "#262831"),
+                        borderHex = s.optString("borderHex", "#343642"),
+                        isLight = s.optBoolean("isLight", false)
+                    )
+                } else {
+                    null
+                }
+            }
+            val customNamesObj = obj.optJSONObject("customTabNames")
+            val parsedTabNames = if (customNamesObj != null) {
+                buildMap {
+                    val keys = customNamesObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = customNamesObj.optString(k, "").trim()
+                        if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            val fontSchemaVersion = obj.optInt("fontSchemaVersion", 1)
+            val blurSchemaVersion = obj.optInt("blurSchemaVersion", 1)
+            val legacyFont = obj.optString("appFont", AppFontChoice.RAPIDARROWS.name)
+            val rawPrimaryKey = obj.optString("primaryFontKey", "").ifBlank { legacyFont }
+            val primaryKey = if (fontSchemaVersion < 2 && rawPrimaryKey == AppFontChoice.ERICA_ONE.name) {
+                AppFontChoice.RAPIDARROWS.name
+            } else {
+                rawPrimaryKey
+            }
+            val rawSecondaryKey = obj.optString("secondaryFontKey", "").ifBlank { AppFontChoice.RAPIDARROWS.name }
+            val secondaryKey = if (fontSchemaVersion < 3 && rawSecondaryKey == AppFontChoice.GOOGLE_SANS.name) {
+                AppFontChoice.RAPIDARROWS.name
+            } else {
+                rawSecondaryKey
+            }
+            val rawTimerKey = obj.optString("timerFontKey", "").ifBlank { AppFontChoice.RAPIDARROWS.name }
+            val timerKey = if (fontSchemaVersion < 3 && rawTimerKey == AppFontChoice.LIBRE_CASLON_CONDENSED.name) {
+                AppFontChoice.RAPIDARROWS.name
+            } else {
+                rawTimerKey
+            }
+            val parsedShowCardBlur = if (blurSchemaVersion < 2) {
+                false
+            } else {
+                obj.optBoolean("showCardBlur", false)
+            }
             StudioSettings(
                 themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.OBSIDIAN.name)),
                 primaryFontKey = primaryKey,
@@ -230,10 +370,20 @@ class StudioSettingsStore(context: Context) {
                 soundEnabled = obj.optBoolean("soundEnabled", true),
                 showCardPixelation = obj.optBoolean("showCardPixelation", true),
                 enabledPixelDims = parsedDims,
-                showCardBlur = obj.optBoolean("showCardBlur", true),
+                showCardBlur = parsedShowCardBlur,
                 blurIntensity = obj.optInt("blurIntensity", 18).coerceIn(6, 40),
                 isAppFullscreen = obj.optBoolean("isAppFullscreen", false),
-                enabledTabs = parsedTabs
+                enabledTabs = parsedTabs,
+                tabOrder = parsedTabOrder,
+                enableDoubleReferenceCards = obj.optBoolean("enableDoubleReferenceCards", true),
+                showReferenceBlackMargin = obj.optBoolean("showReferenceBlackMargin", false),
+                savedAdaptivePalette = parsedSavedPalette,
+                customTabNames = parsedTabNames,
+                rouletteShowDividers = obj.optBoolean("rouletteShowDividers", true),
+                rouletteShape = RouletteShapeMode.fromKey(obj.optString("rouletteShape", RouletteShapeMode.WAVY.name)),
+                rouletteSyncCardColors = obj.optBoolean("rouletteSyncCardColors", false),
+                refCustomTimerSeconds = obj.optInt("refCustomTimerSeconds", 0).coerceIn(0, 10800),
+                uiWidthDpOverride = obj.optInt("uiWidthDpOverride", 0).let { if (it == 0) 0 else it.coerceIn(360, 600) }
             )
         }.getOrElse { StudioSettings() }
     }
@@ -258,10 +408,40 @@ class StudioSettingsStore(context: Context) {
                 put("blurIntensity", settings.blurIntensity)
                 put("isAppFullscreen", settings.isAppFullscreen)
                 put("enabledTabs", JSONArray(settings.enabledTabs.toList()))
+                put("tabOrder", JSONArray(normalizeTabOrder(settings.tabOrder)))
+                put("enableDoubleReferenceCards", settings.enableDoubleReferenceCards)
+                put("showReferenceBlackMargin", settings.showReferenceBlackMargin)
+                settings.savedAdaptivePalette?.let { sp ->
+                    put("savedAdaptivePalette", JSONObject().apply {
+                        put("primaryHex", sp.primaryHex)
+                        put("primaryContainerHex", sp.primaryContainerHex)
+                        put("secondaryHex", sp.secondaryHex)
+                        put("backgroundHex", sp.backgroundHex)
+                        put("surfaceHex", sp.surfaceHex)
+                        put("cardHex", sp.cardHex)
+                        put("cardElevatedHex", sp.cardElevatedHex)
+                        put("borderHex", sp.borderHex)
+                        put("isLight", sp.isLight)
+                    })
+                }
+                if (settings.customTabNames.isNotEmpty()) {
+                    put("customTabNames", JSONObject(settings.customTabNames))
+                }
+                put("rouletteShowDividers", settings.rouletteShowDividers)
+                put("rouletteShape", settings.rouletteShape.name)
+                put("rouletteSyncCardColors", settings.rouletteSyncCardColors)
+                put("refCustomTimerSeconds", settings.refCustomTimerSeconds)
+                put("uiWidthDpOverride", settings.uiWidthDpOverride)
+                put("tabsSchemaVersion", 2)
+                put("fontSchemaVersion", 3)
+                put("blurSchemaVersion", 2)
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeText(obj.toString())
-            tmp.renameTo(file)
+            if (!tmp.renameTo(file)) {
+                tmp.copyTo(file, overwrite = true)
+                tmp.delete()
+            }
         }
     }
 }

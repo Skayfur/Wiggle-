@@ -3,12 +3,16 @@ package com.example.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -16,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -28,10 +33,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -51,6 +59,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.LocalStudioStrings
+import com.example.model.FAN_STACK_ID
+import com.example.model.ImportedFontItem
+import com.example.model.POMODORO_STACK_ID
 import com.example.model.ReferenceStackWorkspace
 import java.io.File
 
@@ -59,10 +70,12 @@ import java.io.File
 fun ReferenceLibrarySheet(
     stacks: List<ReferenceStackWorkspace>,
     activeStackId: String,
+    importedFonts: List<ImportedFontItem> = emptyList(),
     onSelectStack: (String) -> Unit,
     onCreateStack: (String) -> Unit,
     onRenameStack: (String, String) -> Unit,
     onDeleteStack: (String) -> Unit,
+    onSendStackToBoard: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val strings = LocalStudioStrings.current
@@ -151,58 +164,14 @@ fun ReferenceLibrarySheet(
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .heightIn(max = 560.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = strings.cardsLibraryTitle,
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    val savedLabel = if (stacks.size == 1) strings.cardsSavedStackSingular else strings.cardsSavedStackPlural
-                    Text(
-                        text = "${stacks.size} $savedLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
-                }
-            }
+        val activeStack = stacks.firstOrNull { it.id == activeStackId }
+        val savedLabel = if (stacks.size == 1) strings.cardsSavedStackSingular else strings.cardsSavedStackPlural
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        nameInput = ""
-                        showNewStackDialog = true
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.cardsCreateStackBtn)
-                }
-            }
-
+        @Composable
+        fun StacksLazyList(listModifier: Modifier, padding: PaddingValues) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                modifier = listModifier,
+                contentPadding = padding,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(stacks, key = { it.id }) { stack ->
@@ -239,7 +208,25 @@ fun ReferenceLibrarySheet(
                                 modifier = Modifier.size(52.dp)
                             ) {
                                 val thumb = stack.cards.firstOrNull()
-                                if (thumb != null) {
+                                val thumbTextCard = thumb?.textCard
+                                if (thumbTextCard != null) {
+                                    val ratio = thumbTextCard.aspectRatio.coerceIn(0.45f, 2.2f)
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .clipToBounds(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        StyledTextCardContent(
+                                            card = thumbTextCard,
+                                            importedFonts = importedFonts,
+                                            modifier = Modifier.aspectRatio(
+                                                ratio = ratio,
+                                                matchHeightConstraintsFirst = ratio < 1f
+                                            )
+                                        )
+                                    }
+                                } else if (thumb != null && thumb.filePath.isNotBlank()) {
                                     AsyncImage(
                                         model = File(thumb.filePath),
                                         contentDescription = null,
@@ -285,10 +272,187 @@ fun ReferenceLibrarySheet(
                                 Icon(Icons.Rounded.Edit, contentDescription = strings.cardsRenameStackTitle)
                             }
 
-                            if (stacks.size > 1) {
+                            if (stacks.size > 1 && stack.id != POMODORO_STACK_ID && stack.id != FAN_STACK_ID) {
                                 IconButton(onClick = { onDeleteStack(stack.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            val isCompactLandscape = maxWidth > maxHeight && maxHeight < 500.dp
+            val maxSheetHeight = if (isCompactLandscape) (maxHeight * 0.92f).coerceAtLeast(240.dp) else 560.dp
+
+            if (isCompactLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.cardsLibraryTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${stacks.size} $savedLabel",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = onDismiss) {
+                                    Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    nameInput = ""
+                                    showNewStackDialog = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.cardsCreateStackBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        if (onSendStackToBoard != null && activeStack != null && activeStack.cards.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.sharedLibrariesTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onSendStackToBoard()
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.sendToBoardBtn, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.fillMaxHeight()
+                    )
+
+                    StacksLazyList(
+                        listModifier = Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight(),
+                        padding = PaddingValues(vertical = 6.dp)
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = strings.cardsLibraryTitle,
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                            Text(
+                                text = "${stacks.size} $savedLabel",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                nameInput = ""
+                                showNewStackDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.cardsCreateStackBtn)
+                        }
+                    }
+
+                    StacksLazyList(
+                        listModifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                    )
+
+                    if (onSendStackToBoard != null && activeStack != null && activeStack.cards.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.sharedLibrariesTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onSendStackToBoard()
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.sendToBoardBtn, maxLines = 1, softWrap = false)
                             }
                         }
                     }

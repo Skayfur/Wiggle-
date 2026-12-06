@@ -5,8 +5,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
@@ -24,17 +27,26 @@ import android.text.style.TypefaceSpan
 import android.text.style.UnderlineSpan
 import androidx.core.content.res.ResourcesCompat
 import com.example.model.ImportedFontItem
+import com.example.model.PatternStyleMode
 import com.example.model.StudioFontOption
 import com.example.model.TextCardItem
+import com.example.model.TextCardShapeLayer
 import com.example.model.TextCardTextLayer
 import com.example.model.TextPositionMode
+import com.example.model.decodePixelGrid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
+import java.text.BreakIterator
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 object TextCardPngExporter {
     const val TRANSPARENT_BG = "TRANSPARENT"
@@ -83,11 +95,13 @@ object TextCardPngExporter {
         card: TextCardItem,
         importedFonts: List<ImportedFontItem>
     ): Bitmap {
-        return if (card.aspectRatio > 1.2f) {
-            renderBitmapInternal(context, card, importedFonts, widthPx = 2560, heightPx = 1440)
-        } else {
-            renderBitmapInternal(context, card, importedFonts, widthPx = 1920, heightPx = 1920)
+        val ratio = card.aspectRatio.coerceIn(0.4f, 2.2f)
+        val (w, h) = when {
+            ratio > 1.2f -> 2560 to (2560f / ratio).roundToInt().coerceAtLeast(640)
+            ratio < 0.95f -> (1920f * ratio).roundToInt().coerceAtLeast(640) to 1920
+            else -> 1920 to 1920
         }
+        return renderBitmapInternal(context, card, importedFonts, widthPx = w, heightPx = h)
     }
 
     fun renderSquareBitmap(
@@ -136,7 +150,7 @@ object TextCardPngExporter {
         if (!bgPath.isNullOrBlank() && File(bgPath).exists()) {
             val pixelDim = card.bgPixelDim
             val blurRadius = card.bgBlurRadius
-            if (pixelDim in 2..24) {
+            if (decodePixelGrid(pixelDim) != null) {
                 val src = PixelatedImageHelper.decodeSourceSampled(bgPath, maxSize = 640)
                 if (src != null) {
                     val res = PixelatedImageHelper.buildPixelatedBitmapResult(src, pixelDim)
@@ -168,27 +182,38 @@ object TextCardPngExporter {
             }
         }
 
-        // 3. Geometric shape layers behind text
-        drawAndroidShapeLayer(context, canvas, widthPx, heightPx, card)
-
-        // 4. Main Text layer (matching StyledTextCardContent block placement & intrinsic width)
-        drawPrimaryTextLayer(
-            context = context,
-            canvas = canvas,
-            card = card,
-            importedFonts = importedFonts,
-            widthPx = widthPx,
-            heightPx = heightPx,
-            scale = scale
-        )
-
-        // 5. Extra Text layers on top
-        card.extraTextLayers.forEach { layer ->
+        // 3. Interleaved Z-ordered shapes, primary text, and extra text layers
+        val shapeLayers = card.resolvedShapeLayers()
+        val renderEntries = ArrayList<Triple<Int, Int, Any>>()
+        shapeLayers.forEachIndexed { idx, layer ->
+            renderEntries.add(Triple(layer.zOrder, idx, layer))
+        }
+        renderEntries.add(Triple(card.primaryTextZOrder, 1000, "PRIMARY"))
+        card.extraTextLayers.forEachIndexed { idx, layer ->
             if (layer.text.isNotBlank()) {
-                drawExtraTextLayer(
+                renderEntries.add(Triple(layer.zOrder, 2000 + idx, layer))
+            }
+        }
+        renderEntries.sortWith(compareBy<Triple<Int, Int, Any>> { it.first }.thenBy { it.second })
+
+        renderEntries.forEach { (_, _, payload) ->
+            when (payload) {
+                is TextCardShapeLayer -> drawSingleAndroidShapeLayer(context, canvas, widthPx, heightPx, payload)
+                "PRIMARY" -> drawPrimaryTextLayer(
                     context = context,
                     canvas = canvas,
-                    layer = layer,
+                    card = card,
+                    shapeLayers = shapeLayers,
+                    importedFonts = importedFonts,
+                    widthPx = widthPx,
+                    heightPx = heightPx,
+                    scale = scale
+                )
+                is TextCardTextLayer -> drawExtraTextLayer(
+                    context = context,
+                    canvas = canvas,
+                    layer = payload,
+                    shapeLayers = shapeLayers,
                     importedFonts = importedFonts,
                     widthPx = widthPx,
                     heightPx = heightPx,
@@ -200,10 +225,18 @@ object TextCardPngExporter {
         return bitmap
     }
 
+    private fun computeLineSpacingMultiplier(paint: TextPaint, desiredMultiplier: Float): Float {
+        val fm = paint.fontMetricsInt
+        val naturalHeight = (fm.descent - fm.ascent).toFloat().coerceAtLeast(paint.textSize)
+        val targetLineAdvance = paint.textSize * desiredMultiplier.coerceIn(0.6f, 3.0f)
+        return (targetLineAdvance / naturalHeight).coerceIn(0.55f, 2.8f)
+    }
+
     private fun drawPrimaryTextLayer(
         context: Context,
         canvas: Canvas,
         card: TextCardItem,
+        shapeLayers: List<TextCardShapeLayer>,
         importedFonts: List<ImportedFontItem>,
         widthPx: Int,
         heightPx: Int,
@@ -220,6 +253,14 @@ object TextCardPngExporter {
         val hasPerCharStyles = card.perCharBold.isNotEmpty() || card.perCharItalic.isNotEmpty()
         val hasPerCharUnderline = card.perCharUnderlined.isNotEmpty()
 
+        val cols = card.patternCols.coerceIn(2, 6)
+        val rows = card.patternRows.coerceIn(2, 6)
+        val patTextScale = if (card.patternEnabled) {
+            (1.35f / max(cols, rows).toFloat()).coerceIn(0.22f, 0.72f)
+        } else {
+            1f
+        }
+
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG).apply {
             color = fgColor1
             typeface = resolveAndroidTypeface(
@@ -228,15 +269,59 @@ object TextCardPngExporter {
                 importedFonts = importedFonts,
                 ignoreCardBoldItalic = hasPerCharStyles
             )
-            textSize = card.fontSizeSp * scale
+            textSize = card.fontSizeSp * scale * patTextScale
             letterSpacing = if (card.fontSizeSp > 0f) card.letterSpacingSp / card.fontSizeSp else 0f
             isUnderlineText = card.isUnderlined && !hasPerCharUnderline
             if (card.hasShadow) {
-                setShadowLayer(12f * (scale / 3f).coerceAtLeast(1f), 0f, 6f * (scale / 3f).coerceAtLeast(1f), Color.argb(145, 0, 0, 0))
+                setShadowLayer(
+                    12f * (scale / 3f).coerceAtLeast(1f) * patTextScale,
+                    0f,
+                    6f * (scale / 3f).coerceAtLeast(1f) * patTextScale,
+                    Color.argb(145, 0, 0, 0)
+                )
             }
         }
 
         val displayText = if (card.isUppercase) card.text.uppercase() else card.text
+        val targetShapeGeom = if (!card.patternEnabled) {
+            card.textInShapeLayerId?.let { shapeId ->
+                shapeLayers.firstOrNull { it.id == shapeId }
+            }?.let { computeShapeLayerGeometry(widthPx.toFloat(), heightPx.toFloat(), it) }
+        } else null
+
+        if (card.textOnCircle && !card.patternEnabled) {
+            val baseCx = targetShapeGeom?.cx ?: (widthPx / 2f)
+            val baseCy = targetShapeGeom?.cy ?: (heightPx / 2f)
+            val rawMaxR = targetShapeGeom?.let { min(it.rx, it.ry) } ?: (min(widthPx, heightPx) * 0.5f)
+            val insetR = if (targetShapeGeom == null) {
+                if (card.circleOutward) {
+                    (paint.textSize * 0.95f).coerceAtMost(rawMaxR * 0.48f)
+                } else {
+                    (paint.textSize * 0.12f).coerceAtMost(rawMaxR * 0.16f)
+                }
+            } else {
+                0f
+            }
+            val effectiveMaxR = (rawMaxR - insetR).coerceAtLeast(rawMaxR * 0.42f)
+            val radius = (effectiveMaxR * card.circleRadiusPct.coerceIn(0.20f, 0.96f)).coerceAtLeast(24f)
+            val rot = (targetShapeGeom?.rotationDeg ?: 0f) + card.rotationDeg
+            drawCircularTextOnCanvas(
+                canvas = canvas,
+                text = displayText,
+                paint = paint,
+                cx = baseCx,
+                cy = baseCy,
+                radius = radius,
+                startDeg = card.circleStartDeg,
+                outward = card.circleOutward,
+                extraRotationDeg = rot,
+                fgColor1 = fgColor1,
+                fgColor2 = fgColor2,
+                gradientAngleDeg = card.effectiveTextGradientAngleDeg
+            )
+            return
+        }
+
         val spannable = SpannableString(displayText)
         displayText.indices.forEach { i ->
             val charScale = card.perCharScales.getOrNull(i) ?: 1f
@@ -306,19 +391,98 @@ object TextCardPngExporter {
             }
         }
 
-        val paddingPx = (card.textPaddingDp.coerceIn(0f, 64f) * scale).roundToInt()
-        val maxContentWidth = (widthPx - paddingPx * 2).coerceAtLeast(80)
+        val lineMult = computeLineSpacingMultiplier(paint, card.lineHeightMultiplier)
         val layoutAlign = when (card.textAlign) {
             "START" -> Layout.Alignment.ALIGN_NORMAL
             "END" -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_CENTER
         }
 
+        if (card.patternEnabled) {
+            val cellW = widthPx / cols.toFloat()
+            val cellH = heightPx / rows.toFloat()
+            val maxTileW = (cellW * 0.92f).roundToInt().coerceAtLeast(32)
+            val measure = StaticLayout.Builder
+                .obtain(spannable, 0, spannable.length, paint, maxTileW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .setLineSpacing(0f, lineMult)
+                .build()
+            var maxLineW = 1f
+            for (line in 0 until measure.lineCount) {
+                val lw = measure.getLineWidth(line)
+                if (lw > maxLineW) maxLineW = lw
+            }
+            val blockW = ceil(maxLineW).toInt().coerceIn(1, maxTileW)
+            val layout = if (blockW < maxTileW) {
+                StaticLayout.Builder
+                    .obtain(spannable, 0, spannable.length, paint, blockW)
+                    .setAlignment(layoutAlign)
+                    .setIncludePad(false)
+                    .setLineSpacing(0f, lineMult)
+                    .build()
+            } else {
+                measure
+            }
+            if (fgColor2 != null) {
+                paint.shader = computeAndroidLinearGradient(
+                    color1 = fgColor1,
+                    color2 = fgColor2,
+                    angleDeg = card.effectiveTextGradientAngleDeg,
+                    cx = blockW / 2f,
+                    cy = (layout.height / 2f).coerceAtLeast(1f),
+                    halfW = blockW / 2f,
+                    halfH = (layout.height / 2f).coerceAtLeast(1f)
+                )
+            }
+            val patMode = card.patternStyleEnum
+            for (r in -1..rows) {
+                for (c in -1..cols) {
+                    if (!shouldRenderPatternCell(r, c, patMode)) continue
+                    val tileSpec = resolvePatternTileSpec(
+                        r = r,
+                        c = c,
+                        cellW = cellW,
+                        cellH = cellH,
+                        shiftX = 0f,
+                        shiftY = 0f,
+                        mode = patMode,
+                        legacyStagger = card.patternStagger,
+                        baseRotationDeg = card.rotationDeg,
+                        shapeCount = 1
+                    )
+                    val cy = tileSpec.centerY
+                    val cx = tileSpec.centerX
+                    if (cy + cellH * 0.6f < 0f || cy - cellH * 0.6f > heightPx) continue
+                    if (cx + cellW * 0.6f < 0f || cx - cellW * 0.6f > widthPx) continue
+                    val left = -blockW / 2f
+                    val top = -layout.height / 2f
+                    canvas.save()
+                    canvas.translate(cx, cy)
+                    canvas.rotate(tileSpec.rotationDeg)
+                    if (tileSpec.scaleFactor != 1f) {
+                        canvas.scale(tileSpec.scaleFactor, tileSpec.scaleFactor)
+                    }
+                    canvas.translate(left, top)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            return
+        }
+
+        val paddingPx = (card.textPaddingDp.coerceIn(0f, 64f) * scale).roundToInt()
+        val maxContentWidth = if (targetShapeGeom != null) {
+            (targetShapeGeom.rx * 1.48f).roundToInt().coerceIn(48, widthPx)
+        } else {
+            (widthPx - paddingPx * 2).coerceAtLeast(80)
+        }
+
         val measureLayout = StaticLayout.Builder
             .obtain(spannable, 0, spannable.length, paint, maxContentWidth)
             .setAlignment(layoutAlign)
             .setIncludePad(false)
-            .setLineSpacing(0f, (card.lineHeightMultiplier / 1.18f).coerceIn(0.55f, 2.6f))
+            .setLineSpacing(0f, lineMult)
             .build()
 
         var maxLineW = 1f
@@ -326,13 +490,13 @@ object TextCardPngExporter {
             val lw = measureLayout.getLineWidth(line)
             if (lw > maxLineW) maxLineW = lw
         }
-        val blockWidth = maxLineW.roundToInt().coerceIn(1, maxContentWidth)
+        val blockWidth = ceil(maxLineW).toInt().coerceIn(1, maxContentWidth)
         val layout = if (blockWidth < maxContentWidth) {
             StaticLayout.Builder
                 .obtain(spannable, 0, spannable.length, paint, blockWidth)
                 .setAlignment(layoutAlign)
                 .setIncludePad(false)
-                .setLineSpacing(0f, (card.lineHeightMultiplier / 1.18f).coerceIn(0.55f, 2.6f))
+                .setLineSpacing(0f, lineMult)
                 .build()
         } else {
             measureLayout
@@ -348,6 +512,17 @@ object TextCardPngExporter {
                 halfW = blockWidth / 2f,
                 halfH = (layout.height / 2f).coerceAtLeast(1f)
             )
+        }
+
+        if (targetShapeGeom != null) {
+            val leftOffset = targetShapeGeom.cx - blockWidth / 2f
+            val topOffset = targetShapeGeom.cy - layout.height / 2f
+            canvas.save()
+            canvas.rotate(targetShapeGeom.rotationDeg + card.rotationDeg, targetShapeGeom.cx, targetShapeGeom.cy)
+            canvas.translate(leftOffset, topOffset)
+            layout.draw(canvas)
+            canvas.restore()
+            return
         }
 
         val pos = card.textPositionEnum
@@ -381,6 +556,7 @@ object TextCardPngExporter {
         context: Context,
         canvas: Canvas,
         layer: TextCardTextLayer,
+        shapeLayers: List<TextCardShapeLayer>,
         importedFonts: List<ImportedFontItem>,
         widthPx: Int,
         heightPx: Int,
@@ -400,40 +576,171 @@ object TextCardPngExporter {
             layer.isItalic -> Typeface.ITALIC
             else -> Typeface.NORMAL
         }
+        val cols = layer.patternCols.coerceIn(2, 6)
+        val rows = layer.patternRows.coerceIn(2, 6)
+        val patScale = if (layer.patternEnabled) {
+            (1.35f / max(cols, rows).toFloat()).coerceIn(0.22f, 0.72f)
+        } else {
+            1f
+        }
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG or Paint.DITHER_FLAG).apply {
             color = fgColor1
             typeface = Typeface.create(baseTf, tfStyle)
-            textSize = layer.fontSizeSp * scale
+            textSize = layer.fontSizeSp * scale * patScale
             letterSpacing = if (layer.fontSizeSp > 0f) layer.letterSpacingSp / layer.fontSizeSp else 0f
             isUnderlineText = layer.isUnderlined
             if (layer.hasShadow) {
-                setShadowLayer(10f * (scale / 3f).coerceAtLeast(1f), 0f, 4f * (scale / 3f).coerceAtLeast(1f), Color.argb(145, 0, 0, 0))
+                setShadowLayer(
+                    10f * (scale / 3f).coerceAtLeast(1f) * patScale,
+                    0f,
+                    4f * (scale / 3f).coerceAtLeast(1f) * patScale,
+                    Color.argb(145, 0, 0, 0)
+                )
             }
         }
         val display = if (layer.isUppercase) layer.text.uppercase() else layer.text
+        val targetShapeGeom = if (!layer.patternEnabled) {
+            layer.textInShapeLayerId?.let { shapeId ->
+                shapeLayers.firstOrNull { it.id == shapeId }
+            }?.let { computeShapeLayerGeometry(widthPx.toFloat(), heightPx.toFloat(), it) }
+        } else null
+
+        if (layer.textOnCircle && !layer.patternEnabled) {
+            val baseCx = targetShapeGeom?.cx ?: (widthPx * (0.5f + layer.offsetX.coerceIn(-0.48f, 0.48f)))
+            val baseCy = targetShapeGeom?.cy ?: (heightPx * (0.5f + layer.offsetY.coerceIn(-0.48f, 0.48f)))
+            val rawMaxR = targetShapeGeom?.let { min(it.rx, it.ry) } ?: (min(widthPx, heightPx) * 0.5f)
+            val insetR = if (targetShapeGeom == null) {
+                if (layer.circleOutward) {
+                    (paint.textSize * 0.95f).coerceAtMost(rawMaxR * 0.48f)
+                } else {
+                    (paint.textSize * 0.12f).coerceAtMost(rawMaxR * 0.16f)
+                }
+            } else {
+                0f
+            }
+            val effectiveMaxR = (rawMaxR - insetR).coerceAtLeast(rawMaxR * 0.42f)
+            val radius = (effectiveMaxR * layer.circleRadiusPct.coerceIn(0.20f, 0.96f)).coerceAtLeast(20f)
+            val rot = (targetShapeGeom?.rotationDeg ?: 0f) + layer.rotationDeg
+            drawCircularTextOnCanvas(
+                canvas = canvas,
+                text = display,
+                paint = paint,
+                cx = baseCx,
+                cy = baseCy,
+                radius = radius,
+                startDeg = layer.circleStartDeg,
+                outward = layer.circleOutward,
+                extraRotationDeg = rot,
+                fgColor1 = fgColor1,
+                fgColor2 = fgColor2,
+                gradientAngleDeg = layer.gradientAngleDeg
+            )
+            return
+        }
+
+        val lineMult = computeLineSpacingMultiplier(paint, layer.lineHeightMultiplier)
         val layoutAlign = when (layer.textAlign) {
             "START" -> Layout.Alignment.ALIGN_NORMAL
             "END" -> Layout.Alignment.ALIGN_OPPOSITE
             else -> Layout.Alignment.ALIGN_CENTER
         }
-        val maxContentW = (widthPx * 0.9f).roundToInt().coerceAtLeast(60)
+
+        if (layer.patternEnabled) {
+            val cellW = widthPx / cols.toFloat()
+            val cellH = heightPx / rows.toFloat()
+            val maxTileW = (cellW * 0.92f).roundToInt().coerceAtLeast(32)
+            val measure = StaticLayout.Builder
+                .obtain(display, 0, display.length, paint, maxTileW)
+                .setAlignment(layoutAlign)
+                .setIncludePad(false)
+                .setLineSpacing(0f, lineMult)
+                .build()
+            var maxLineW = 1f
+            for (i in 0 until measure.lineCount) {
+                if (measure.getLineWidth(i) > maxLineW) maxLineW = measure.getLineWidth(i)
+            }
+            val blockW = ceil(maxLineW).toInt().coerceIn(1, maxTileW)
+            val layout = if (blockW < maxTileW) {
+                StaticLayout.Builder
+                    .obtain(display, 0, display.length, paint, blockW)
+                    .setAlignment(layoutAlign)
+                    .setIncludePad(false)
+                    .setLineSpacing(0f, lineMult)
+                    .build()
+            } else {
+                measure
+            }
+            if (fgColor2 != null) {
+                paint.shader = computeAndroidLinearGradient(
+                    color1 = fgColor1,
+                    color2 = fgColor2,
+                    angleDeg = layer.gradientAngleDeg,
+                    cx = blockW / 2f,
+                    cy = (layout.height / 2f).coerceAtLeast(1f),
+                    halfW = blockW / 2f,
+                    halfH = (layout.height / 2f).coerceAtLeast(1f)
+                )
+            }
+            val shiftX = layer.offsetX.coerceIn(-0.75f, 0.75f) * cellW
+            val shiftY = layer.offsetY.coerceIn(-0.75f, 0.75f) * cellH
+            val patMode = layer.patternStyleEnum
+            for (r in -1..rows) {
+                for (c in -1..cols) {
+                    if (!shouldRenderPatternCell(r, c, patMode)) continue
+                    val tileSpec = resolvePatternTileSpec(
+                        r = r,
+                        c = c,
+                        cellW = cellW,
+                        cellH = cellH,
+                        shiftX = shiftX,
+                        shiftY = shiftY,
+                        mode = patMode,
+                        legacyStagger = layer.patternStagger,
+                        baseRotationDeg = layer.rotationDeg,
+                        shapeCount = 1
+                    )
+                    val cy = tileSpec.centerY
+                    val cx = tileSpec.centerX
+                    if (cy + cellH * 0.6f < 0f || cy - cellH * 0.6f > heightPx) continue
+                    if (cx + cellW * 0.6f < 0f || cx - cellW * 0.6f > widthPx) continue
+                    val left = -blockW / 2f
+                    val top = -layout.height / 2f
+                    canvas.save()
+                    canvas.translate(cx, cy)
+                    canvas.rotate(tileSpec.rotationDeg)
+                    if (tileSpec.scaleFactor != 1f) {
+                        canvas.scale(tileSpec.scaleFactor, tileSpec.scaleFactor)
+                    }
+                    canvas.translate(left, top)
+                    layout.draw(canvas)
+                    canvas.restore()
+                }
+            }
+            return
+        }
+
+        val maxContentW = if (targetShapeGeom != null) {
+            (targetShapeGeom.rx * 1.48f).roundToInt().coerceIn(48, widthPx)
+        } else {
+            widthPx
+        }
         val measure = StaticLayout.Builder
             .obtain(display, 0, display.length, paint, maxContentW)
             .setAlignment(layoutAlign)
             .setIncludePad(false)
-            .setLineSpacing(0f, (layer.lineHeightMultiplier / 1.18f).coerceIn(0.55f, 2.6f))
+            .setLineSpacing(0f, lineMult)
             .build()
         var maxLineW = 1f
         for (i in 0 until measure.lineCount) {
             if (measure.getLineWidth(i) > maxLineW) maxLineW = measure.getLineWidth(i)
         }
-        val blockW = maxLineW.roundToInt().coerceIn(1, maxContentW)
+        val blockW = ceil(maxLineW).toInt().coerceIn(1, maxContentW)
         val layout = if (blockW < maxContentW) {
             StaticLayout.Builder
                 .obtain(display, 0, display.length, paint, blockW)
                 .setAlignment(layoutAlign)
                 .setIncludePad(false)
-                .setLineSpacing(0f, (layer.lineHeightMultiplier / 1.18f).coerceIn(0.55f, 2.6f))
+                .setLineSpacing(0f, lineMult)
                 .build()
         } else {
             measure
@@ -449,15 +756,118 @@ object TextCardPngExporter {
                 halfH = (layout.height / 2f).coerceAtLeast(1f)
             )
         }
-        val cx = widthPx * (0.5f + layer.offsetX.coerceIn(-0.48f, 0.48f))
-        val cy = heightPx * (0.5f + layer.offsetY.coerceIn(-0.48f, 0.48f))
+        val cx = targetShapeGeom?.cx ?: (widthPx * (0.5f + layer.offsetX.coerceIn(-0.48f, 0.48f)))
+        val cy = targetShapeGeom?.cy ?: (heightPx * (0.5f + layer.offsetY.coerceIn(-0.48f, 0.48f)))
+        val rot = (targetShapeGeom?.rotationDeg ?: 0f) + layer.rotationDeg
         val left = cx - blockW / 2f
         val top = cy - layout.height / 2f
         canvas.save()
-        canvas.rotate(layer.rotationDeg, cx, cy)
+        canvas.rotate(rot, cx, cy)
         canvas.translate(left, top)
         layout.draw(canvas)
         canvas.restore()
+    }
+
+    fun drawCircularTextOnCanvas(
+        canvas: Canvas,
+        text: String,
+        paint: Paint,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        startDeg: Float,
+        outward: Boolean,
+        extraRotationDeg: Float,
+        fgColor1: Int,
+        fgColor2: Int?,
+        gradientAngleDeg: Float
+    ) {
+        val clean = text.replace("\n", " ").trim()
+        if (clean.isEmpty() || radius <= 2f) return
+
+        val prevAlign = paint.textAlign
+        val prevShader = paint.shader
+        paint.textAlign = Paint.Align.CENTER
+
+        val clusters = mutableListOf<String>()
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(clean)
+        var start = bi.first()
+        var end = bi.next()
+        while (end != BreakIterator.DONE) {
+            clusters += clean.substring(start, end)
+            start = end
+            end = bi.next()
+        }
+        if (clusters.isEmpty()) {
+            paint.textAlign = prevAlign
+            return
+        }
+
+        val clusterWidths = FloatArray(clusters.size) { i ->
+            paint.measureText(clusters[i]).coerceAtLeast(paint.textSize * 0.16f)
+        }
+        val totalClusterW = clusterWidths.sum().coerceAtLeast(1f)
+        val totalMeasured = paint.measureText(clean).coerceAtLeast(totalClusterW)
+        val widthScale = (totalMeasured / totalClusterW).coerceIn(0.75f, 1.35f)
+
+        val safeRadius = radius.coerceAtLeast(4f)
+        val radToDeg = (180.0 / PI).toFloat()
+        val rawArcDeg = (totalMeasured / safeRadius) * radToDeg
+        val fitScale = if (rawArcDeg > 344f) 344f / rawArcDeg else 1f
+        val totalArcDeg = rawArcDeg * fitScale
+        // Anchor glyphs by their bottom edge (-paint.descent()) on the circle perimeter
+        // rather than slicing through their interior vertical midpoint.
+        val yBottomEdgeOffset = -paint.descent()
+
+        val gradientShader = fgColor2?.let { g2 ->
+            computeAndroidLinearGradient(
+                color1 = fgColor1,
+                color2 = g2,
+                angleDeg = gradientAngleDeg,
+                cx = cx,
+                cy = cy,
+                halfW = safeRadius,
+                halfH = safeRadius
+            )
+        }
+        val shaderMatrix = Matrix()
+
+        val centerAngleDeg = startDeg + extraRotationDeg
+        var cursorDeg = if (outward) {
+            centerAngleDeg - totalArcDeg * 0.5f
+        } else {
+            centerAngleDeg + totalArcDeg * 0.5f
+        }
+
+        for (i in clusters.indices) {
+            val w = clusterWidths[i] * widthScale * fitScale
+            val spanDeg = (w / safeRadius) * radToDeg
+            val midDeg = if (outward) cursorDeg + spanDeg * 0.5f else cursorDeg - spanDeg * 0.5f
+            val rad = Math.toRadians(midDeg.toDouble())
+            val gx = cx + safeRadius * cos(rad).toFloat()
+            val gy = cy + safeRadius * sin(rad).toFloat()
+            val rotDeg = if (outward) midDeg + 90f else midDeg - 90f
+
+            if (gradientShader != null) {
+                shaderMatrix.reset()
+                shaderMatrix.setTranslate(-gx, -gy)
+                shaderMatrix.postRotate(-rotDeg)
+                gradientShader.setLocalMatrix(shaderMatrix)
+                paint.shader = gradientShader
+            }
+
+            canvas.save()
+            canvas.translate(gx, gy)
+            canvas.rotate(rotDeg)
+            canvas.drawText(clusters[i], 0f, yBottomEdgeOffset, paint)
+            canvas.restore()
+
+            cursorDeg = if (outward) cursorDeg + spanDeg else cursorDeg - spanDeg
+        }
+
+        paint.textAlign = prevAlign
+        paint.shader = prevShader
     }
 
     private fun drawBitmapCenterCrop(
@@ -534,6 +944,32 @@ object TextCardPngExporter {
                 bitmap.recycle()
             }
         }
+    }
+
+    fun renderCardToTempFile(
+        context: Context,
+        card: TextCardItem,
+        importedFonts: List<ImportedFontItem>,
+        nameHint: String = "ref_text",
+        sizePx: Int = 1080
+    ): File {
+        val dir = File(context.cacheDir, "text_cards_render").apply { mkdirs() }
+        val outFile = File(dir, "${nameHint}_${System.currentTimeMillis()}.png")
+        val ratio = card.aspectRatio.coerceIn(0.4f, 2.2f)
+        val (w, h) = when {
+            ratio > 1.2f -> (sizePx * ratio).roundToInt().coerceAtLeast(360) to sizePx
+            ratio < 0.95f -> (sizePx * ratio).roundToInt().coerceAtLeast(360) to sizePx
+            else -> sizePx to sizePx
+        }
+        val bmp = renderBitmapInternal(context, card, importedFonts, widthPx = w, heightPx = h)
+        try {
+            FileOutputStream(outFile).use { out ->
+                writePng(bmp, out)
+            }
+        } finally {
+            bmp.recycle()
+        }
+        return outFile
     }
 
     private fun writePng(bitmap: Bitmap, out: OutputStream) {

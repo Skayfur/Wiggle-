@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -58,16 +59,19 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -105,6 +109,8 @@ import com.example.model.BoardNoteItem
 import com.example.model.BoardNoteSwatches
 import com.example.model.BoardWorkspace
 import com.example.model.contrastingTextColor
+import com.example.model.formatPixelGridLabel
+import com.example.model.isValidPixelGridCode
 import com.example.model.toComposeColorOrNull
 import java.io.File
 import kotlin.math.roundToInt
@@ -118,6 +124,7 @@ fun BoardLibrarySheet(
     onCreateBoard: (String) -> Unit,
     onRenameBoard: (String, String) -> Unit,
     onDeleteBoard: (String) -> Unit,
+    onSendBoardToCards: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val strings = LocalStudioStrings.current
@@ -206,58 +213,14 @@ fun BoardLibrarySheet(
         containerColor = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .heightIn(max = 560.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column {
-                    Text(
-                        text = strings.boardLibraryTitle,
-                        style = MaterialTheme.typography.headlineSmall
-                    )
-                    val savedLabel = if (boards.size == 1) strings.boardSavedSingular else strings.boardSavedPlural
-                    Text(
-                        text = "${boards.size} $savedLabel",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
-                }
-            }
+        val savedLabel = if (boards.size == 1) strings.boardSavedSingular else strings.boardSavedPlural
+        val activeBoard = boards.firstOrNull { it.id == activeBoardId }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 8.dp)
-            ) {
-                Button(
-                    onClick = {
-                        nameInput = ""
-                        showNewBoardDialog = true
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.boardCreateNewBtn)
-                }
-            }
-
+        @Composable
+        fun BoardsLazyList(listModifier: Modifier, padding: PaddingValues) {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                modifier = listModifier,
+                contentPadding = padding,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(boards, key = { it.id }) { board ->
@@ -343,6 +306,183 @@ fun BoardLibrarySheet(
                                 IconButton(onClick = { onDeleteBoard(board.id) }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
                                 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+        ) {
+            val isCompactLandscape = maxWidth > maxHeight && maxHeight < 500.dp
+            val maxSheetHeight = if (isCompactLandscape) (maxHeight * 0.92f).coerceAtLeast(240.dp) else 560.dp
+
+            if (isCompactLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(0.40f)
+                            .fillMaxHeight()
+                            .padding(bottom = 8.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = strings.boardLibraryTitle,
+                                        style = MaterialTheme.typography.titleLarge,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${boards.size} $savedLabel",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                IconButton(onClick = onDismiss) {
+                                    Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                                }
+                            }
+                            Button(
+                                onClick = {
+                                    nameInput = ""
+                                    showNewBoardDialog = true
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.boardCreateNewBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+
+                        if (onSendBoardToCards != null && activeBoard != null && activeBoard.items.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.sharedLibrariesTitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        onSendBoardToCards()
+                                        onDismiss()
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(strings.sendToCardsBtn, maxLines = 1, softWrap = false)
+                                }
+                            }
+                        }
+                    }
+
+                    VerticalDivider(
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                        modifier = Modifier.fillMaxHeight()
+                    )
+
+                    BoardsLazyList(
+                        listModifier = Modifier
+                            .weight(0.60f)
+                            .fillMaxHeight(),
+                        padding = PaddingValues(vertical = 6.dp)
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = maxSheetHeight)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = strings.boardLibraryTitle,
+                                style = MaterialTheme.typography.headlineSmall
+                            )
+                            Text(
+                                text = "${boards.size} $savedLabel",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                nameInput = ""
+                                showNewBoardDialog = true
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(strings.boardCreateNewBtn)
+                        }
+                    }
+
+                    BoardsLazyList(
+                        listModifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false),
+                        padding = PaddingValues(horizontal = 20.dp, vertical = 10.dp)
+                    )
+
+                    if (onSendBoardToCards != null && activeBoard != null && activeBoard.items.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.sharedLibrariesTitle,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    onSendBoardToCards()
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(strings.sendToCardsBtn, maxLines = 1, softWrap = false)
                             }
                         }
                     }
@@ -749,7 +889,7 @@ fun BoardFullscreenDialog(
         val currentItem = item ?: return@StudioOverlayPortal
         BackHandler { onDismiss() }
 
-        val isPix = currentItem.pixelDim in 2..24
+        val isPix = isValidPixelGridCode(currentItem.pixelDim)
         val isBlurred = showBlurToggle && currentItem.blurRadius > 0.5f
 
         val initialPixel = remember(currentItem.filePath, currentItem.pixelDim) {
@@ -765,7 +905,7 @@ fun BoardFullscreenDialog(
             currentItem.filePath,
             currentItem.pixelDim
         ) {
-            value = if (currentItem.pixelDim in 2..24) {
+            value = if (isValidPixelGridCode(currentItem.pixelDim)) {
                 PixelatedImageHelper.loadPixelatedFromFile(currentItem.filePath, currentItem.pixelDim)
                     ?.let { it.bitmap.asImageBitmap() to it.aspectRatio }
             } else {
@@ -967,7 +1107,7 @@ fun BoardFullscreenDialog(
                                 )
                                 if (isPix) {
                                     Text(
-                                        text = "${currentItem.pixelDim}×${currentItem.pixelDim}",
+                                        text = formatPixelGridLabel(currentItem.pixelDim),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,

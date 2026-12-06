@@ -19,7 +19,8 @@ enum class StudioSoundCue {
     WHEEL_TICK,
     WHEEL_WIN,
     TIMER_FINISH,
-    CARD_SWIPE
+    CARD_SWIPE,
+    PAGE_FLIP
 }
 
 object StudioSoundEngine {
@@ -38,6 +39,7 @@ object StudioSoundEngine {
     private val winPcm: ShortArray by lazy { synthesizeWheelWin() }
     private val timerPcm: ShortArray by lazy { synthesizeTimerFinish() }
     private val swipePcm: ShortArray by lazy { synthesizeCardSwipe() }
+    private val pageFlipPcm: ShortArray by lazy { synthesizePageFlip() }
 
     init {
         scope.launch {
@@ -54,6 +56,7 @@ object StudioSoundEngine {
             StudioSoundCue.WHEEL_WIN -> scope.launch { playPcmBlocking(winPcm, volume = 0.7f) }
             StudioSoundCue.TIMER_FINISH -> scope.launch { playPcmBlocking(timerPcm, volume = 0.8f) }
             StudioSoundCue.CARD_SWIPE -> scope.launch { playPcmBlocking(swipePcm, volume = 0.55f) }
+            StudioSoundCue.PAGE_FLIP -> scope.launch { playPcmBlocking(pageFlipPcm, volume = 0.6f) }
         }
     }
 
@@ -151,6 +154,33 @@ object StudioSoundEngine {
             prev = prev * 0.65 + white * 0.35
             val sample = (prev + 0.25 * sin(2.0 * PI * (360.0 - 160.0 * norm) * t)) * env
             (sample * 0.55 * Short.MAX_VALUE).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+        }
+    }
+
+    private fun synthesizePageFlip(): ShortArray {
+        val count = (SAMPLE_RATE * 0.145).toInt()
+        var lp1 = 0.0
+        var lp2 = 0.0
+        var lastWhite = 0.0
+        val rng = Random(137)
+        return ShortArray(count) { i ->
+            val norm = i.toDouble() / count
+            val t = i.toDouble() / SAMPLE_RATE
+            val white = rng.nextDouble() * 2.0 - 1.0
+            // Band-shaped crisp paper rustle + gentle air swoosh
+            val hp = white - lastWhite * 0.72
+            lastWhite = white
+            lp1 = lp1 * 0.42 + hp * 0.58
+            lp2 = lp2 * 0.78 + white * 0.22
+            val sweepEnv = sin(PI * norm) * exp(-t * 8.5)
+            val snap = if (norm in 0.42..0.68) {
+                val p = (norm - 0.42) / 0.26
+                sin(PI * p) * 0.35 * sin(2.0 * PI * 420.0 * t)
+            } else 0.0
+            val sample = (lp1 * 0.78 + lp2 * 0.32) * sweepEnv + snap
+            (sample * 0.72 * Short.MAX_VALUE).toInt()
+                .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                .toShort()
         }
     }
 }

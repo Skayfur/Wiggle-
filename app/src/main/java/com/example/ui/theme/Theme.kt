@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.data.AppThemeMode
+import com.example.data.SavedAdaptivePaletteData
 
 private val WiggleDarkScheme = darkColorScheme(
     primary = StudioGrayAccent,
@@ -160,10 +161,37 @@ private val WiggleLightScheme = lightColorScheme(
     outlineVariant = LightBorder
 )
 
-private fun buildAdaptiveScheme(adaptive: AdaptiveCardPalette?): ColorScheme {
-    if (adaptive == null) return WiggleDarkScheme
+private fun buildAdaptiveScheme(adaptive: AdaptiveCardPalette?, lightFallback: Boolean = false): ColorScheme {
+    if (adaptive == null) return if (lightFallback) WiggleLightScheme else WiggleDarkScheme
     val lum = 0.299f * adaptive.primary.red + 0.587f * adaptive.primary.green + 0.114f * adaptive.primary.blue
     val onPrimary = if (lum > 0.62f) Color(0xFF111216) else Color(0xFFF6F7FA)
+    if (adaptive.isLight) {
+        return lightColorScheme(
+            primary = adaptive.primary,
+            onPrimary = onPrimary,
+            primaryContainer = adaptive.primaryContainer,
+            onPrimaryContainer = Color(0xFF14151B),
+            secondary = adaptive.secondary,
+            onSecondary = Color.White,
+            secondaryContainer = adaptive.card,
+            onSecondaryContainer = Color(0xFF1B1D24),
+            tertiary = adaptive.secondary,
+            onTertiary = Color.White,
+            background = adaptive.background,
+            onBackground = Color(0xFF14151B),
+            surface = adaptive.surface,
+            onSurface = Color(0xFF14151B),
+            surfaceVariant = adaptive.card,
+            onSurfaceVariant = Color(0xFF535664),
+            surfaceContainerLowest = adaptive.surface,
+            surfaceContainerLow = adaptive.background,
+            surfaceContainer = adaptive.card,
+            surfaceContainerHigh = adaptive.cardElevated,
+            surfaceContainerHighest = adaptive.cardElevated,
+            outline = Color(0xFF707484),
+            outlineVariant = adaptive.border
+        )
+    }
     return darkColorScheme(
         primary = adaptive.primary,
         onPrimary = onPrimary,
@@ -208,16 +236,22 @@ fun WiggleTheme(
     primaryFontFamily: FontFamily = PlusJakartaFamily,
     secondaryFontFamily: FontFamily = PlusJakartaFamily,
     adaptivePalette: AdaptiveCardPalette? = null,
+    savedAdaptivePalette: SavedAdaptivePaletteData? = null,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = remember(themeMode, adaptivePalette) {
+    val savedPalette = remember(savedAdaptivePalette) {
+        savedAdaptivePalette?.toAdaptiveCardPalette()
+    }
+    val colorScheme = remember(themeMode, adaptivePalette, savedPalette) {
         when (themeMode) {
             AppThemeMode.OBSIDIAN -> WiggleDarkScheme
             AppThemeMode.AMOLED -> WiggleAmoledScheme
             AppThemeMode.DARK_GRAY -> WiggleDarkGrayScheme
             AppThemeMode.SLATE -> WiggleSlateScheme
             AppThemeMode.PAPER -> WiggleLightScheme
-            AppThemeMode.ADAPTIVE_CARD -> buildAdaptiveScheme(adaptivePalette)
+            AppThemeMode.ADAPTIVE_CARD -> buildAdaptiveScheme(adaptivePalette, lightFallback = false)
+            AppThemeMode.ADAPTIVE_CARD_LIGHT -> buildAdaptiveScheme(adaptivePalette, lightFallback = true)
+            AppThemeMode.SAVED_ADAPTIVE -> buildAdaptiveScheme(savedPalette ?: adaptivePalette, lightFallback = savedPalette?.isLight ?: false)
         }
     }
 

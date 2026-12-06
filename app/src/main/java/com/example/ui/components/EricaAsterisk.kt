@@ -21,12 +21,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asComposePath
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -290,13 +292,17 @@ fun HeaderTranslucentAsteriskWatermark(
         ),
         label = "header_asterisk_deg"
     )
-    Canvas(modifier = modifier) {
+    Canvas(
+        modifier = modifier.graphicsLayer {
+            rotationZ = rotationDegState.value
+            transformOrigin = TransformOrigin(0.36f, 0.34f)
+        }
+    ) {
         val diameter = min(this.size.width, this.size.height) * 0.92f
         val cx = this.size.width * 0.36f
         val cy = this.size.height * 0.34f
         withTransform({
             translate(left = cx, top = cy)
-            rotate(degrees = rotationDegState.value, pivot = Offset.Zero)
             scale(scaleX = diameter, scaleY = diameter, pivot = Offset.Zero)
         }) {
             drawPath(

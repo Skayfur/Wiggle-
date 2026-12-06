@@ -10,6 +10,7 @@ import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
+import java.text.Normalizer
 import java.util.Locale
 
 sealed interface UiState<out T> {
@@ -28,6 +29,18 @@ enum class WheelCategory(val labelEs: String) {
     companion object {
         fun fromRaw(raw: String): WheelCategory =
             entries.firstOrNull { it.name == raw } ?: CUSTOM
+    }
+}
+
+enum class RouletteShapeMode {
+    WAVY,
+    CIRCLE,
+    HEXAGON,
+    STAR;
+
+    companion object {
+        fun fromKey(key: String): RouletteShapeMode =
+            entries.firstOrNull { it.name == key } ?: WAVY
     }
 }
 
@@ -208,8 +221,13 @@ data class ReferenceCard(
     val id: String,
     val filePath: String,
     val label: String,
-    val createdAtMillis: Long
+    val createdAtMillis: Long,
+    val secondaryFilePath: String? = null,
+    val textCard: TextCardItem? = null
 )
+
+const val POMODORO_STACK_ID = "stack_pomodoro"
+const val FAN_STACK_ID = "stack_fan"
 
 data class ReferenceStackWorkspace(
     val id: String,
@@ -217,6 +235,44 @@ data class ReferenceStackWorkspace(
     val updatedAtMillis: Long,
     val cards: List<ReferenceCard> = emptyList()
 )
+
+data class ColorPaletteLibrary(
+    val id: String,
+    val name: String,
+    val updatedAtMillis: Long,
+    val palettes: List<SavedColorPalette> = emptyList()
+)
+
+data class PixelGridSpec(
+    val cols: Int,
+    val rows: Int
+)
+
+fun encodePixelGrid(cols: Int, rows: Int): Int {
+    val c = cols.coerceIn(2, 24)
+    val r = rows.coerceIn(2, 24)
+    return if (c == r) c else 1000 + c * 100 + r
+}
+
+fun decodePixelGrid(code: Int): PixelGridSpec? {
+    if (code in 2..24) return PixelGridSpec(code, code)
+    if (code >= 1202) {
+        val offset = code - 1000
+        val cols = offset / 100
+        val rows = offset % 100
+        if (cols in 2..24 && rows in 2..24) {
+            return PixelGridSpec(cols, rows)
+        }
+    }
+    return null
+}
+
+fun isValidPixelGridCode(code: Int): Boolean = decodePixelGrid(code) != null
+
+fun formatPixelGridLabel(code: Int): String {
+    val spec = decodePixelGrid(code) ?: return ""
+    return "${spec.cols}×${spec.rows}"
+}
 
 enum class ReferencePixelMode(val gridDim: Int) {
     OFF(0),
@@ -235,17 +291,28 @@ enum class ReferencePixelMode(val gridDim: Int) {
 }
 
 fun nextPixelDimInList(currentDim: Int, enabledDims: List<Int>): Int {
-    val sortedDesc = enabledDims.filter { it in 2..24 }.distinct().sortedDescending()
-    if (sortedDesc.isEmpty()) return 0
-    if (currentDim <= 0) return sortedDesc.first()
-    val idx = sortedDesc.indexOfFirst { it <= currentDim }
-    return if (idx in 0 until sortedDesc.lastIndex) {
-        sortedDesc[idx + 1]
-    } else if (idx == -1) {
-        sortedDesc.first()
-    } else {
-        0
+    val validSortedDesc = enabledDims
+        .mapNotNull { code -> decodePixelGrid(code)?.let { code to it } }
+        .distinctBy { it.first }
+        .sortedWith(
+            compareByDescending<Pair<Int, PixelGridSpec>> { it.second.cols * it.second.rows }
+                .thenByDescending { it.second.cols }
+                .thenByDescending { it.second.rows }
+        )
+    if (validSortedDesc.isEmpty()) return 0
+    if (currentDim <= 0) return validSortedDesc.first().first
+    val exactIdx = validSortedDesc.indexOfFirst { it.first == currentDim }
+    if (exactIdx >= 0) {
+        return if (exactIdx < validSortedDesc.lastIndex) {
+            validSortedDesc[exactIdx + 1].first
+        } else {
+            0
+        }
     }
+    val curSpec = decodePixelGrid(currentDim) ?: return validSortedDesc.first().first
+    val curArea = curSpec.cols * curSpec.rows
+    val nextLower = validSortedDesc.firstOrNull { (_, spec) -> spec.cols * spec.rows < curArea }
+    return nextLower?.first ?: 0
 }
 
 data class BoardImageItem(
@@ -320,6 +387,7 @@ enum class StudioFontOption(
     val fontResId: Int,
     val fontFamily: FontFamily
 ) {
+    RAPIDARROWS("Rapidarrows Regular", "Cómic", R.font.rapid_arrows_regular, FontFamily(Font(R.font.rapid_arrows_regular))),
     GABARITO("Gabarito", "Moderna", R.font.gabarito, FontFamily(Font(R.font.gabarito))),
     INTER("Inter", "UI Limpia", R.font.inter, FontFamily(Font(R.font.inter))),
     ROBOTO("Roboto", "Clásica Sans", R.font.roboto, FontFamily(Font(R.font.roboto))),
@@ -414,6 +482,39 @@ enum class ShapeFillMode {
     }
 }
 
+enum class TextCardFormatPreset(val aspectRatio: Float, val ratioLabel: String) {
+    SQUARE_1_1(1f, "1:1"),
+    PORTRAIT_3_4(3f / 4f, "3:4"),
+    PORTRAIT_2_3(2f / 3f, "2:3"),
+    TALL_9_16(9f / 16f, "9:16"),
+    LANDSCAPE_4_3(4f / 3f, "4:3"),
+    WIDE_16_9(16f / 9f, "16:9");
+
+    companion object {
+        fun fromAspectRatio(ratio: Float): TextCardFormatPreset =
+            entries.minByOrNull { kotlin.math.abs(it.aspectRatio - ratio) } ?: SQUARE_1_1
+    }
+}
+
+enum class PatternStyleMode {
+    GRID,
+    BRICK,
+    CHECKER,
+    FLIP_ALT,
+    WAVE,
+    ROTATE_90_ALT,
+    SCALE_ALT,
+    DIAG_FLIP,
+    PINWHEEL_ALT;
+
+    companion object {
+        fun fromKey(raw: String, fallbackStagger: Boolean = false): PatternStyleMode {
+            entries.firstOrNull { it.name == raw }?.let { return it }
+            return if (fallbackStagger) BRICK else GRID
+        }
+    }
+}
+
 data class TextCardShapeLayer(
     val id: String = "shape_0",
     val shapeType: String = TextCardShapeType.NONE.name,
@@ -430,13 +531,37 @@ data class TextCardShapeLayer(
     val cornerPct: Float = 0f,
     val sides: Int = 6,
     val offsetX: Float = 0f,
-    val offsetY: Float = 0f
+    val offsetY: Float = 0f,
+    val zOrder: Int = 0,
+    val patternEnabled: Boolean = false,
+    val patternCols: Int = 3,
+    val patternRows: Int = 3,
+    val patternStagger: Boolean = false,
+    val patternMode: String = PatternStyleMode.GRID.name,
+    val extraShapeTypes: List<String> = emptyList()
 ) {
     val shapeTypeEnum: TextCardShapeType
         get() = TextCardShapeType.fromKey(shapeType)
 
     val fillModeEnum: ShapeFillMode
         get() = ShapeFillMode.fromKey(fillMode)
+
+    val patternStyleEnum: PatternStyleMode
+        get() = PatternStyleMode.fromKey(patternMode, patternStagger)
+
+    fun resolvedPatternShapes(): List<TextCardShapeType> {
+        val base = shapeTypeEnum
+        if (base == TextCardShapeType.NONE) return emptyList()
+        return buildList {
+            add(base)
+            extraShapeTypes.forEach { raw ->
+                val parsed = TextCardShapeType.fromKey(raw)
+                if (parsed != TextCardShapeType.NONE && parsed !in this) {
+                    add(parsed)
+                }
+            }
+        }
+    }
 }
 
 data class TextCardTextLayer(
@@ -458,8 +583,22 @@ data class TextCardTextLayer(
     val rotationDeg: Float = 0f,
     val textAlign: String = "CENTER",
     val offsetX: Float = 0f,
-    val offsetY: Float = 0.28f
-)
+    val offsetY: Float = 0.28f,
+    val zOrder: Int = 20,
+    val textInShapeLayerId: String? = null,
+    val textOnCircle: Boolean = false,
+    val circleRadiusPct: Float = 0.62f,
+    val circleStartDeg: Float = -90f,
+    val circleOutward: Boolean = true,
+    val patternEnabled: Boolean = false,
+    val patternCols: Int = 3,
+    val patternRows: Int = 3,
+    val patternStagger: Boolean = false,
+    val patternMode: String = PatternStyleMode.GRID.name
+) {
+    val patternStyleEnum: PatternStyleMode
+        get() = PatternStyleMode.fromKey(patternMode, patternStagger)
+}
 
 data class PerCharStyleArrays(
     val scales: List<Float>,
@@ -579,6 +718,17 @@ data class TextCardItem(
     val shapeOffsetY: Float = 0f,
     val shapeLayers: List<TextCardShapeLayer> = emptyList(),
     val extraTextLayers: List<TextCardTextLayer> = emptyList(),
+    val primaryTextZOrder: Int = 10,
+    val textInShapeLayerId: String? = null,
+    val textOnCircle: Boolean = false,
+    val circleRadiusPct: Float = 0.62f,
+    val circleStartDeg: Float = -90f,
+    val circleOutward: Boolean = true,
+    val patternEnabled: Boolean = false,
+    val patternCols: Int = 3,
+    val patternRows: Int = 3,
+    val patternStagger: Boolean = false,
+    val patternMode: String = PatternStyleMode.GRID.name,
     val aspectRatio: Float = 1f,
     val updatedAtMillis: Long = 0L
 ) {
@@ -593,6 +743,9 @@ data class TextCardItem(
 
     val shapeFillModeEnum: ShapeFillMode
         get() = ShapeFillMode.fromKey(shapeFillMode)
+
+    val patternStyleEnum: PatternStyleMode
+        get() = PatternStyleMode.fromKey(patternMode, patternStagger)
 
     val effectiveTextGradientAngleDeg: Float
         get() = textGradientAngleDeg ?: gradientAngleDeg
@@ -622,16 +775,240 @@ data class TextCardItem(
                 cornerPct = shapeCornerPct,
                 sides = shapeSides,
                 offsetX = shapeOffsetX,
-                offsetY = shapeOffsetY
+                offsetY = shapeOffsetY,
+                zOrder = 0,
+                patternEnabled = false
             )
         )
     }
 }
 
+data class TextLibraryWorkspace(
+    val id: String,
+    val name: String,
+    val updatedAtMillis: Long,
+    val cards: List<TextCardItem> = emptyList(),
+    val presentationSlides: List<TextCardItem> = emptyList(),
+    val collageCardIds: List<String> = emptyList()
+)
+
 object TextCardSwatches {
     val textColors: List<String> = StudioUnifiedPalette.colors30
     val bgColors: List<String> = StudioUnifiedPalette.colors30
     val shapeColors: List<String> = StudioUnifiedPalette.colors30
+}
+
+enum class SketchbookFormat(val aspectRatio: Float, val ratioLabel: String) {
+    PORTRAIT_3_4(0.75f, "3:4"),
+    SQUARE_1_1(1f, "1:1"),
+    LANDSCAPE_4_3(1.333f, "4:3"),
+    WIDE_16_10(1.6f, "16:10"),
+    POCKET_2_3(0.667f, "2:3");
+
+    companion object {
+        fun fromKey(key: String): SketchbookFormat =
+            entries.firstOrNull { it.name == key } ?: PORTRAIT_3_4
+    }
+}
+
+enum class SketchbookPageFit {
+    FIT,
+    FILL;
+
+    companion object {
+        fun fromKey(key: String): SketchbookPageFit =
+            entries.firstOrNull { it.name == key } ?: FIT
+    }
+}
+
+object SketchbookPaperPresets {
+    val colors: List<String> = listOf(
+        "#F6F2E9", // Ivory Sketch
+        "#FFFFFF", // Pure White
+        "#E6D8B8", // Kraft Warm
+        "#C8CBD0", // Toned Gray
+        "#1E2026"  // Charcoal Black
+    )
+}
+
+data class SketchbookPage(
+    val id: String,
+    val filePath: String,
+    val caption: String = "",
+    val addedAtMillis: Long = 0L,
+    val textCard: TextCardItem? = null,
+    val fitMode: String = SketchbookPageFit.FIT.name,
+    val isDoubleSpread: Boolean = false
+) {
+    val fitModeEnum: SketchbookPageFit
+        get() = SketchbookPageFit.fromKey(fitMode)
+
+    val isBlank: Boolean
+        get() = filePath.isBlank() && textCard == null
+}
+
+data class SketchbookWorkspace(
+    val id: String,
+    val title: String,
+    val coverColorHex: String = "#272D38",
+    val coverImagePath: String? = null,
+    val pages: List<SketchbookPage> = emptyList(),
+    val updatedAtMillis: Long = 0L,
+    val formatKey: String = SketchbookFormat.PORTRAIT_3_4.name,
+    val paperColorHex: String = "#F6F2E9",
+    val showPageNumbers: Boolean = true,
+    val backCoverImagePath: String? = null,
+    val coverTextCard: TextCardItem? = null,
+    val backCoverTextCard: TextCardItem? = null,
+    val coverFitMode: String = SketchbookPageFit.FILL.name,
+    val backCoverFitMode: String = SketchbookPageFit.FILL.name,
+    val stackId: String? = null,
+    val stackTitle: String? = null
+) {
+    val formatEnum: SketchbookFormat
+        get() = SketchbookFormat.fromKey(formatKey)
+
+    val coverFitModeEnum: SketchbookPageFit
+        get() = SketchbookPageFit.fromKey(coverFitMode)
+
+    val backCoverFitModeEnum: SketchbookPageFit
+        get() = SketchbookPageFit.fromKey(backCoverFitMode)
+}
+
+enum class OrganizerViewMode {
+    GRID_COMPACT,
+    GRID_LARGE,
+    LIST,
+    FOLDERS_AND_IMAGES
+}
+
+enum class OrganizerSortMode {
+    DATE_DESC,
+    DATE_ASC,
+    NAME_ASC,
+    NAME_DESC,
+    MOST_TAGS
+}
+
+data class OrganizerTag(
+    val id: String,
+    val name: String,
+    val colorHex: String = "#38A3D1"
+)
+
+data class OrganizerFolder(
+    val id: String,
+    val name: String,
+    val treeUri: String? = null,
+    val isInternal: Boolean = false,
+    val addedAtMillis: Long = 0L,
+    val coverUriString: String? = null
+)
+
+data class OrganizedImageItem(
+    val id: String,
+    val folderId: String,
+    val uriString: String,
+    val displayName: String,
+    val tags: List<String> = emptyList(),
+    val addedAtMillis: Long = 0L
+)
+
+private fun foldNonDigitsForNaturalSort(input: String): String {
+    if (input.isEmpty()) return input
+    val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+    val sb = StringBuilder(decomposed.length)
+    for (ch in decomposed) {
+        if (Character.getType(ch) != Character.NON_SPACING_MARK.toInt()) {
+            sb.append(ch.lowercaseChar())
+        }
+    }
+    return sb.toString()
+}
+
+fun naturalCompareStrings(a: String, b: String): Int {
+    val lenA = a.length
+    val lenB = b.length
+    var ia = 0
+    var ib = 0
+    while (ia < lenA && ib < lenB) {
+        val ca = a[ia]
+        val cb = b[ib]
+        if (ca.isDigit() && cb.isDigit()) {
+            val startA = ia
+            while (ia < lenA && a[ia].isDigit()) ia++
+            val startB = ib
+            while (ib < lenB && b[ib].isDigit()) ib++
+
+            var trimA = startA
+            while (trimA < ia && a[trimA] == '0') trimA++
+            var trimB = startB
+            while (trimB < ib && b[trimB] == '0') trimB++
+
+            val sigLenA = ia - trimA
+            val sigLenB = ib - trimB
+            if (sigLenA != sigLenB) return sigLenA.compareTo(sigLenB)
+
+            for (k in 0 until sigLenA) {
+                val da = a[trimA + k]
+                val db = b[trimB + k]
+                if (da != db) return da.compareTo(db)
+            }
+        } else {
+            val startA = ia
+            while (ia < lenA && !a[ia].isDigit()) ia++
+            val startB = ib
+            while (ib < lenB && !b[ib].isDigit()) ib++
+            val segA = foldNonDigitsForNaturalSort(a.substring(startA, ia))
+            val segB = foldNonDigitsForNaturalSort(b.substring(startB, ib))
+            val cmp = segA.compareTo(segB)
+            if (cmp != 0) return cmp
+        }
+    }
+    if (ia < lenA || ib < lenB) return (lenA - ia).compareTo(lenB - ib)
+    val ci = a.compareTo(b, ignoreCase = true)
+    if (ci != 0) return ci
+    return a.compareTo(b)
+}
+
+fun sortOrganizedItems(
+    items: List<OrganizedImageItem>,
+    sortMode: OrganizerSortMode
+): List<OrganizedImageItem> {
+    val nameAscComparator = Comparator<OrganizedImageItem> { a, b ->
+        naturalCompareStrings(a.displayName, b.displayName).takeIf { it != 0 }
+            ?: a.addedAtMillis.compareTo(b.addedAtMillis).takeIf { it != 0 }
+            ?: a.id.compareTo(b.id)
+    }
+    return when (sortMode) {
+        OrganizerSortMode.DATE_DESC -> items.sortedWith(
+            Comparator { a, b ->
+                b.addedAtMillis.compareTo(a.addedAtMillis).takeIf { it != 0 }
+                    ?: nameAscComparator.compare(a, b)
+            }
+        )
+        OrganizerSortMode.DATE_ASC -> items.sortedWith(
+            Comparator { a, b ->
+                a.addedAtMillis.compareTo(b.addedAtMillis).takeIf { it != 0 }
+                    ?: nameAscComparator.compare(a, b)
+            }
+        )
+        OrganizerSortMode.NAME_ASC -> items.sortedWith(nameAscComparator)
+        OrganizerSortMode.NAME_DESC -> items.sortedWith(
+            Comparator { a, b ->
+                naturalCompareStrings(b.displayName, a.displayName).takeIf { it != 0 }
+                    ?: b.addedAtMillis.compareTo(a.addedAtMillis).takeIf { it != 0 }
+                    ?: b.id.compareTo(a.id)
+            }
+        )
+        OrganizerSortMode.MOST_TAGS -> items.sortedWith(
+            Comparator { a, b ->
+                b.tags.size.compareTo(a.tags.size).takeIf { it != 0 }
+                    ?: b.addedAtMillis.compareTo(a.addedAtMillis).takeIf { it != 0 }
+                    ?: nameAscComparator.compare(a, b)
+            }
+        )
+    }
 }
 
 object StarterArtistDecks {
