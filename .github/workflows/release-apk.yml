@@ -32,6 +32,30 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache fallback release keystore
+        id: keystore-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.wiggle-ci-keystore
+          key: wiggle-release-keystore-v1
+
+      - name: Restore optional google-services.json secret
+        env:
+          GOOGLE_SERVICES_B64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_RAW: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            if [ -n "$GOOGLE_SERVICES_RAW" ]; then
+              printf '%s' "$GOOGLE_SERVICES_RAW" > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON secret."
+            elif [ -n "$GOOGLE_SERVICES_B64" ]; then
+              echo "$GOOGLE_SERVICES_B64" | base64 -d > app/google-services.json
+              echo "Restored app/google-services.json from GOOGLE_SERVICES_JSON_BASE64 secret."
+            else
+              echo "app/google-services.json not present; building in local/offline-safe mode."
+            fi
+          fi
+
       - name: Read app version
         id: meta
         run: |
@@ -48,14 +72,16 @@ jobs:
           SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
           KEYSTORE_TARGET="${{ runner.temp }}/wiggle-release-key.jks"
+          CACHED_KEYSTORE="$HOME/.wiggle-ci-keystore/wiggle-release-key.jks"
+
           if [ -n "$SECRET_KEYSTORE_B64" ] && [ -n "$SECRET_STORE_PASS" ] && [ -n "$SECRET_KEY_PASS" ]; then
             echo "Using repository release signing secrets."
             echo "$SECRET_KEYSTORE_B64" | base64 -d > "$KEYSTORE_TARGET"
             echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASS" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASS" >> "$GITHUB_ENV"
-          else
-            echo "No release keystore secrets found; preserving AI Studio signing key with upload alias."
+          elif [ -f debug.keystore.base64 ]; then
+            echo "Using debug.keystore.base64 with upload alias."
             TMP_DBG="${{ runner.temp }}/debug-src.jks"
             base64 -d debug.keystore.base64 > "$TMP_DBG"
             keytool -importkeystore \
@@ -71,6 +97,28 @@ jobs:
               -destkeypass android \
               -noprompt
             rm -f "$TMP_DBG"
+            echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
+            echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"
+          else
+            mkdir -p "$HOME/.wiggle-ci-keystore"
+            if [ ! -f "$CACHED_KEYSTORE" ]; then
+              echo "Generating persistent fallback release keystore."
+              keytool -genkeypair \
+                -v \
+                -keystore "$CACHED_KEYSTORE" \
+                -storetype PKCS12 \
+                -storepass android \
+                -alias upload \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Wiggle, O=Wiggle Studio, C=US"
+            else
+              echo "Reusing cached fallback release keystore."
+            fi
+            cp "$CACHED_KEYSTORE" "$KEYSTORE_TARGET"
             echo "KEYSTORE_PATH=$KEYSTORE_TARGET" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=android" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=android" >> "$GITHUB_ENV"

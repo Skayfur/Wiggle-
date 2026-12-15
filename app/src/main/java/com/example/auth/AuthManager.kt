@@ -28,6 +28,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 
+private fun resolveDefaultWebClientId(context: Context): String? {
+    val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
+    if (resId == 0) return null
+    return runCatching { context.getString(resId) }.getOrNull()?.takeIf { it.isNotBlank() }
+}
+
 private fun safeFirebaseAuth(context: Context): FirebaseAuth? = runCatching {
     if (FirebaseApp.getApps(context.applicationContext).isEmpty()) {
         FirebaseApp.initializeApp(context.applicationContext)
@@ -59,9 +65,7 @@ fun attemptAutoSignIn(
         onAuthSuccess()
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Throwable) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
         onUnauthenticated()
         return
     }
@@ -108,9 +112,7 @@ fun onGoogleSignInClicked(
         onAuthError("El gestor de credenciales de Google no está disponible en este dispositivo")
         return
     }
-    val clientId = try {
-        context.getString(R.string.default_web_client_id)
-    } catch (_: Throwable) {
+    val clientId = resolveDefaultWebClientId(context) ?: run {
         onAuthError("Falta configuración de Google Sign-In (default_web_client_id)")
         return
     }

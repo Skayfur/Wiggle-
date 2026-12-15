@@ -29,3 +29,14 @@
 -keep class coil.** { *; }
 -dontwarn okhttp3.**
 -dontwarn okio.**
+
+# gRPC / Conscrypt / Reflection classes referenced optionally by Firebase & Coroutines
+-dontwarn io.grpc.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**
+-dontwarn javax.naming.**
+-dontwarn sun.misc.Unsafe
+-dontwarn java.lang.instrument.**
+-dontwarn kotlinx.coroutines.debug.**
+-dontwarn java.lang.invoke.StringConcatFactory
