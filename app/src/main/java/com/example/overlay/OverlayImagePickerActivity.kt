@@ -1,5 +1,6 @@
 package com.example.overlay
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -17,6 +18,7 @@ import kotlinx.coroutines.launch
  * the selected images (including GIF/WebP/PNG/JPEG) straight into the shared [BoardRepository]
  * at the active floating viewport center and finishes immediately.
  */
+@SuppressLint("InvalidFragmentVersionForActivityResult")
 class OverlayImagePickerActivity : ComponentActivity() {
 
     private var launched = false
