@@ -44,6 +44,15 @@ class SketchbookRepository(context: Context) {
         }
     }
 
+    suspend fun reloadFromDisk() {
+        mutex.withLock {
+            val (books, activeId) = readIndex()
+            _sketchbooks.value = books
+            _activeSketchbookId.value = activeId
+            loaded = true
+        }
+    }
+
     suspend fun selectSketchbook(id: String) {
         loadIfNeeded()
         mutex.withLock {
@@ -93,6 +102,37 @@ class SketchbookRepository(context: Context) {
             _sketchbooks.value = next
             writeIndex(next, _activeSketchbookId.value)
         }
+    }
+
+    suspend fun duplicateSketchbook(id: String): String? {
+        loadIfNeeded()
+        var createdId: String? = null
+        mutex.withLock {
+            val src = _sketchbooks.value.firstOrNull { it.id == id } ?: return null
+            val now = System.currentTimeMillis()
+            val newId = "skb_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val clonedPages = src.pages.map { pg ->
+                pg.copy(
+                    id = "pg_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                    addedAtMillis = now
+                )
+            }
+            val copy = src.copy(
+                id = newId,
+                title = "${src.title} (2)".take(40),
+                pages = clonedPages,
+                updatedAtMillis = now,
+                stackId = null,
+                stackTitle = null
+            )
+            val idx = _sketchbooks.value.indexOfFirst { it.id == id }
+            val mutable = _sketchbooks.value.toMutableList()
+            mutable.add((idx + 1).coerceIn(0, mutable.size), copy)
+            _sketchbooks.value = mutable
+            writeIndex(mutable, _activeSketchbookId.value)
+            createdId = newId
+        }
+        return createdId
     }
 
     suspend fun updateCoverColor(id: String, colorHex: String) {
@@ -148,7 +188,10 @@ class SketchbookRepository(context: Context) {
     suspend fun setCoverImageFromUri(id: String, uri: Uri): Result<Unit> = runCatching {
         loadIfNeeded()
         val pageId = "cover_${UUID.randomUUID().toString().replace("-", "").take(10)}"
-        val outFile = File(booksDir, "$pageId.jpg")
+        val ext = withContext(Dispatchers.IO) {
+            ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+        }
+        val outFile = File(booksDir, "$pageId.$ext")
         withContext(Dispatchers.IO) {
             val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
@@ -179,7 +222,10 @@ class SketchbookRepository(context: Context) {
     suspend fun setBackCoverImageFromUri(id: String, uri: Uri): Result<Unit> = runCatching {
         loadIfNeeded()
         val pageId = "backcover_${UUID.randomUUID().toString().replace("-", "").take(10)}"
-        val outFile = File(booksDir, "$pageId.jpg")
+        val ext = withContext(Dispatchers.IO) {
+            ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+        }
+        val outFile = File(booksDir, "$pageId.$ext")
         withContext(Dispatchers.IO) {
             val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
@@ -478,7 +524,8 @@ class SketchbookRepository(context: Context) {
         val newPages = withContext(Dispatchers.IO) {
             uris.mapNotNull { uri ->
                 val pageId = "pg_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-                val outFile = File(booksDir, "$pageId.jpg")
+                val ext = ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+                val outFile = File(booksDir, "$pageId.$ext")
                 try {
                     val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                         outFile.outputStream().use { output -> input.copyTo(output) }
@@ -740,7 +787,10 @@ class SketchbookRepository(context: Context) {
     suspend fun setPageImageFromUri(sketchbookId: String, pageId: String, uri: Uri): Result<Unit> = runCatching {
         loadIfNeeded()
         val newFileId = "pg_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-        val outFile = File(booksDir, "$newFileId.jpg")
+        val ext = withContext(Dispatchers.IO) {
+            ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+        }
+        val outFile = File(booksDir, "$newFileId.$ext")
         withContext(Dispatchers.IO) {
             val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }

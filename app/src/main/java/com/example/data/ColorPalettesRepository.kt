@@ -44,6 +44,17 @@ class ColorPalettesRepository(context: Context) {
         }
     }
 
+    suspend fun reloadFromDisk() {
+        mutex.withLock {
+            val (loadedLibs, activeId) = readLibrarySync()
+            _libraries.value = loadedLibs
+            _activeLibraryId.value = activeId
+            _palettes.value = loadedLibs.firstOrNull { it.id == activeId }?.palettes
+                ?: loadedLibs.firstOrNull()?.palettes.orEmpty()
+            loaded = true
+        }
+    }
+
     suspend fun selectLibrary(libraryId: String) {
         loadIfNeeded()
         mutex.withLock {
@@ -85,6 +96,37 @@ class ColorPalettesRepository(context: Context) {
             _libraries.value = next
             writeLibrarySync(next, _activeLibraryId.value)
         }
+    }
+
+    suspend fun duplicateLibrary(libraryId: String): String? {
+        loadIfNeeded()
+        var createdId: String? = null
+        mutex.withLock {
+            val src = _libraries.value.firstOrNull { it.id == libraryId } ?: return null
+            val now = System.currentTimeMillis()
+            val newId = "collib_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val clonedPalettes = src.palettes.map { pal ->
+                pal.copy(
+                    id = "pal_${UUID.randomUUID().toString().take(8)}",
+                    updatedAtMillis = now
+                )
+            }
+            val copy = src.copy(
+                id = newId,
+                name = "${src.name} (2)".take(40),
+                updatedAtMillis = now,
+                palettes = clonedPalettes
+            )
+            val idx = _libraries.value.indexOfFirst { it.id == libraryId }
+            val mutable = _libraries.value.toMutableList()
+            mutable.add((idx + 1).coerceIn(0, mutable.size), copy)
+            _libraries.value = mutable
+            _activeLibraryId.value = newId
+            _palettes.value = copy.palettes
+            writeLibrarySync(mutable, newId)
+            createdId = newId
+        }
+        return createdId
     }
 
     suspend fun deleteLibrary(libraryId: String) {

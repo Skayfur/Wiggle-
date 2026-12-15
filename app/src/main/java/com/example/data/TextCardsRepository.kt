@@ -76,6 +76,16 @@ class TextCardsRepository(context: Context) {
         }
     }
 
+    suspend fun reloadFromDisk() {
+        mutex.withLock {
+            val (loadedLibs, selectedId) = readLibrariesOrMigrate()
+            _libraries.value = loadedLibs
+            _activeLibraryId.value = selectedId
+            _importedFonts.value = readImportedFonts()
+            loaded = true
+        }
+    }
+
     suspend fun selectLibrary(libraryId: String) {
         loadIfNeeded()
         mutex.withLock {
@@ -118,6 +128,42 @@ class TextCardsRepository(context: Context) {
             _libraries.value = updated
             writeLibraries(updated, _activeLibraryId.value)
         }
+    }
+
+    suspend fun duplicateLibrary(libraryId: String): String? {
+        loadIfNeeded()
+        var createdId: String? = null
+        mutex.withLock {
+            val src = _libraries.value.firstOrNull { it.id == libraryId } ?: return null
+            val now = System.currentTimeMillis()
+            val newLibId = "txtlib_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val cardIdMap = HashMap<String, String>(src.cards.size)
+            val clonedCards = src.cards.map { c ->
+                val cid = "txt_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+                cardIdMap[c.id] = cid
+                c.copy(id = cid, updatedAtMillis = now)
+            }
+            val clonedSlides = src.presentationSlides.map { s ->
+                s.copy(id = "sld_${UUID.randomUUID().toString().replace("-", "").take(10)}", updatedAtMillis = now)
+            }
+            val clonedCollage = src.collageCardIds.mapNotNull { cardIdMap[it] }
+            val copy = TextLibraryWorkspace(
+                id = newLibId,
+                name = "${src.name} (2)".take(40),
+                updatedAtMillis = now,
+                cards = clonedCards,
+                presentationSlides = clonedSlides,
+                collageCardIds = clonedCollage
+            )
+            val idx = _libraries.value.indexOfFirst { it.id == libraryId }
+            val mutable = _libraries.value.toMutableList()
+            mutable.add((idx + 1).coerceIn(0, mutable.size), copy)
+            _libraries.value = mutable
+            _activeLibraryId.value = newLibId
+            writeLibraries(mutable, newLibId)
+            createdId = newLibId
+        }
+        return createdId
     }
 
     suspend fun deleteLibrary(libraryId: String) {
@@ -371,7 +417,7 @@ class TextCardsRepository(context: Context) {
                 lib.copy(
                     cards = lib.cards.map { card ->
                         if (card.id in cardIds) {
-                            val nextFont = (card.fontSizeSp + textDeltaSp).coerceIn(8f, 120f)
+                            val nextFont = (card.fontSizeSp + textDeltaSp).coerceIn(8f, 200f)
                             val nextShapeScale = (card.shapeScale + shapeScaleDelta).coerceIn(0.10f, 2.20f)
                             val nextLayers = card.shapeLayers.map { layer ->
                                 layer.copy(scale = (layer.scale + shapeScaleDelta).coerceIn(0.10f, 2.20f))
@@ -632,22 +678,25 @@ class TextCardsRepository(context: Context) {
 
     suspend fun importGoogleFont(familyName: String): Result<ImportedFontItem> = runCatching {
         loadIfNeeded()
-        val cleanName = familyName.trim().take(40)
+        val fullFamily = familyName.trim().take(80)
+        val displayName = fullFamily.take(48)
         val existing = _importedFonts.value.firstOrNull {
-            it.displayName.equals(cleanName, ignoreCase = true) && File(it.filePath).exists()
+            (it.displayName.equals(displayName, ignoreCase = true) ||
+                it.displayName.equals(fullFamily, ignoreCase = true)) &&
+                File(it.filePath).exists()
         }
         if (existing != null) return@runCatching existing
 
         val fontId = "gf_${UUID.randomUUID().toString().replace("-", "").take(10)}"
         val outFile = File(fontsDir, "$fontId.ttf")
-        val downloaded = GoogleFontsImporter.downloadFontTtf(cleanName, outFile)
+        val downloaded = GoogleFontsImporter.downloadFontTtf(fullFamily, outFile)
         if (downloaded.isFailure) {
             throw downloaded.exceptionOrNull() ?: IllegalStateException("Google Fonts download failed")
         }
 
         val item = ImportedFontItem(
             id = fontId,
-            displayName = cleanName,
+            displayName = displayName,
             filePath = outFile.absolutePath
         )
         mutex.withLock {
@@ -749,7 +798,7 @@ class TextCardsRepository(context: Context) {
     private fun sanitizeExtraTextLayer(layer: TextCardTextLayer): TextCardTextLayer = layer.copy(
         id = layer.id.ifBlank { "tl_${UUID.randomUUID().toString().replace("-", "").take(6)}" },
         text = layer.text.take(280),
-        fontSizeSp = layer.fontSizeSp.coerceIn(8f, 120f),
+        fontSizeSp = layer.fontSizeSp.coerceIn(8f, 200f),
         gradientHex = layer.gradientHex?.takeIf { it.isNotBlank() },
         gradientAngleDeg = normalizeAngle(layer.gradientAngleDeg),
         letterSpacingSp = layer.letterSpacingSp.coerceIn(-4f, 32f),
@@ -773,8 +822,8 @@ class TextCardsRepository(context: Context) {
         val primaryLayer = cleanedLayers.firstOrNull()
         val resolvedShapeType = primaryLayer?.shapeType ?: TextCardShapeType.fromKey(card.shapeType).name
         return card.copy(
-            text = card.text.trim().take(280).ifEmpty { "Texto" },
-            fontSizeSp = card.fontSizeSp.coerceIn(8f, 120f),
+            text = card.text.trim().take(280),
+            fontSizeSp = card.fontSizeSp.coerceIn(8f, 200f),
             perCharScales = card.perCharScales.map { it.coerceIn(0.25f, 4.0f) },
             perCharColors = card.perCharColors,
             perCharBold = card.perCharBold,
@@ -836,80 +885,24 @@ class TextCardsRepository(context: Context) {
         }
     }
 
-    private fun starterCards(): List<TextCardItem> {
-        val now = System.currentTimeMillis()
-        return listOf(
-            TextCardItem(
-                id = "txt_starter_1",
-                text = "Wiggle Studio",
-                fontKey = StudioFontOption.PLAYFAIR.name,
-                fontSizeSp = 28f,
-                isItalic = true,
-                letterSpacingSp = 0.5f,
-                textAlign = "CENTER",
-                textColorHex = "#EAE3D2",
-                bgColorHex = "#1B1B20",
-                updatedAtMillis = now
-            ),
-            TextCardItem(
-                id = "txt_starter_2",
-                text = "WIGGLE",
-                fontKey = StudioFontOption.BEBAS_NEUE.name,
-                fontSizeSp = 38f,
-                isUppercase = true,
-                letterSpacingSp = 4f,
-                textAlign = "CENTER",
-                textColorHex = "#121216",
-                bgColorHex = "#EAE3D2",
-                updatedAtMillis = now - 1000L
-            ),
-            TextCardItem(
-                id = "txt_starter_3",
-                text = "Wiggle",
-                fontKey = StudioFontOption.GABARITO.name,
-                fontSizeSp = 34f,
-                isBold = true,
-                letterSpacingSp = 0.5f,
-                textAlign = "CENTER",
-                textColorHex = "#F6F7FA",
-                bgColorHex = "#2D4F6C",
-                updatedAtMillis = now - 2000L
-            ),
-            TextCardItem(
-                id = "txt_starter_4",
-                text = "Wiggle Lab",
-                fontKey = StudioFontOption.GOOGLE_SANS.name,
-                fontSizeSp = 28f,
-                isBold = true,
-                letterSpacingSp = 1f,
-                textAlign = "CENTER",
-                textColorHex = "#F6F7FA",
-                bgColorHex = "#0E0E11",
-                updatedAtMillis = now - 3000L
-            )
-        )
+    private fun starterCards(): List<TextCardItem> = emptyList()
+
+    private fun starterSlides(): List<TextCardItem> = emptyList()
+
+    private fun isUntouchedStockStarterCard(card: TextCardItem): Boolean {
+        val expectedText = STOCK_STARTER_CARD_TEXTS[card.id] ?: return false
+        return card.text.trim() == expectedText &&
+            card.shapeLayers.isEmpty() &&
+            card.extraTextLayers.isEmpty() &&
+            card.bgImagePath.isNullOrBlank()
     }
 
-    private fun starterSlides(): List<TextCardItem> {
-        val now = System.currentTimeMillis()
-        return listOf(
-            TextCardItem(
-                id = "sld_starter_1",
-                text = "Wiggle Presentación",
-                fontKey = StudioFontOption.PLAYFAIR.name,
-                fontSizeSp = 34f,
-                isItalic = true,
-                textAlign = "CENTER",
-                textColorHex = "#EAE3D2",
-                bgColorHex = "#16171C",
-                shapeType = TextCardShapeType.ASTERISK.name,
-                shapeColorHex = "#F39C12",
-                shapeAlpha = 0.25f,
-                shapeScale = 0.65f,
-                aspectRatio = 16f / 9f,
-                updatedAtMillis = now
-            )
-        )
+    private fun isUntouchedStockStarterSlide(slide: TextCardItem): Boolean {
+        return slide.id == "sld_starter_1" &&
+            slide.text.trim() == "Wiggle Presentación" &&
+            slide.shapeLayers.isEmpty() &&
+            slide.extraTextLayers.isEmpty() &&
+            slide.bgImagePath.isNullOrBlank()
     }
 
     private suspend fun readLibrariesOrMigrate(): Pair<List<TextLibraryWorkspace>, String> = withContext(Dispatchers.IO) {
@@ -918,12 +911,17 @@ class TextCardsRepository(context: Context) {
                 val root = JSONObject(librariesFile.readText())
                 val activeId = root.optString("activeLibraryId", DEFAULT_LIBRARY_ID)
                 val arr = root.optJSONArray("libraries") ?: JSONArray()
+                var strippedAnyStockStarter = false
                 val list = buildList {
                     for (i in 0 until arr.length()) {
                         val obj = arr.optJSONObject(i) ?: continue
-                        val parsedCards = parseCardsArray(obj.optJSONArray("cards") ?: JSONArray())
-                        val parsedSlides = parseCardsArray(obj.optJSONArray("presentationSlides") ?: JSONArray())
+                        val rawCards = parseCardsArray(obj.optJSONArray("cards") ?: JSONArray())
+                        val parsedCards = rawCards.filterNot { isUntouchedStockStarterCard(it) }
+                        if (parsedCards.size != rawCards.size) strippedAnyStockStarter = true
+                        val rawSlides = parseCardsArray(obj.optJSONArray("presentationSlides") ?: JSONArray())
                             .map { it.copy(aspectRatio = 16f / 9f) }
+                        val parsedSlides = rawSlides.filterNot { isUntouchedStockStarterSlide(it) }
+                        if (parsedSlides.size != rawSlides.size) strippedAnyStockStarter = true
                         val collageArr = obj.optJSONArray("collageCardIds")
                         val validIds = parsedCards.map { it.id }.toSet()
                         val collage = if (collageArr != null) {
@@ -950,6 +948,9 @@ class TextCardsRepository(context: Context) {
                 }
                 if (list.isNotEmpty()) {
                     val resolvedActive = if (list.any { it.id == activeId }) activeId else list.first().id
+                    if (strippedAnyStockStarter) {
+                        writeLibraries(list, resolvedActive)
+                    }
                     return@withContext list to resolvedActive
                 }
             } catch (_: Exception) {
@@ -1090,6 +1091,12 @@ class TextCardsRepository(context: Context) {
 
     private companion object {
         const val DEFAULT_LIBRARY_ID = "txtlib_default"
+        val STOCK_STARTER_CARD_TEXTS = mapOf(
+            "txt_starter_1" to "Wiggle Studio",
+            "txt_starter_2" to "WIGGLE",
+            "txt_starter_3" to "Wiggle",
+            "txt_starter_4" to "Wiggle Lab"
+        )
     }
 }
 
@@ -1145,7 +1152,7 @@ internal object TextCardJsonCodec {
                             colorHex = lo.optString("colorHex", "#D99B38"),
                             gradientHex = lo.optString("gradientHex", "").takeIf { it.isNotBlank() },
                             gradientAngleDeg = lo.optDouble("gradientAngleDeg", 45.0).toFloat(),
-                            alpha = lo.optDouble("alpha", 0.85).toFloat().coerceIn(0.05f, 1f),
+                            alpha = lo.optDouble("alpha", 1.0).toFloat().coerceIn(0.05f, 1f),
                             scale = lo.optDouble("scale", 0.68).toFloat().coerceIn(0.10f, 2.20f),
                             scaleX = lo.optDouble("scaleX", 1.0).toFloat().coerceIn(0.20f, 2.50f),
                             scaleY = lo.optDouble("scaleY", 1.0).toFloat().coerceIn(0.20f, 2.50f),
@@ -1179,7 +1186,7 @@ internal object TextCardJsonCodec {
                                 id = to.optString("id", "tl_$tIdx"),
                                 text = layerText,
                                 fontKey = to.optString("fontKey", StudioFontOption.GABARITO.name),
-                                fontSizeSp = to.optDouble("fontSizeSp", 20.0).toFloat().coerceIn(8f, 120f),
+                                fontSizeSp = to.optDouble("fontSizeSp", 20.0).toFloat().coerceIn(8f, 200f),
                                 colorHex = to.optString("colorHex", "#F6F7FA"),
                                 gradientHex = to.optString("gradientHex", "").takeIf { it.isNotBlank() },
                                 gradientAngleDeg = to.optDouble("gradientAngleDeg", 45.0).toFloat(),
@@ -1216,9 +1223,9 @@ internal object TextCardJsonCodec {
         val shapeAngle = if (obj.has("shapeGradientAngleDeg")) obj.optDouble("shapeGradientAngleDeg", 45.0).toFloat() else null
         return TextCardItem(
             id = obj.optString("id").ifBlank { fallbackId },
-            text = obj.optString("text", "Texto"),
+            text = if (obj.isNull("text")) "" else obj.optString("text", ""),
             fontKey = obj.optString("fontKey", StudioFontOption.GABARITO.name),
-            fontSizeSp = obj.optDouble("fontSizeSp", 28.0).toFloat().coerceIn(8f, 120f),
+            fontSizeSp = obj.optDouble("fontSizeSp", 28.0).toFloat().coerceIn(8f, 200f),
             perCharScales = scales,
             perCharColors = charColors,
             perCharBold = charBold,
@@ -1251,7 +1258,7 @@ internal object TextCardJsonCodec {
             shapeGradientHex = obj.optString("shapeGradientHex", "").takeIf { it.isNotBlank() },
             shapeGradientAngleDeg = shapeAngle,
             gradientAngleDeg = obj.optDouble("gradientAngleDeg", 45.0).toFloat(),
-            shapeAlpha = obj.optDouble("shapeAlpha", 0.85).toFloat().coerceIn(0.05f, 1f),
+            shapeAlpha = obj.optDouble("shapeAlpha", 1.0).toFloat().coerceIn(0.05f, 1f),
             shapeScale = obj.optDouble("shapeScale", 0.68).toFloat().coerceIn(0.10f, 2.20f),
             shapeScaleX = obj.optDouble("shapeScaleX", 1.0).toFloat().coerceIn(0.20f, 2.50f),
             shapeScaleY = obj.optDouble("shapeScaleY", 1.0).toFloat().coerceIn(0.20f, 2.50f),

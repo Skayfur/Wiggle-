@@ -24,7 +24,8 @@ object ColorPalettePngExporter {
         @Suppress("UNUSED_PARAMETER") harmonyLabel: String,
         hexColors: List<String>,
         widthPx: Int = 1200,
-        heightPx: Int = 900
+        heightPx: Int = 900,
+        sphereSpec: ColorSpherePreviewSpec? = null
     ): Bitmap {
         val safeColors = hexColors.ifEmpty { listOf("#2B2D42", "#8D99AE", "#EDF2F4", "#EF233C", "#D90429") }
         val cols = when (safeColors.size) {
@@ -36,7 +37,60 @@ object ColorPalettePngExporter {
             else -> 6
         }
         val rows = ceil(safeColors.size / cols.toFloat()).toInt().coerceAtLeast(1)
-        val isSquareGrid = cols == rows || safeColors.size == 30
+
+        if (sphereSpec != null) {
+            val sphereAreaW = 580
+            val swatchAreaW = 740
+            val totalW = sphereAreaW + swatchAreaW
+            val totalH = 600
+            val spherePx = 520
+
+            val bitmap = Bitmap.createBitmap(totalW, totalH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.TRANSPARENT)
+
+            val shadowArgb = parseHexArgb(sphereSpec.shadowHex, 0xFF4E0538.toInt())
+            val baseArgb = parseHexArgb(sphereSpec.baseHex, 0xFFAF0624.toInt())
+            val lightArgb = parseHexArgb(sphereSpec.lightHex, 0xFFF44D31.toInt())
+            val bounceArgb = parseHexArgb(sphereSpec.bounceHex, 0xFF7D2C5C.toInt())
+
+            val sphereBmp = renderSphereAndroidBitmap(
+                sizePx = spherePx,
+                shadowArgb = shadowArgb,
+                baseArgb = baseArgb,
+                lightArgb = lightArgb,
+                bounceArgb = bounceArgb,
+                lightBalance = sphereSpec.lightBalance
+            )
+            try {
+                val sphereLeft = (sphereAreaW - spherePx) / 2f
+                val sphereTop = (totalH - spherePx) / 2f
+                canvas.drawBitmap(sphereBmp, sphereLeft, sphereTop, Paint(Paint.FILTER_BITMAP_FLAG))
+            } finally {
+                sphereBmp.recycle()
+            }
+
+            val gridTop = (totalH - spherePx) / 2
+            val gridHeight = spherePx
+            val swatchPaint = Paint().apply {
+                isAntiAlias = false
+                style = Paint.Style.FILL
+            }
+            safeColors.forEachIndexed { idx, hex ->
+                val r = idx / cols
+                val c = idx % cols
+                val left = sphereAreaW + (c * swatchAreaW) / cols
+                val right = sphereAreaW + ((c + 1) * swatchAreaW) / cols
+                val top = gridTop + (r * gridHeight) / rows
+                val bottom = gridTop + ((r + 1) * gridHeight) / rows
+                val parsed = runCatching { Color.parseColor(hex) }.getOrElse { Color.GRAY }
+                swatchPaint.color = parsed
+                canvas.drawRect(left.toFloat(), top.toFloat(), right.toFloat(), bottom.toFloat(), swatchPaint)
+            }
+
+            return bitmap
+        }
+
         val targetWidth = widthPx
         val targetHeight = when {
             cols == rows -> widthPx
@@ -68,16 +122,29 @@ object ColorPalettePngExporter {
         return bitmap
     }
 
+    private fun parseHexArgb(hex: String, fallback: Int): Int {
+        val clean = hex.trim().removePrefix("#")
+        if (clean.length != 6 && clean.length != 8) return fallback
+        val parsed = clean.toLongOrNull(16) ?: return fallback
+        return (0xFF shl 24) or (parsed and 0xFFFFFFL).toInt()
+    }
+
     suspend fun saveToGalleryOrUri(
         context: Context,
         title: String,
         harmonyLabel: String,
         hexColors: List<String>,
         targetUri: Uri? = null,
-        successMessage: String = "PNG saved in Pictures/Wiggle."
+        successMessage: String = "PNG saved in Pictures/Wiggle.",
+        sphereSpec: ColorSpherePreviewSpec? = null
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val bitmap = renderPaletteBitmap(title, harmonyLabel, hexColors)
+            val bitmap = renderPaletteBitmap(
+                title = title,
+                harmonyLabel = harmonyLabel,
+                hexColors = hexColors,
+                sphereSpec = sphereSpec
+            )
             try {
                 if (targetUri != null) {
                     context.contentResolver.openOutputStream(targetUri)?.use { out ->

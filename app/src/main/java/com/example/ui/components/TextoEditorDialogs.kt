@@ -57,6 +57,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -78,6 +79,7 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Collections
 import androidx.compose.material.icons.rounded.Colorize
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -191,6 +193,7 @@ import coil.compose.AsyncImage
 import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.GoogleFontsImporter
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
 import com.example.data.StudioStrings
 import com.example.model.BoardWorkspace
 import com.example.model.ImportedFontItem
@@ -213,6 +216,7 @@ import com.example.model.formatPixelGridLabel
 import com.example.model.isValidPixelGridCode
 import com.example.model.toComposeColorOrNull
 import com.example.model.toHexRgb
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.DateFormat
@@ -609,10 +613,13 @@ fun StyledTextCardContent(
         } else {
             1f
         }
-        val baseFontDp = (card.fontSizeSp * canonicalScale * patTextScale).coerceIn(0.6f, 180f)
+        val baseFontDp = (card.fontSizeSp * canonicalScale * patTextScale).coerceIn(0.6f, 340f)
         val baseFontSp = with(density) { baseFontDp.dp.toSp() }
         val baseLineHeightSp = with(density) { (baseFontDp * card.lineHeightMultiplier).dp.toSp() }
         val baseLetterSpacingSp = with(density) { (card.letterSpacingSp * canonicalScale * patTextScale).dp.toSp() }
+        val hasPerCharScale = remember(card.perCharScales) {
+            card.perCharScales.any { it != 1f }
+        }
 
         val annotated = remember(
             renderedText,
@@ -622,6 +629,8 @@ fun StyledTextCardContent(
             card.perCharItalic,
             card.perCharUnderlined,
             card.perCharFontKeys,
+            card.lineHeightMultiplier,
+            hasPerCharScale,
             perCharFontMap,
             alphaClamped,
             baseFontDp,
@@ -644,7 +653,7 @@ fun StyledTextCardContent(
                     val isHighlighted = idx in highlightedCharIndices
                     if (charScale != 1f || charColor != null || charBold != null || charItalic != null || charUnderline != null || charFontFamily != null || isHighlighted) {
                         val charSp = with(density) {
-                            (if (charScale != 1f) (baseFontDp * charScale).coerceIn(0.5f, 240f) else baseFontDp).dp.toSp()
+                            (if (charScale != 1f) (baseFontDp * charScale).coerceIn(0.5f, 520f) else baseFontDp).dp.toSp()
                         }
                         withStyle(
                             SpanStyle(
@@ -784,7 +793,8 @@ fun StyledTextCardContent(
                     )
                 }
 
-                // Primary text render item
+                // Primary text render item (skipped when text is left blank for shape-only cards)
+                if (renderedText.isNotBlank()) {
                 add(
                     Triple(card.primaryTextZOrder, 1000) {
                         val targetShapeGeom = if (!card.patternEnabled) {
@@ -843,33 +853,73 @@ fun StyledTextCardContent(
                                         if (cx + cellW * 0.6f < 0f || cx - cellW * 0.6f > boxW) continue
                                         val isLeaderTile = !leaderAssigned
                                         leaderAssigned = true
-                                        Text(
-                                            text = annotated,
-                                            color = if (textBrush != null) Color.Unspecified else fgColor,
-                                            fontFamily = fontFamily,
-                                            fontSize = baseFontSp,
-                                            lineHeight = baseLineHeightSp,
-                                            fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
-                                            fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
-                                            textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
-                                            letterSpacing = baseLetterSpacingSp,
-                                            textAlign = textAlignVal,
-                                            style = baseStyle,
-                                            modifier = Modifier
-                                                .align(Alignment.Center)
-                                                .widthIn(max = maxTileW)
-                                                .then(
-                                                    if (isLeaderTile) Modifier.onSizeChanged { textLayoutSize = it }
-                                                    else Modifier
+                                        val tileModifier = Modifier
+                                            .align(Alignment.Center)
+                                            .widthIn(max = maxTileW)
+                                            .then(
+                                                if (isLeaderTile) Modifier.onSizeChanged { textLayoutSize = it }
+                                                else Modifier
+                                            )
+                                            .graphicsLayer {
+                                                translationX = cx - boxW * 0.5f
+                                                translationY = cy - boxH * 0.5f
+                                                rotationZ = tileSpec.rotationDeg
+                                                scaleX = tileSpec.scaleFactor
+                                                scaleY = tileSpec.scaleFactor
+                                            }
+                                        if (hasPerCharScale) {
+                                            val naturalStyle = if (textBrush != null) {
+                                                TextStyle(
+                                                    brush = textBrush,
+                                                    fontFamily = fontFamily,
+                                                    fontSize = baseFontSp,
+                                                    lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                                                    fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                                    fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                                    textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                                    letterSpacing = baseLetterSpacingSp,
+                                                    textAlign = textAlignVal,
+                                                    shadow = patShadow,
+                                                    fontSynthesis = FontSynthesis.All,
+                                                    platformStyle = platformTextStyle
                                                 )
-                                                .graphicsLayer {
-                                                    translationX = cx - boxW * 0.5f
-                                                    translationY = cy - boxH * 0.5f
-                                                    rotationZ = tileSpec.rotationDeg
-                                                    scaleX = tileSpec.scaleFactor
-                                                    scaleY = tileSpec.scaleFactor
-                                                }
-                                        )
+                                            } else {
+                                                TextStyle(
+                                                    color = fgColor,
+                                                    fontFamily = fontFamily,
+                                                    fontSize = baseFontSp,
+                                                    lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                                                    fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                                    fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                                    textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                                    letterSpacing = baseLetterSpacingSp,
+                                                    textAlign = textAlignVal,
+                                                    shadow = patShadow,
+                                                    fontSynthesis = FontSynthesis.All,
+                                                    platformStyle = platformTextStyle
+                                                )
+                                            }
+                                            BasicText(
+                                                text = annotated,
+                                                style = naturalStyle,
+                                                modifier = tileModifier
+                                            )
+                                        } else {
+                                            Text(
+                                                text = annotated,
+                                                color = if (textBrush != null) Color.Unspecified else fgColor,
+                                                fontFamily = fontFamily,
+                                                fontSize = baseFontSp,
+                                                lineHeight = baseLineHeightSp,
+                                                fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                                fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                                textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                                letterSpacing = baseLetterSpacingSp,
+                                                textAlign = textAlignVal,
+                                                style = baseStyle,
+                                                modifier = tileModifier
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -969,29 +1019,69 @@ fun StyledTextCardContent(
                                         rotationZ = card.rotationDeg
                                     }
                             }
-                            Text(
-                                text = annotated,
-                                color = if (textBrush != null) Color.Unspecified else fgColor,
-                                fontFamily = fontFamily,
-                                fontSize = baseFontSp,
-                                lineHeight = baseLineHeightSp,
-                                fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
-                                fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
-                                textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
-                                letterSpacing = baseLetterSpacingSp,
-                                textAlign = textAlignVal,
-                                style = TextStyle(
-                                    brush = textBrush,
-                                    shadow = textShadow,
-                                    fontSynthesis = FontSynthesis.All,
-                                    platformStyle = platformTextStyle,
-                                    lineHeightStyle = lineHeightStyle
-                                ),
-                                modifier = textModifier
-                            )
+                            if (hasPerCharScale) {
+                                val naturalStyle = if (textBrush != null) {
+                                    TextStyle(
+                                        brush = textBrush,
+                                        fontFamily = fontFamily,
+                                        fontSize = baseFontSp,
+                                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                                        fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                        fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                        textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                        letterSpacing = baseLetterSpacingSp,
+                                        textAlign = textAlignVal,
+                                        shadow = textShadow,
+                                        fontSynthesis = FontSynthesis.All,
+                                        platformStyle = platformTextStyle
+                                    )
+                                } else {
+                                    TextStyle(
+                                        color = fgColor,
+                                        fontFamily = fontFamily,
+                                        fontSize = baseFontSp,
+                                        lineHeight = androidx.compose.ui.unit.TextUnit.Unspecified,
+                                        fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                        fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                        textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                        letterSpacing = baseLetterSpacingSp,
+                                        textAlign = textAlignVal,
+                                        shadow = textShadow,
+                                        fontSynthesis = FontSynthesis.All,
+                                        platformStyle = platformTextStyle
+                                    )
+                                }
+                                BasicText(
+                                    text = annotated,
+                                    style = naturalStyle,
+                                    modifier = textModifier
+                                )
+                            } else {
+                                Text(
+                                    text = annotated,
+                                    color = if (textBrush != null) Color.Unspecified else fgColor,
+                                    fontFamily = fontFamily,
+                                    fontSize = baseFontSp,
+                                    lineHeight = baseLineHeightSp,
+                                    fontWeight = if (card.isBold) FontWeight.ExtraBold else FontWeight.Normal,
+                                    fontStyle = if (card.isItalic) FontStyle.Italic else FontStyle.Normal,
+                                    textDecoration = if (card.isUnderlined) TextDecoration.Underline else TextDecoration.None,
+                                    letterSpacing = baseLetterSpacingSp,
+                                    textAlign = textAlignVal,
+                                    style = TextStyle(
+                                        brush = textBrush,
+                                        shadow = textShadow,
+                                        fontSynthesis = FontSynthesis.All,
+                                        platformStyle = platformTextStyle,
+                                        lineHeightStyle = lineHeightStyle
+                                    ),
+                                    modifier = textModifier
+                                )
+                            }
                         }
                     }
                 )
+                }
 
                 // Extra Text Layers
                 card.extraTextLayers.forEachIndexed { idx, layer ->
@@ -1008,7 +1098,7 @@ fun StyledTextCardContent(
                                 } else {
                                     1f
                                 }
-                                val layerFontDp = (layer.fontSizeSp * canonicalScale * layerPatScale).coerceIn(0.6f, 180f)
+                                val layerFontDp = (layer.fontSizeSp * canonicalScale * layerPatScale).coerceIn(0.6f, 340f)
                                 val layerSp = with(density) { layerFontDp.dp.toSp() }
                                 val layerLineHeightSp = with(density) { (layerFontDp * layer.lineHeightMultiplier).dp.toSp() }
                                 val layerLetterSp = with(density) { (layer.letterSpacingSp * canonicalScale * layerPatScale).dp.toSp() }
@@ -1285,7 +1375,7 @@ fun TextCardEditorSheet(
     }
 
     var textFieldValue by remember(initialCard) {
-        val init = initialCard?.text ?: "Wiggle"
+        val init = initialCard?.text ?: ""
         mutableStateOf(TextFieldValue(text = init, selection = TextRange(init.length)))
     }
     var fontKey by remember(initialCard) {
@@ -1394,6 +1484,17 @@ fun TextCardEditorSheet(
     var activeTab by remember { mutableStateOf(EditorPanelTab.TEXT) }
     var showFontPicker by remember { mutableStateOf(false) }
     var showSpanFontPicker by remember { mutableStateOf(false) }
+    var pendingDeleteLayerAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    pendingDeleteLayerAction?.let { action ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                action()
+                pendingDeleteLayerAction = null
+            },
+            onDismiss = { pendingDeleteLayerAction = null }
+        )
+    }
     var showExtraLayerFontPicker by remember { mutableStateOf(false) }
     var showStudioBgPicker by remember { mutableStateOf(false) }
     var customColorMode by remember { mutableStateOf<String?>(null) }
@@ -1647,7 +1748,7 @@ fun TextCardEditorSheet(
 
     val draft = TextCardItem(
         id = initialCard?.id ?: "",
-        text = text.ifBlank { "Wiggle" },
+        text = text,
         fontKey = fontKey,
         fontSizeSp = fontSizeSp,
         perCharScales = perCharScales,
@@ -1710,11 +1811,7 @@ fun TextCardEditorSheet(
     )
 
     val handleTopCloseClick: () -> Unit = {
-        if (initialCard == null && text.isNotBlank()) {
-            onSave(draft)
-        } else {
-            onDismiss()
-        }
+        onSave(draft)
     }
 
     if (showFontPicker) {
@@ -1726,6 +1823,7 @@ fun TextCardEditorSheet(
                 fontKey = it
                 showFontPicker = false
             },
+            onFontImported = { fontKey = it },
             onImportFontClick = onImportFontClick,
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteImportedFont,
@@ -1735,18 +1833,22 @@ fun TextCardEditorSheet(
 
     if (showSpanFontPicker && hasRangeSelection) {
         val currentSpanFont = perCharFontKeys.getOrNull(safeStart!!)?.takeIf { it.isNotBlank() } ?: fontKey
+        val applySpanFont: (String) -> Unit = { chosenKey ->
+            val list = MutableList(text.length) { idx -> perCharFontKeys.getOrNull(idx) ?: "" }
+            for (idx in safeStart..safeEnd!!) {
+                if (idx in list.indices) list[idx] = chosenKey
+            }
+            perCharFontKeys = list
+        }
         FontPickerDialog(
             selectedFontKey = currentSpanFont,
             previewText = text.substring(safeStart, safeEnd!! + 1).ifBlank { "Wiggle" },
             importedFonts = importedFonts,
             onSelectFont = { chosenKey ->
-                val list = MutableList(text.length) { idx -> perCharFontKeys.getOrNull(idx) ?: "" }
-                for (idx in safeStart..safeEnd) {
-                    if (idx in list.indices) list[idx] = chosenKey
-                }
-                perCharFontKeys = list
+                applySpanFont(chosenKey)
                 showSpanFontPicker = false
             },
+            onFontImported = applySpanFont,
             onImportFontClick = onImportFontClick,
             onImportGoogleFont = onImportGoogleFont,
             onDeleteImportedFont = onDeleteImportedFont,
@@ -1762,6 +1864,9 @@ fun TextCardEditorSheet(
             onSelectFont = { chosenKey ->
                 updateActiveExtraLayer { it.copy(fontKey = chosenKey) }
                 showExtraLayerFontPicker = false
+            },
+            onFontImported = { chosenKey ->
+                updateActiveExtraLayer { it.copy(fontKey = chosenKey) }
             },
             onImportFontClick = onImportFontClick,
             onImportGoogleFont = onImportGoogleFont,
@@ -2202,9 +2307,11 @@ fun TextCardEditorSheet(
                                 trailingIcon = {
                                     IconButton(
                                         onClick = {
-                                            extraTextLayers = extraTextLayers.filterIndexed { i, _ -> i != idx }
-                                            if (activeTextLayerIdx >= extraTextLayers.size) {
-                                                activeTextLayerIdx = extraTextLayers.size - 1
+                                            pendingDeleteLayerAction = {
+                                                extraTextLayers = extraTextLayers.filterIndexed { i, _ -> i != idx }
+                                                if (activeTextLayerIdx >= extraTextLayers.size) {
+                                                    activeTextLayerIdx = extraTextLayers.size - 1
+                                                }
                                             }
                                         },
                                         modifier = Modifier.size(18.dp)
@@ -2219,7 +2326,7 @@ fun TextCardEditorSheet(
                                 onClick = {
                                     val next = TextCardTextLayer(
                                         id = "txt_${System.currentTimeMillis()}_${extraTextLayers.size}",
-                                        text = "Wiggle",
+                                        text = "",
                                         fontKey = fontKey,
                                         colorHex = textColorHex,
                                         offsetY = if (extraTextLayers.isEmpty()) 0.28f else -0.28f,
@@ -2401,9 +2508,9 @@ fun TextCardEditorSheet(
 
                         CompactSliderRow(strings.baseSizeLabel, "${activeExtraLayer.fontSizeSp.roundToInt()} sp") {
                             Slider(
-                                value = activeExtraLayer.fontSizeSp.coerceIn(8f, 120f),
+                                value = activeExtraLayer.fontSizeSp.coerceIn(8f, 200f),
                                 onValueChange = { v -> updateActiveExtraLayer { l -> l.copy(fontSizeSp = v) } },
-                                valueRange = 8f..120f
+                                valueRange = 8f..200f
                             )
                         }
                         CompactSliderRow(strings.rotateLabel, "${activeExtraLayer.rotationDeg.roundToInt()}°") {
@@ -2614,9 +2721,9 @@ fun TextCardEditorSheet(
 
                         CompactSliderRow(strings.baseSizeLabel, "${fontSizeSp.roundToInt()} sp") {
                             Slider(
-                                value = fontSizeSp.coerceIn(8f, 120f),
+                                value = fontSizeSp.coerceIn(8f, 200f),
                                 onValueChange = { fontSizeSp = it },
-                                valueRange = 8f..120f
+                                valueRange = 8f..200f
                             )
                         }
 
@@ -3147,14 +3254,16 @@ fun TextCardEditorSheet(
                                         IconButton(
                                             onClick = {
                                                 val removedId = sLayer.id
-                                                shapeLayers = shapeLayers.filterIndexed { i, _ -> i != idx }
-                                                if (primaryTextInShapeLayerId == removedId) {
-                                                    primaryTextInShapeLayerId = null
+                                                pendingDeleteLayerAction = {
+                                                    shapeLayers = shapeLayers.filterIndexed { i, _ -> i != idx }
+                                                    if (primaryTextInShapeLayerId == removedId) {
+                                                        primaryTextInShapeLayerId = null
+                                                    }
+                                                    extraTextLayers = extraTextLayers.map { tl ->
+                                                        if (tl.textInShapeLayerId == removedId) tl.copy(textInShapeLayerId = null) else tl
+                                                    }
+                                                    selectedShapeLayerIdx = selectedShapeLayerIdx.coerceIn(0, (shapeLayers.size - 1).coerceAtLeast(0))
                                                 }
-                                                extraTextLayers = extraTextLayers.map { tl ->
-                                                    if (tl.textInShapeLayerId == removedId) tl.copy(textInShapeLayerId = null) else tl
-                                                }
-                                                selectedShapeLayerIdx = selectedShapeLayerIdx.coerceIn(0, (shapeLayers.size - 1).coerceAtLeast(0))
                                             },
                                             modifier = Modifier.size(18.dp)
                                         ) {
@@ -3440,7 +3549,7 @@ fun TextCardEditorSheet(
             }
             Button(
                 onClick = { onSave(draft) },
-                enabled = text.isNotBlank(),
+                enabled = true,
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
                     .weight(1f)
@@ -3518,9 +3627,11 @@ fun TextCardEditorSheet(
                                     }
                                     IconButton(
                                         onClick = handleTopCloseClick,
-                                        modifier = Modifier.size(36.dp)
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .testTag("editor_close_save_button")
                                     ) {
-                                        Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn, modifier = Modifier.size(20.dp))
+                                        Icon(Icons.Rounded.Close, contentDescription = strings.saveBtn, modifier = Modifier.size(20.dp))
                                     }
                                 }
                             }
@@ -3683,11 +3794,13 @@ fun TextCardEditorSheet(
                                         }
                                         IconButton(
                                             onClick = handleTopCloseClick,
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .testTag("editor_close_save_button")
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Close,
-                                                contentDescription = strings.closeBtn,
+                                                contentDescription = strings.saveBtn,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -3916,6 +4029,7 @@ fun FontPickerDialog(
     previewText: String,
     importedFonts: List<ImportedFontItem>,
     onSelectFont: (String) -> Unit,
+    onFontImported: (String) -> Unit = onSelectFont,
     onImportFontClick: () -> Unit,
     onImportGoogleFont: suspend (String) -> Result<ImportedFontItem> = { Result.failure(UnsupportedOperationException()) },
     onDeleteImportedFont: (String) -> Unit,
@@ -3924,97 +4038,54 @@ fun FontPickerDialog(
     val strings = LocalStudioStrings.current
     var showGoogleFontsBrowser by remember { mutableStateOf(false) }
 
+    val pickerEntries = buildList {
+        importedFonts.forEach { custom ->
+            add(
+                PickerFontEntry(
+                    key = custom.fontKey,
+                    displayName = custom.displayName,
+                    fontFamily = resolveCardFontFamily(custom.fontKey, importedFonts),
+                    isImported = true,
+                    deleteId = custom.id
+                )
+            )
+        }
+        StudioFontOption.entries.forEach { option ->
+            add(
+                PickerFontEntry(
+                    key = option.name,
+                    displayName = option.displayName,
+                    fontFamily = option.fontFamily,
+                    isImported = false,
+                    deleteId = null
+                )
+            )
+        }
+    }
+
+    AdaptiveFontPickerOverlay(
+        overlayKey = "texto_font_picker",
+        title = strings.typographiesTitle,
+        selectedFontKey = selectedFontKey,
+        previewText = previewText,
+        entries = pickerEntries,
+        onSelectFont = onSelectFont,
+        onOpenGoogleFonts = { showGoogleFontsBrowser = true },
+        onImportLocalFont = onImportFontClick,
+        onDeleteImportedFont = onDeleteImportedFont,
+        onDismiss = onDismiss
+    )
+
     if (showGoogleFontsBrowser) {
         GoogleFontsBrowserDialog(
             importedFonts = importedFonts,
             onDownloadFamily = onImportGoogleFont,
             onFontReady = { item ->
-                showGoogleFontsBrowser = false
-                onSelectFont(item.fontKey)
+                onFontImported(item.fontKey)
             },
             onDismiss = { showGoogleFontsBrowser = false }
         )
     }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = strings.typographiesTitle,
-                    modifier = Modifier.weight(1f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(
-                        onClick = { showGoogleFontsBrowser = true },
-                        modifier = Modifier
-                            .size(36.dp)
-                            .testTag("open_google_fonts_browser")
-                    ) {
-                        Icon(Icons.Rounded.Public, contentDescription = strings.googleFontsTitle, modifier = Modifier.size(19.dp))
-                    }
-                    IconButton(
-                        onClick = onImportFontClick,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Rounded.FileUpload, contentDescription = strings.importShortBtn, modifier = Modifier.size(19.dp))
-                    }
-                }
-            }
-        },
-        text = {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (importedFonts.isNotEmpty()) {
-                    items(importedFonts, key = { it.id }) { custom ->
-                        val selected = selectedFontKey == custom.fontKey
-                        val customFamily = resolveCardFontFamily(custom.fontKey, importedFonts)
-                        FontOptionRowCard(
-                            name = custom.displayName,
-                            subtitle = strings.importedBadge,
-                            previewText = previewText,
-                            fontFamily = customFamily,
-                            selected = selected,
-                            deleteDescription = strings.deleteBtn,
-                            selectedDescription = strings.selectedBadge,
-                            onClick = { onSelectFont(custom.fontKey) },
-                            onDelete = { onDeleteImportedFont(custom.id) }
-                        )
-                    }
-                }
-
-                items(StudioFontOption.entries, key = { it.name }) { option ->
-                    val selected = selectedFontKey == option.name
-                    FontOptionRowCard(
-                        name = option.displayName,
-                        subtitle = null,
-                        previewText = previewText,
-                        fontFamily = option.fontFamily,
-                        selected = selected,
-                        deleteDescription = strings.deleteBtn,
-                        selectedDescription = strings.selectedBadge,
-                        onClick = { onSelectFont(option.name) },
-                        onDelete = null
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text(strings.closeBtn)
-            }
-        }
-    )
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -4041,6 +4112,7 @@ fun GoogleFontsBrowserDialog(
     var detectedFamily by remember { mutableStateOf<String?>(null) }
     var lastSpecimenFamily by remember { mutableStateOf<String?>(null) }
     var downloadingFamily by remember { mutableStateOf<String?>(null) }
+    var lastImportedFamily by remember { mutableStateOf<String?>(null) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val triggerImport: (String) -> Unit = remember(scope) {
@@ -4051,13 +4123,18 @@ fun GoogleFontsBrowserDialog(
                     it.displayName.equals(family, ignoreCase = true)
                 }
                 if (existing != null) {
+                    errorMsg = null
+                    lastImportedFamily = existing.displayName
                     latestOnFontReady(existing)
                 } else {
                     downloadingFamily = family
                     errorMsg = null
                     scope.launch {
                         latestOnDownloadFamily(family)
-                            .onSuccess { latestOnFontReady(it) }
+                            .onSuccess { imported ->
+                                lastImportedFamily = imported.displayName
+                                latestOnFontReady(imported)
+                            }
                             .onFailure { errorMsg = it.localizedMessage ?: "Error" }
                         downloadingFamily = null
                     }
@@ -4081,15 +4158,32 @@ fun GoogleFontsBrowserDialog(
 
     val syncUrlState: (WebView?, String?) -> Unit = remember {
         { view, url ->
-            if (!url.isNullOrBlank()) {
-                currentUrl = url
-                val parsed = GoogleFontsImporter.extractFamilyFromGoogleFontsUrl(url)
+            val effectiveUrl = url?.takeIf { it.isNotBlank() } ?: view?.url.orEmpty()
+            if (effectiveUrl.isNotBlank()) {
+                currentUrl = effectiveUrl
+                val fromUrl = GoogleFontsImporter.extractFamilyFromGoogleFontsUrl(effectiveUrl)
+                val fromTitle = if (fromUrl == null && effectiveUrl.contains("fonts.google.com", ignoreCase = true)) {
+                    GoogleFontsImporter.extractFamilyFromPageTitle(view?.title)
+                } else {
+                    null
+                }
+                val isSelectionRoute = effectiveUrl.contains("/selection", ignoreCase = true)
+                val parsed = fromUrl ?: fromTitle ?: if (isSelectionRoute) lastSpecimenFamily else null
                 detectedFamily = parsed
-                if (parsed != null) {
-                    lastSpecimenFamily = parsed
+                if (fromUrl != null || fromTitle != null) {
+                    lastSpecimenFamily = fromUrl ?: fromTitle
                 }
             }
             canGoBack = view?.canGoBack() == true
+        }
+    }
+
+    // Google Fonts SPA often uses history.replaceState; poll URL/title gently so the active family stays in sync.
+    LaunchedEffect(webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        while (true) {
+            delay(350L)
+            syncUrlState(wv, wv.url)
         }
     }
 
@@ -4103,24 +4197,8 @@ fun GoogleFontsBrowserDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = {
-            if (downloadingFamily == null) {
-                val wv = webViewRef
-                if (wv != null && wv.canGoBack()) {
-                    wv.goBack()
-                } else {
-                    onDismiss()
-                }
-            }
-        },
-        properties = DialogProperties(
-            usePlatformDefaultWidth = false,
-            dismissOnBackPress = downloadingFamily == null,
-            dismissOnClickOutside = false
-        )
-    ) {
-        BackHandler(enabled = downloadingFamily == null) {
+    val handleBack: () -> Unit = {
+        if (downloadingFamily == null) {
             val wv = webViewRef
             if (wv != null && wv.canGoBack()) {
                 wv.goBack()
@@ -4128,27 +4206,41 @@ fun GoogleFontsBrowserDialog(
                 onDismiss()
             }
         }
+    }
 
-        BoxWithConstraints(
+    StudioOverlayPortal(
+        key = "google_fonts_browser",
+        visible = true,
+        onDismiss = handleBack
+    ) {
+        BackHandler(enabled = downloadingFamily == null, onBack = handleBack)
+
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 8.dp, vertical = 8.dp)
-                .testTag("google_fonts_webview_dialog"),
-            contentAlignment = Alignment.Center
+                .background(Color.Black.copy(alpha = 0.72f))
         ) {
-            val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
-            val dialogMaxWidth = if (isCompactLandscape) 960.dp else 720.dp
-
-            Surface(
-                shape = RoundedCornerShape(if (isCompactLandscape) 16.dp else 20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                tonalElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = dialogMaxWidth)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+                    .imePadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                    .testTag("google_fonts_webview_dialog"),
+                contentAlignment = Alignment.Center
             ) {
+                val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
+                val dialogMaxWidth = if (isCompactLandscape) 960.dp else 720.dp
+
+                Surface(
+                    shape = RoundedCornerShape(if (isCompactLandscape) 14.dp else 18.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    tonalElevation = 6.dp,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .widthIn(max = dialogMaxWidth)
+                ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Compact Browser Toolbar
                     Row(
@@ -4209,7 +4301,7 @@ fun GoogleFontsBrowserDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Recargar",
+                                contentDescription = strings.reloadDesc,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -4221,7 +4313,7 @@ fun GoogleFontsBrowserDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                                contentDescription = "Abrir en navegador",
+                                contentDescription = strings.openInBrowserBtn,
                                 modifier = Modifier.size(19.dp)
                             )
                         }
@@ -4385,12 +4477,12 @@ fun GoogleFontsBrowserDialog(
                                         ) {
                                             Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Reintentar")
+                                            Text(strings.retryBtn)
                                         }
                                         OutlinedButton(onClick = { openExternalHttps(currentUrl) }) {
                                             Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Navegador")
+                                            Text(strings.openInBrowserBtn)
                                         }
                                     }
                                 }
@@ -4411,6 +4503,30 @@ fun GoogleFontsBrowserDialog(
                             ),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
+                        if (lastImportedFamily != null && errorMsg == null && downloadingFamily == null) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("google_fonts_web_imported_banner"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "${lastImportedFamily} · ${strings.importedBadge}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
                         if (errorMsg != null) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -4537,6 +4653,7 @@ fun GoogleFontsBrowserDialog(
                     }
                 }
             }
+        }
         }
     }
 }
@@ -4682,7 +4799,7 @@ fun CollageSlotPickerDialog(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = card.text,
+                                    text = card.text.ifBlank { strings.blankCardLabel },
                                     style = MaterialTheme.typography.titleSmall,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -5149,19 +5266,21 @@ private fun StudioBackgroundPickerDialog(
     onDismiss: () -> Unit
 ) {
     val strings = LocalStudioStrings.current
-    val imageEntries = remember(referenceStacks, boards) {
+    val imageEntries = remember(referenceStacks, boards, strings) {
         buildList<Pair<String, String>> {
             referenceStacks.forEach { stack ->
+                val stackLabel = stack.localizedName(strings)
                 stack.cards.forEach { card ->
                     if (File(card.filePath).exists()) {
-                        add(card.filePath to stack.name)
+                        add(card.filePath to stackLabel)
                     }
                 }
             }
             boards.forEach { board ->
+                val boardLabel = board.localizedName(strings)
                 board.items.forEach { item ->
                     if (File(item.filePath).exists()) {
-                        add(item.filePath to board.name)
+                        add(item.filePath to boardLabel)
                     }
                 }
             }
@@ -5232,6 +5351,7 @@ fun TextLibrarySheet(
     onSelectLibrary: (String) -> Unit,
     onCreateLibrary: (String) -> Unit,
     onRenameLibrary: (String, String) -> Unit,
+    onDuplicateLibrary: (String) -> Unit = {},
     onDeleteLibrary: (String) -> Unit,
     onSendToCards: () -> Unit,
     onSendToBoard: () -> Unit,
@@ -5241,6 +5361,18 @@ fun TextLibrarySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<TextLibraryWorkspace?>(null) }
+    var pendingDeleteLibrary by remember { mutableStateOf<TextLibraryWorkspace?>(null) }
+
+    pendingDeleteLibrary?.let { lib ->
+        ConfirmDeleteDialog(
+            title = "${strings.deleteBtn}: ${lib.localizedName(strings)}",
+            onConfirm = {
+                onDeleteLibrary(lib.id)
+                pendingDeleteLibrary = null
+            },
+            onDismiss = { pendingDeleteLibrary = null }
+        )
+    }
 
     if (showCreateDialog) {
         var name by remember { mutableStateOf("") }
@@ -5394,7 +5526,7 @@ fun TextLibrarySheet(
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = lib.name,
+                                    text = lib.localizedName(strings),
                                     style = MaterialTheme.typography.titleMedium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -5404,11 +5536,23 @@ fun TextLibrarySheet(
                                         .format(Date(lib.updatedAtMillis))
                                 }
                                 Text(
-                                    text = "${lib.cards.size} · ${lib.presentationSlides.size} slides · $formatted",
+                                    text = "${lib.cards.size} · ${lib.presentationSlides.size} ${strings.presentationTab} · $formatted",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    onDuplicateLibrary(lib.id)
+                                    onDismiss()
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentCopy,
+                                    contentDescription = strings.duplicateLabel,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             IconButton(onClick = { renameTarget = lib }) {
@@ -5419,7 +5563,7 @@ fun TextLibrarySheet(
                                 )
                             }
                             if (libraries.size > 1) {
-                                IconButton(onClick = { onDeleteLibrary(lib.id) }) {
+                                IconButton(onClick = { pendingDeleteLibrary = lib }) {
                                     Icon(
                                         imageVector = Icons.Rounded.DeleteOutline,
                                         contentDescription = strings.deleteBtn,

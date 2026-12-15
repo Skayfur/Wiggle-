@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
@@ -25,6 +26,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -38,6 +43,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -58,18 +64,24 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.BlurOn
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridOn
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PhotoLibrary
@@ -77,9 +89,13 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -94,16 +110,19 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,8 +163,13 @@ import coil.size.Precision
 import com.example.audio.StudioSoundCue
 import com.example.audio.StudioSoundEngine
 import com.example.data.AppFontChoice
+import com.example.data.ClipboardImageHelper
 import com.example.data.DEFAULT_PIXEL_DIMS
+import com.example.data.ImageFormatUtils
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
+import com.example.data.PinterestImportProgress
+import com.example.data.safeMultiPhotoPickLimit
 import androidx.compose.foundation.horizontalScroll
 import com.example.model.BoardWorkspace
 import com.example.model.FAN_STACK_ID
@@ -154,12 +178,22 @@ import com.example.model.POMODORO_STACK_ID
 import com.example.model.ReferenceCard
 import com.example.model.ReferenceStackWorkspace
 import com.example.model.TextCardItem
+import com.example.model.YouTubeUrlParser
 import com.example.model.formatPixelGridLabel
 import com.example.model.isValidPixelGridCode
+import com.example.ui.components.ConfirmDeleteDialog
+import com.example.ui.components.DecodedGifFrames
+import com.example.ui.components.FbxModelViewer
+import com.example.ui.components.GifFrameMath
+import com.example.ui.components.GifScrubberControlBar
 import com.example.ui.components.PinterestImportDialog
 import com.example.ui.components.PixelatedImageHelper
+import com.example.ui.components.ReferenceCardsOrganizerOverlay
 import com.example.ui.components.ReferenceLibrarySheet
 import com.example.ui.components.StudioOverlayPortal
+import com.example.ui.components.decodeAnimatedGifFrames
+import com.example.ui.components.AddReferenceTextCardChooserDialog
+import com.example.ui.components.ExistingTextCardPickerDialog
 import com.example.ui.components.StyledTextCardContent
 import com.example.ui.components.TextCardEditorSheet
 import com.example.ui.components.TextCardPngExporter
@@ -186,20 +220,28 @@ fun ReferenceStackScreen(
     sessionState: ReferenceSessionState,
     showPixelationToggle: Boolean,
     showBlurToggle: Boolean = false,
+    hideFilterSavePngButtons: Boolean = false,
     enableDoubleReferenceCards: Boolean = true,
     showReferenceBlackMargin: Boolean = false,
+    hideTimer: Boolean = false,
     customTimerSeconds: Int = 0,
+    showFbxImport: Boolean = false,
     timerFontFamily: FontFamily = AppFontChoice.RAPIDARROWS.fontFamily,
     importedFonts: List<ImportedFontItem> = emptyList(),
     enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
     boards: List<BoardWorkspace> = emptyList(),
     onImportUris: (List<android.net.Uri>) -> Unit,
+    onAddYouTubeCard: (videoId: String, title: String?) -> Unit = { _, _ -> },
     onSetSecondaryImage: (String, Uri) -> Unit = { _, _ -> },
     onClearSecondaryImage: (String) -> Unit = {},
+    onSetCardDualViewMode: (String, Int) -> Unit = { _, _ -> },
+    onSavePaneFraming: (cardId: String, isSecondary: Boolean, zoom: Float, panFracX: Float, panFracY: Float, cropFill: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onSendStackToBoard: () -> Unit = {},
+    onSendCardToBoard: (ReferenceCard) -> Unit = {},
     onNextCard: () -> Unit,
     onPreviousCard: () -> Unit,
     onShuffleCards: () -> Unit,
+    onReorderCardsById: (List<String>) -> Unit = {},
     onDeleteCard: (String) -> Unit,
     onSelectInterval: (Int) -> Unit,
     onToggleRunning: () -> Unit,
@@ -208,9 +250,11 @@ fun ReferenceStackScreen(
     onRotateRight: () -> Unit,
     onCyclePixelMode: () -> Unit,
     onToggleBlur: () -> Unit = {},
+    onToggleCardBlur: ((String) -> Unit)? = null,
     onSelectStack: (String) -> Unit,
     onCreateStack: (String) -> Unit,
     onRenameStack: (String, String) -> Unit,
+    onDuplicateStack: (String) -> Unit = {},
     onDeleteStack: (String) -> Unit,
     onImportCustomFont: () -> Unit = {},
     onImportGoogleFont: suspend (String) -> Result<ImportedFontItem> = { Result.failure(UnsupportedOperationException()) },
@@ -218,10 +262,13 @@ fun ReferenceStackScreen(
     onImportTextBgImage: suspend (Uri) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
     onImportTextBgFromFile: suspend (String) -> Result<String> = { Result.failure(UnsupportedOperationException()) },
     onExportTextCardPng: (TextCardItem) -> Unit = {},
+    savedTextCards: List<TextCardItem> = emptyList(),
     onAddTextCard: (TextCardItem, String) -> Unit = { _, _ -> },
+    onImportExistingTextCards: (List<TextCardItem>) -> Unit = {},
     onUpdateTextCard: (String, TextCardItem, String) -> Unit = { _, _, _ -> },
     onSendTextCardToTextTab: (TextCardItem) -> Unit = {},
     isPinterestImporting: Boolean = false,
+    pinterestImportProgress: PinterestImportProgress? = null,
     onImportPinterestBoard: (String, (Boolean) -> Unit) -> Unit = { _, _ -> },
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -232,11 +279,64 @@ fun ReferenceStackScreen(
     var showFullscreen by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showPinterestDialog by remember { mutableStateOf(false) }
+    var showYouTubeDialog by remember { mutableStateOf(false) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
     var showCardOverlays by remember { mutableStateOf(true) }
+
+    LaunchedEffect(hideTimer) {
+        if (hideTimer && sessionState.isRunning) {
+            onToggleRunning()
+        }
+    }
     var editingTextCardTarget by remember { mutableStateOf<ReferenceCard?>(null) }
     var creatingTextCard by remember { mutableStateOf(false) }
+    var showAddTextChooserDialog by remember { mutableStateOf(false) }
+    var showExistingTextPickerDialog by remember { mutableStateOf(false) }
+    val existingTextCardPool = remember(savedTextCards, stacks, cards) {
+        val seen = LinkedHashMap<String, TextCardItem>()
+        savedTextCards.forEach { tc -> seen.putIfAbsent(tc.id, tc) }
+        stacks.forEach { stack ->
+            stack.cards.forEach { rc ->
+                val tc = rc.textCard
+                if (tc != null) seen.putIfAbsent(tc.id, tc)
+            }
+        }
+        cards.forEach { rc ->
+            val tc = rc.textCard
+            if (tc != null) seen.putIfAbsent(tc.id, tc)
+        }
+        seen.values.toList()
+    }
     var pendingPixelExport by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var pendingBlurExport by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var pendingDeleteCardId by remember { mutableStateOf<String?>(null) }
+    var pendingClearSecondaryCardId by remember { mutableStateOf<String?>(null) }
+
+    pendingDeleteCardId?.let { cardId ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                onDeleteCard(cardId)
+                pendingDeleteCardId = null
+            },
+            onDismiss = { pendingDeleteCardId = null }
+        )
+    }
+
+    pendingClearSecondaryCardId?.let { cardId ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                onClearSecondaryImage(cardId)
+                pendingClearSecondaryCardId = null
+            },
+            onDismiss = { pendingClearSecondaryCardId = null }
+        )
+    }
+
+    LaunchedEffect(cards.isEmpty()) {
+        if (cards.isEmpty() && isGridView) {
+            isGridView = false
+        }
+    }
 
     val pixelPngCreateDocLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("image/png"),
@@ -320,11 +420,35 @@ fun ReferenceStackScreen(
         }
     }
 
+    fun pasteImagesFromClipboard() {
+        val uris = ClipboardImageHelper.extractImageUris(context)
+        if (uris.isEmpty()) {
+            onShowMessage(strings.clipboardNoImageMsg)
+        } else {
+            onImportUris(uris)
+        }
+    }
+
+    val photoPickerMaxItems = remember { safeMultiPhotoPickLimit() }
     val photoPickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 20),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = photoPickerMaxItems),
         onResult = { uris ->
             if (uris.isNotEmpty()) {
                 onImportUris(uris)
+            }
+        }
+    )
+
+    val fbxDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                val ext = ImageFormatUtils.resolveExtensionForUri(context.contentResolver, uri, "")
+                if (ext == "fbx") {
+                    onImportUris(listOf(uri))
+                } else {
+                    onShowMessage(strings.importFbxBtn)
+                }
             }
         }
     )
@@ -414,6 +538,7 @@ fun ReferenceStackScreen(
         )
     val targetQuarterTurns = if (cardMatchesTransform) sessionState.rotationQuarterTurns else 0
     val targetMirrorSign = if (cardMatchesTransform && sessionState.isMirrored) -1f else 1f
+    val targetQuarterTurnSwapped = targetQuarterTurns % 2 != 0
     val rotationAnim = remember(topCardId) { Animatable(targetQuarterTurns * 90f) }
     val mirrorAnim = remember(topCardId) { Animatable(targetMirrorSign) }
     LaunchedEffect(topCardId, targetQuarterTurns) {
@@ -433,28 +558,10 @@ fun ReferenceStackScreen(
             )
         }
     }
-    val animatedRotation = rotationAnim.value
-    val animatedMirrorScale = mirrorAnim.value
-
-    val formattedTime = remember(sessionState.remainingSeconds, sessionState.intervalSeconds, strings.cardsFreeInterval) {
-        if (sessionState.intervalSeconds <= 0) {
-            strings.cardsFreeInterval
-        } else {
-            val m = sessionState.remainingSeconds / 60
-            val s = sessionState.remainingSeconds % 60
-            String.format(Locale.getDefault(), "%02d:%02d", m, s)
-        }
-    }
-
-    val timerProgress = remember(sessionState.remainingSeconds, sessionState.intervalSeconds) {
-        if (sessionState.intervalSeconds <= 0) 0f
-        else (sessionState.remainingSeconds.toFloat() / sessionState.intervalSeconds.toFloat()).coerceIn(0f, 1f)
-    }
-    val animatedProgress by animateFloatAsState(
-        targetValue = timerProgress,
-        animationSpec = tween(durationMillis = 300),
-        label = "refTimerProgress"
-    )
+    val rotationDegProvider: () -> Float = remember(rotationAnim) { { rotationAnim.value } }
+    val mirrorScaleXProvider: () -> Float = remember(mirrorAnim) { { mirrorAnim.value } }
+    val latestSessionState by rememberUpdatedState(sessionState)
+    val remainingSecondsProvider: () -> Int = remember { { latestSessionState.remainingSeconds } }
 
     val activePixelDim = if (showPixelationToggle && isValidPixelGridCode(sessionState.pixelDim)) {
         sessionState.pixelDim
@@ -463,11 +570,15 @@ fun ReferenceStackScreen(
     } else {
         0
     }
-    val activeBlurRadius = if (showBlurToggle) sessionState.blurRadius else 0f
-    val pomodoroFillFraction = if (isPomodoroStack && sessionState.intervalSeconds > 0) {
-        (1f - animatedProgress).coerceIn(0f, 1f)
-    } else {
-        0f
+    val activeBlurRadius = if (showBlurToggle) (topCard?.blurRadius ?: 0f) else 0f
+    val handleToggleBlur: () -> Unit = {
+        topCard?.let { cardItem ->
+            if (onToggleCardBlur != null) {
+                onToggleCardBlur(cardItem.id)
+            } else {
+                onToggleBlur()
+            }
+        }
     }
 
     val cardIdsSignature = remember(cards) { cards.map { it.id } }
@@ -537,8 +648,10 @@ fun ReferenceStackScreen(
         if (displayCards.isEmpty()) return@LaunchedEffect
         val loader = context.imageLoader
         val aspectPending = displayCards.take(36).filter { card ->
-            (card.filePath.isNotBlank() && card.filePath !in warmedAspectKeys) ||
-                (!card.secondaryFilePath.isNullOrBlank() && card.secondaryFilePath!! !in warmedAspectKeys)
+            !card.isYouTubeCard && !card.isFbxModel && (
+                (card.filePath.isNotBlank() && card.filePath !in warmedAspectKeys) ||
+                    (!card.secondaryFilePath.isNullOrBlank() && card.secondaryFilePath!! !in warmedAspectKeys)
+                )
         }
         if (aspectPending.isNotEmpty()) {
             withContext(Dispatchers.IO) {
@@ -556,7 +669,7 @@ fun ReferenceStackScreen(
         }
         val toWarm = displayCards.take(20)
         toWarm.forEachIndexed { idx, card ->
-            if (card.textCard == null && card.filePath.isNotBlank() && warmedCoilKeys.add(card.filePath)) {
+            if (card.textCard == null && !card.isYouTubeCard && !card.isFbxModel && card.filePath.isNotBlank() && warmedCoilKeys.add(card.filePath)) {
                 loader.enqueue(
                     buildReferenceCardImageRequest(
                         context = context,
@@ -565,15 +678,17 @@ fun ReferenceStackScreen(
                     )
                 )
             }
-            card.secondaryFilePath?.takeIf { it.isNotBlank() }?.let { secPath ->
-                if (warmedCoilKeys.add(secPath)) {
-                    loader.enqueue(
-                        buildReferenceCardImageRequest(
-                            context = context,
-                            filePath = secPath,
-                            decodeSizePx = 960
+            if (!card.isYouTubeCard && !card.isFbxModel) {
+                card.secondaryFilePath?.takeIf { it.isNotBlank() }?.let { secPath ->
+                    if (warmedCoilKeys.add(secPath)) {
+                        loader.enqueue(
+                            buildReferenceCardImageRequest(
+                                context = context,
+                                filePath = secPath,
+                                decodeSizePx = 960
+                            )
                         )
-                    )
+                    }
                 }
             }
             if (idx >= 3 && idx % 4 == 3) delay(12L)
@@ -582,16 +697,22 @@ fun ReferenceStackScreen(
         if (warmedAspectKeys.size > 320) warmedAspectKeys.clear()
     }
 
-    LaunchedEffect(displayCards.take(5).map { it.filePath to it.secondaryFilePath }, activePixelDim, activeBlurRadius) {
-        if (isValidPixelGridCode(activePixelDim) || activeBlurRadius > 0.5f) {
+    LaunchedEffect(
+        displayCards.take(5).map { Triple(it.filePath, it.secondaryFilePath, it.blurRadius) },
+        activePixelDim,
+        showBlurToggle
+    ) {
+        val anyBlur = showBlurToggle && displayCards.take(5).any { it.blurRadius > 0.5f }
+        if (isValidPixelGridCode(activePixelDim) || anyBlur) {
             withContext(Dispatchers.IO) {
                 displayCards.take(5).forEach { card ->
+                    if (card.isYouTubeCard || card.isFbxModel) return@forEach
                     if (isValidPixelGridCode(activePixelDim)) {
                         PixelatedImageHelper.loadPixelatedFromFile(card.filePath, activePixelDim)
                         card.secondaryFilePath?.let { PixelatedImageHelper.loadPixelatedFromFile(it, activePixelDim) }
-                    } else if (activeBlurRadius > 0.5f) {
-                        PixelatedImageHelper.loadBlurredFromFile(card.filePath, activeBlurRadius)
-                        card.secondaryFilePath?.let { PixelatedImageHelper.loadBlurredFromFile(it, activeBlurRadius) }
+                    } else if (showBlurToggle && card.blurRadius > 0.5f) {
+                        PixelatedImageHelper.loadBlurredFromFile(card.filePath, card.blurRadius)
+                        card.secondaryFilePath?.let { PixelatedImageHelper.loadBlurredFromFile(it, card.blurRadius) }
                     }
                 }
             }
@@ -601,11 +722,22 @@ fun ReferenceStackScreen(
     if (showPinterestDialog) {
         PinterestImportDialog(
             isImporting = isPinterestImporting,
+            progress = pinterestImportProgress,
             onDismiss = { showPinterestDialog = false },
             onConfirmImport = { url ->
                 onImportPinterestBoard(url) { ok ->
                     if (ok) showPinterestDialog = false
                 }
+            }
+        )
+    }
+
+    if (showYouTubeDialog) {
+        com.example.ui.components.AddYouTubeCardDialog(
+            onDismiss = { showYouTubeDialog = false },
+            onAddVideo = { videoId, title ->
+                onAddYouTubeCard(videoId, title)
+                onShowMessage(strings.youtubeCardAddedMsg)
             }
         )
     }
@@ -621,12 +753,48 @@ fun ReferenceStackScreen(
             },
             onCreateStack = onCreateStack,
             onRenameStack = onRenameStack,
+            onDuplicateStack = onDuplicateStack,
             onDeleteStack = onDeleteStack,
             onSendStackToBoard = {
                 onSendStackToBoard()
                 showLibrarySheet = false
             },
             onDismiss = { showLibrarySheet = false }
+        )
+    }
+
+    if (showAddTextChooserDialog) {
+        AddReferenceTextCardChooserDialog(
+            existingCount = existingTextCardPool.size,
+            onCreateNew = {
+                showAddTextChooserDialog = false
+                editingTextCardTarget = null
+                creatingTextCard = true
+            },
+            onPickExisting = {
+                showAddTextChooserDialog = false
+                showExistingTextPickerDialog = true
+            },
+            onDismiss = { showAddTextChooserDialog = false }
+        )
+    }
+
+    if (showExistingTextPickerDialog) {
+        ExistingTextCardPickerDialog(
+            availableCards = existingTextCardPool,
+            importedFonts = importedFonts,
+            onConfirmSelection = { picked ->
+                showExistingTextPickerDialog = false
+                if (picked.isNotEmpty()) {
+                    onImportExistingTextCards(picked)
+                }
+            },
+            onCreateNewInstead = {
+                showExistingTextPickerDialog = false
+                editingTextCardTarget = null
+                creatingTextCard = true
+            },
+            onDismiss = { showExistingTextPickerDialog = false }
         )
     }
 
@@ -676,13 +844,30 @@ fun ReferenceStackScreen(
         )
     }
 
-    var doubleDisplayMode by remember(topCard?.id, topCard?.secondaryFilePath) {
-        mutableIntStateOf(if (!topCard?.secondaryFilePath.isNullOrBlank()) 2 else 0)
+    val dualModeOverrides = remember { mutableStateMapOf<String, Int>() }
+    LaunchedEffect(cards) {
+        cards.forEach { cardItem ->
+            if (dualModeOverrides[cardItem.id] == cardItem.dualViewMode) {
+                dualModeOverrides.remove(cardItem.id)
+            }
+        }
     }
+    val resolveCardDualMode: (ReferenceCard?) -> Int = { cardItem ->
+        if (cardItem == null || cardItem.secondaryFilePath.isNullOrBlank()) 0
+        else (dualModeOverrides[cardItem.id] ?: cardItem.dualViewMode).coerceIn(0, 2)
+    }
+    val doubleDisplayMode = resolveCardDualMode(topCard)
     val effectiveDoubleMode = if (enableDoubleReferenceCards && !topCard?.secondaryFilePath.isNullOrBlank()) {
         doubleDisplayMode.coerceIn(0, 2)
     } else {
         0
+    }
+    val selectDoubleDisplayModeForTop: (Int) -> Unit = { nextMode ->
+        topCard?.let { cardItem ->
+            val clamped = nextMode.coerceIn(0, 2)
+            dualModeOverrides[cardItem.id] = clamped
+            onSetCardDualViewMode(cardItem.id, clamped)
+        }
     }
     val activeTopExportPath = remember(topCard?.filePath, topCard?.secondaryFilePath, effectiveDoubleMode) {
         if (effectiveDoubleMode == 1 && !topCard?.secondaryFilePath.isNullOrBlank()) {
@@ -691,61 +876,126 @@ fun ReferenceStackScreen(
             topCard?.filePath.orEmpty()
         }
     }
+    val isTopYouTube = topCard?.isYouTubeCard == true
+    val isTopFbx = topCard?.isFbxModel == true
+    val topYouTubeTitle = topCard?.label?.trim().orEmpty().ifBlank { strings.youtubeVideoBadge }
+    var playingYouTubeCardId by remember { mutableStateOf<String?>(null) }
+    var fbxOrbitModeCardId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(topCard?.id, showFullscreen, displayCards.size) {
+        if (showFullscreen || displayCards.isEmpty() || topCard?.id != playingYouTubeCardId) {
+            playingYouTubeCardId = null
+        }
+        if (showFullscreen || displayCards.isEmpty() || topCard?.id != fbxOrbitModeCardId) {
+            fbxOrbitModeCardId = null
+        }
+    }
+    val isTopYouTubePlaying = isTopYouTube && playingYouTubeCardId == topCard?.id
+    val openTopYouTubeExternal: () -> Unit = {
+        val vid = topCard?.youtubeVideoId.orEmpty()
+        if (YouTubeUrlParser.isValidVideoId(vid)) {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(YouTubeUrlParser.watchUrl(vid))).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
 
-    FullscreenReferenceDialog(
-        visible = showFullscreen && topCard != null,
-        card = topCard,
-        importedFonts = importedFonts,
-        formattedTime = formattedTime,
-        timerFontFamily = timerFontFamily,
-        sessionState = sessionState,
-        showTimer = !isFanStack,
-        pixelDim = activePixelDim,
-        blurRadius = activeBlurRadius,
-        showPixelationToggle = showPixelationToggle,
-        showBlurToggle = showBlurToggle,
-        enableDoubleReferenceCards = enableDoubleReferenceCards,
-        doubleDisplayMode = effectiveDoubleMode,
-        onSelectDoubleDisplayMode = { doubleDisplayMode = it },
-        onPickSecondaryImage = {
-            topCard?.let {
-                pendingSecondaryTargetCardId = it.id
-                secondaryPhotoPickerLauncher.launch(
+    if (isGridView && cards.isNotEmpty()) {
+        ReferenceCardsOrganizerOverlay(
+            stackId = activeStack?.id ?: "default_stack",
+            stackName = activeStack?.localizedName(strings) ?: strings.cardsTitle,
+            cards = cards,
+            importedFonts = importedFonts,
+            onSelectCardToTop = { selectedIdx, ordered ->
+                if (selectedIdx in ordered.indices && selectedIdx > 0) {
+                    val rotated = ordered.drop(selectedIdx) + ordered.take(selectedIdx)
+                    onReorderCardsById(rotated.map { it.id })
+                }
+            },
+            onReorderCardsById = onReorderCardsById,
+            onDeleteCard = onDeleteCard,
+            onSendCardToBoard = onSendCardToBoard,
+            onAddImages = {
+                photoPickerLauncher.launch(
                     PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                 )
-            }
-        },
-        onClearSecondaryImage = {
-            topCard?.let { onClearSecondaryImage(it.id) }
-        },
-        rotationDeg = animatedRotation,
-        mirrorScaleX = animatedMirrorScale,
-        grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
-        hasMultipleCards = cards.size > 1,
-        onDismiss = { showFullscreen = false },
-        onToggleMirror = handleToggleMirror,
-        onRotateRight = handleRotateRight,
-        onToggleGrayscale = onToggleGrayscale,
-        onCyclePixelMode = onCyclePixelMode,
-        onToggleBlur = onToggleBlur,
-        onExportPixelPng = {
-            if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
-                exportPixelatedCardPng(activeTopExportPath, activePixelDim)
-            }
-        },
-        onExportBlurPng = {
-            if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
-                exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
-            }
-        },
-        onSendTextCardToTextTab = onSendTextCardToTextTab,
-        onToggleRunning = onToggleRunning,
-        onPreviousCard = onPreviousCard,
-        onNextCard = onNextCard
-    )
+            },
+            onAddTextCard = {
+                editingTextCardTarget = null
+                showAddTextChooserDialog = true
+            },
+            onDismiss = { isGridView = false }
+        )
+    }
 
-    val stackSubtitle = remember(cards.size, sessionState.completedInSession, activeStack?.name, strings) {
-        val stackName = activeStack?.name?.takeIf { it.isNotBlank() }
+    if (showFullscreen && topCard != null) {
+        val fullscreenFormattedTime = remember(
+            sessionState.remainingSeconds,
+            sessionState.intervalSeconds,
+            strings.cardsFreeInterval
+        ) {
+            formatReferenceTimerText(
+                remainingSeconds = sessionState.remainingSeconds,
+                intervalSeconds = sessionState.intervalSeconds,
+                freeIntervalLabel = strings.cardsFreeInterval
+            )
+        }
+        FullscreenReferenceDialog(
+            visible = true,
+            card = topCard,
+            importedFonts = importedFonts,
+            formattedTime = fullscreenFormattedTime,
+            timerFontFamily = timerFontFamily,
+            sessionState = sessionState,
+            showTimer = !isFanStack && !hideTimer,
+            pixelDim = activePixelDim,
+            blurRadius = activeBlurRadius,
+            showPixelationToggle = showPixelationToggle,
+            showBlurToggle = showBlurToggle,
+            hideFilterSavePngButtons = hideFilterSavePngButtons,
+            enableDoubleReferenceCards = enableDoubleReferenceCards,
+            doubleDisplayMode = effectiveDoubleMode,
+            onSelectDoubleDisplayMode = selectDoubleDisplayModeForTop,
+            onPickSecondaryImage = {
+                topCard?.let {
+                    pendingSecondaryTargetCardId = it.id
+                    secondaryPhotoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                }
+            },
+            onClearSecondaryImage = {
+                topCard?.let { pendingClearSecondaryCardId = it.id }
+            },
+            rotationDeg = rotationAnim.value,
+            mirrorScaleX = mirrorAnim.value,
+            grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
+            hasMultipleCards = cards.size > 1,
+            onDismiss = { showFullscreen = false },
+            onToggleMirror = handleToggleMirror,
+            onRotateRight = handleRotateRight,
+            onToggleGrayscale = onToggleGrayscale,
+            onCyclePixelMode = onCyclePixelMode,
+            onToggleBlur = handleToggleBlur,
+            onExportPixelPng = {
+                if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
+                    exportPixelatedCardPng(activeTopExportPath, activePixelDim)
+                }
+            },
+            onExportBlurPng = {
+                if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
+                    exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
+                }
+            },
+            onSendTextCardToTextTab = onSendTextCardToTextTab,
+            onToggleRunning = onToggleRunning,
+            onPreviousCard = onPreviousCard,
+            onNextCard = onNextCard
+        )
+    }
+
+    val stackSubtitle = remember(cards.size, sessionState.completedInSession, activeStack?.id, activeStack?.name, strings) {
+        val stackName = activeStack?.localizedName(strings)?.takeIf { it.isNotBlank() }
         val base = if (cards.isEmpty()) {
             strings.cardsEmptySubtitle
         } else {
@@ -758,7 +1008,8 @@ fun ReferenceStackScreen(
     BoxWithConstraints(
         modifier = modifier.fillMaxSize()
     ) {
-        val isCompactLandscape = maxHeight < 460.dp && maxWidth > maxHeight
+        // Account for immersive fullscreen (hidden status/nav bars expand maxHeight beyond 460dp on phones)
+        val isCompactLandscape = maxWidth > maxHeight && (maxHeight < 620.dp || maxWidth >= maxHeight * 1.18f)
         val isSquareOrShort = abs(maxWidth.value - maxHeight.value) < 160f || maxHeight < 620.dp
 
         if (isCompactLandscape) {
@@ -778,30 +1029,40 @@ fun ReferenceStackScreen(
                     ReferenceCardStackArea(
                         cards = displayCards,
                         importedFonts = importedFonts,
-                        rotationDeg = animatedRotation,
-                        mirrorScaleX = animatedMirrorScale,
+                        rotationDegProvider = rotationDegProvider,
+                        mirrorScaleXProvider = mirrorScaleXProvider,
+                        quarterTurnSwapped = targetQuarterTurnSwapped,
                         grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
                         pixelDim = activePixelDim,
                         blurRadius = activeBlurRadius,
+                        showBlurToggle = showBlurToggle,
                         isCompact = true,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
                         doubleDisplayMode = effectiveDoubleMode,
                         showBlackMargin = showReferenceBlackMargin,
                         showOverlays = showCardOverlays,
                         onToggleOverlays = { showCardOverlays = !showCardOverlays },
+                        playingYouTubeCardId = playingYouTubeCardId,
+                        onSetYouTubePlaying = { cardId, playing ->
+                            playingYouTubeCardId = if (playing) cardId else null
+                        },
+                        fbxOrbitModeCardId = fbxOrbitModeCardId,
+                        onSetFbxOrbitMode = { cardId, active ->
+                            fbxOrbitModeCardId = if (active) cardId else null
+                        },
                         isPomodoroMode = isPomodoroStack,
                         isFanMode = isFanStack,
                         isBlowing = isBlowing,
                         isFanWinner = isFanWinner,
                         blowingOutCardId = blowingOutCardId,
                         blowingDirection = blowingDirection,
-                        pomodoroFillFraction = pomodoroFillFraction,
+                        intervalSeconds = sessionState.intervalSeconds,
+                        remainingSecondsProvider = remainingSecondsProvider,
                         isTimerRunning = sessionState.isRunning,
-                        hasTimerInterval = sessionState.intervalSeconds > 0,
-                        formattedTime = formattedTime,
                         timerFontFamily = timerFontFamily,
                         onToggleRunning = onToggleRunning,
-                        onSelectDoubleDisplayMode = { doubleDisplayMode = it },
+                        onSelectDoubleDisplayMode = selectDoubleDisplayModeForTop,
+                        onSavePaneFraming = onSavePaneFraming,
                         onPickSecondaryImage = {
                             topCard?.let {
                                 pendingSecondaryTargetCardId = it.id
@@ -810,15 +1071,20 @@ fun ReferenceStackScreen(
                                 )
                             }
                         },
-                        onClearSecondaryImage = { topCard?.let { onClearSecondaryImage(it.id) } },
+                        onClearSecondaryImage = { topCard?.let { pendingClearSecondaryCardId = it.id } },
                         onLaunchImport = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        onPasteFromClipboard = ::pasteImagesFromClipboard,
+                        showFbxImport = showFbxImport,
+                        onLaunchImportFbx = {
+                            fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        },
                         onLaunchCreateTextCard = {
                             editingTextCardTarget = null
-                            creatingTextCard = true
+                            showAddTextChooserDialog = true
                         },
                         onEditTextCard = { target ->
                             creatingTextCard = false
@@ -826,8 +1092,11 @@ fun ReferenceStackScreen(
                         },
                         onSendTextCardToTextTab = onSendTextCardToTextTab,
                         onNextCard = onNextCard,
-                        onOpenFullscreen = { showFullscreen = true },
-                        onDeleteCard = onDeleteCard
+                        onOpenFullscreen = {
+                            playingYouTubeCardId = null
+                            showFullscreen = true
+                        },
+                        onDeleteCard = { cardId -> pendingDeleteCardId = cardId }
                     )
                 }
 
@@ -859,6 +1128,7 @@ fun ReferenceStackScreen(
                             )
                         }
                         Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -871,10 +1141,21 @@ fun ReferenceStackScreen(
                                     contentDescription = strings.cardsLibraryTitle
                                 )
                             }
+                            if (cards.isNotEmpty()) {
+                                FilledTonalIconButton(
+                                    onClick = { isGridView = true },
+                                    modifier = Modifier.size(40.dp).testTag("ref_toggle_organizer_grid_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = strings.dragReorderHint
+                                    )
+                                }
+                            }
                             FilledTonalIconButton(
                                 onClick = {
                                     editingTextCardTarget = null
-                                    creatingTextCard = true
+                                    showAddTextChooserDialog = true
                                 },
                                 modifier = Modifier.size(40.dp).testTag("create_ref_text_card_button")
                             ) {
@@ -884,12 +1165,43 @@ fun ReferenceStackScreen(
                                 )
                             }
                             FilledTonalIconButton(
+                                onClick = { showYouTubeDialog = true },
+                                modifier = Modifier.size(40.dp).testTag("ref_youtube_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.SmartDisplay,
+                                    contentDescription = strings.youtubeAddDialogTitle
+                                )
+                            }
+                            if (showFbxImport) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                                    },
+                                    modifier = Modifier.size(40.dp).testTag("ref_fbx_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewInAr,
+                                        contentDescription = strings.importFbxBtn
+                                    )
+                                }
+                            }
+                            FilledTonalIconButton(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.size(40.dp).testTag("ref_pinterest_import_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CloudDownload,
                                     contentDescription = strings.pinterestImportTitle
+                                )
+                            }
+                            FilledTonalIconButton(
+                                onClick = { pasteImagesFromClipboard() },
+                                modifier = Modifier.size(40.dp).testTag("ref_paste_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = strings.clipboardPasteImageBtn
                                 )
                             }
                             FilledIconButton(
@@ -923,7 +1235,22 @@ fun ReferenceStackScreen(
                         )
                     }
 
-                    if (!isFanStack) {
+                    if (isTopYouTube && topCard != null) {
+                        ReferenceYouTubeControlBar(
+                            title = topYouTubeTitle,
+                            isPlaying = isTopYouTubePlaying,
+                            onTogglePlay = {
+                                playingYouTubeCardId = if (isTopYouTubePlaying) null else topCard.id
+                            },
+                            onOpenFullscreen = {
+                                playingYouTubeCardId = null
+                                showFullscreen = true
+                            },
+                            onOpenExternal = openTopYouTubeExternal,
+                            onDelete = { pendingDeleteCardId = topCard.id },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else if (!isFanStack && !hideTimer) {
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -939,70 +1266,51 @@ fun ReferenceStackScreen(
                         }
 
                         if ((displayCards.isNotEmpty() || isPomodoroStack) && sessionState.intervalSeconds > 0) {
-                            Column(modifier = Modifier.fillMaxWidth()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (sessionState.isRunning) strings.cardsPracticingBadge else strings.cardsTimerBadge,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (sessionState.isRunning) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        }
-                                    )
-                                    Text(
-                                        text = formattedTime,
-                                        fontFamily = timerFontFamily,
-                                        style = MaterialTheme.typography.headlineSmall,
-                                        fontSize = 26.sp
-                                    )
-                                }
-                                Spacer(Modifier.height(3.dp))
-                                LinearProgressIndicator(
-                                    progress = { animatedProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CircleShape),
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                                )
-                            }
+                            ReferenceTimerBanner(
+                                remainingSecondsProvider = remainingSecondsProvider,
+                                intervalSeconds = sessionState.intervalSeconds,
+                                isRunning = sessionState.isRunning,
+                                timerFontFamily = timerFontFamily,
+                                compact = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
 
                     if (displayCards.isNotEmpty()) {
-                        ReferenceTransformDock(
-                            sessionState = sessionState,
-                            pixelDim = activePixelDim,
-                            blurRadius = activeBlurRadius,
-                            showPixelationToggle = showPixelationToggle,
-                            showBlurToggle = showBlurToggle,
-                            onToggleMirror = onToggleMirror,
-                            onRotateRight = onRotateRight,
-                            onToggleGrayscale = onToggleGrayscale,
-                            onCyclePixelMode = onCyclePixelMode,
-                            onToggleBlur = onToggleBlur,
-                            onExportPixelPng = {
-                                if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
-                                    exportPixelatedCardPng(activeTopExportPath, activePixelDim)
-                                }
-                            },
-                            onExportBlurPng = {
-                                if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
-                                    exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
-                                }
-                            },
-                            modifier = Modifier.fillMaxWidth()
-                        )
+                        if (!isTopYouTube && !isTopFbx) {
+                            ReferenceTransformDock(
+                                isMirrored = sessionState.isMirrored,
+                                grayscaleMode = sessionState.grayscaleMode,
+                                pixelDim = activePixelDim,
+                                blurRadius = activeBlurRadius,
+                                showPixelationToggle = showPixelationToggle,
+                                showBlurToggle = showBlurToggle,
+                                hideFilterSavePngButtons = hideFilterSavePngButtons,
+                                onToggleMirror = handleToggleMirror,
+                                onRotateRight = handleRotateRight,
+                                onToggleGrayscale = onToggleGrayscale,
+                                onCyclePixelMode = onCyclePixelMode,
+                                onToggleBlur = handleToggleBlur,
+                                onExportPixelPng = {
+                                    if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
+                                        exportPixelatedCardPng(activeTopExportPath, activePixelDim)
+                                    }
+                                },
+                                onExportBlurPng = {
+                                    if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
+                                        exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
 
                         ReferencePlaybackDock(
                             cardCount = displayCards.size,
-                            sessionState = sessionState,
-                            showPlayButton = !isFanStack,
+                            intervalSeconds = sessionState.intervalSeconds,
+                            isRunning = sessionState.isRunning,
+                            showPlayButton = !isFanStack && !hideTimer && !isTopYouTube,
                             onPreviousCard = onPreviousCard,
                             onToggleRunning = onToggleRunning,
                             onShuffleCards = onShuffleCards,
@@ -1065,10 +1373,22 @@ fun ReferenceStackScreen(
                                 )
                             }
 
+                            if (cards.isNotEmpty()) {
+                                FilledTonalIconButton(
+                                    onClick = { isGridView = true },
+                                    modifier = Modifier.testTag("ref_toggle_organizer_grid_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = strings.dragReorderHint
+                                    )
+                                }
+                            }
+
                             FilledTonalIconButton(
                                 onClick = {
                                     editingTextCardTarget = null
-                                    creatingTextCard = true
+                                    showAddTextChooserDialog = true
                                 },
                                 modifier = Modifier.testTag("create_ref_text_card_button")
                             ) {
@@ -1079,12 +1399,46 @@ fun ReferenceStackScreen(
                             }
 
                             FilledTonalIconButton(
+                                onClick = { showYouTubeDialog = true },
+                                modifier = Modifier.testTag("ref_youtube_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.SmartDisplay,
+                                    contentDescription = strings.youtubeAddDialogTitle
+                                )
+                            }
+
+                            if (showFbxImport) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                                    },
+                                    modifier = Modifier.testTag("ref_fbx_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewInAr,
+                                        contentDescription = strings.importFbxBtn
+                                    )
+                                }
+                            }
+
+                            FilledTonalIconButton(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.testTag("ref_pinterest_import_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CloudDownload,
                                     contentDescription = strings.pinterestImportTitle
+                                )
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = { pasteImagesFromClipboard() },
+                                modifier = Modifier.testTag("ref_paste_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = strings.clipboardPasteImageBtn
                                 )
                             }
 
@@ -1129,6 +1483,7 @@ fun ReferenceStackScreen(
                         }
 
                         Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -1142,10 +1497,22 @@ fun ReferenceStackScreen(
                                 )
                             }
 
+                            if (cards.isNotEmpty()) {
+                                FilledTonalIconButton(
+                                    onClick = { isGridView = true },
+                                    modifier = Modifier.size(42.dp).testTag("ref_toggle_organizer_grid_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.GridView,
+                                        contentDescription = strings.dragReorderHint
+                                    )
+                                }
+                            }
+
                             FilledTonalIconButton(
                                 onClick = {
                                     editingTextCardTarget = null
-                                    creatingTextCard = true
+                                    showAddTextChooserDialog = true
                                 },
                                 modifier = Modifier.size(42.dp).testTag("create_ref_text_card_button")
                             ) {
@@ -1156,12 +1523,46 @@ fun ReferenceStackScreen(
                             }
 
                             FilledTonalIconButton(
+                                onClick = { showYouTubeDialog = true },
+                                modifier = Modifier.size(42.dp).testTag("ref_youtube_add_button")
+                            ) {
+                                Icon(
+                                    imageVector = androidx.compose.material.icons.Icons.Rounded.SmartDisplay,
+                                    contentDescription = strings.youtubeAddDialogTitle
+                                )
+                            }
+
+                            if (showFbxImport) {
+                                FilledTonalIconButton(
+                                    onClick = {
+                                        fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                                    },
+                                    modifier = Modifier.size(42.dp).testTag("ref_fbx_import_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ViewInAr,
+                                        contentDescription = strings.importFbxBtn
+                                    )
+                                }
+                            }
+
+                            FilledTonalIconButton(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.size(42.dp).testTag("ref_pinterest_import_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CloudDownload,
                                     contentDescription = strings.pinterestImportTitle
+                                )
+                            }
+
+                            FilledTonalIconButton(
+                                onClick = { pasteImagesFromClipboard() },
+                                modifier = Modifier.size(42.dp).testTag("ref_paste_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.ContentPaste,
+                                    contentDescription = strings.clipboardPasteImageBtn
                                 )
                             }
 
@@ -1182,7 +1583,26 @@ fun ReferenceStackScreen(
                     }
                 }
 
-                if (!isFanStack) {
+                if (isTopYouTube && topCard != null) {
+                    Spacer(Modifier.height(6.dp))
+                    ReferenceYouTubeControlBar(
+                        title = topYouTubeTitle,
+                        isPlaying = isTopYouTubePlaying,
+                        onTogglePlay = {
+                            playingYouTubeCardId = if (isTopYouTubePlaying) null else topCard.id
+                        },
+                        onOpenFullscreen = {
+                            playingYouTubeCardId = null
+                            showFullscreen = true
+                        },
+                        onOpenExternal = openTopYouTubeExternal,
+                        onDelete = { pendingDeleteCardId = topCard.id },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 680.dp)
+                            .padding(horizontal = 20.dp)
+                    )
+                } else if (!isFanStack && !hideTimer) {
                     LazyRow(
                         contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1220,46 +1640,19 @@ fun ReferenceStackScreen(
                     )
                 }
 
-                if (!isFanStack && (displayCards.isNotEmpty() || isPomodoroStack) && sessionState.intervalSeconds > 0) {
+                if (!isTopYouTube && !isFanStack && !hideTimer && (displayCards.isNotEmpty() || isPomodoroStack) && sessionState.intervalSeconds > 0) {
                     Spacer(Modifier.height(8.dp))
-                    Column(
+                    ReferenceTimerBanner(
+                        remainingSecondsProvider = remainingSecondsProvider,
+                        intervalSeconds = sessionState.intervalSeconds,
+                        isRunning = sessionState.isRunning,
+                        timerFontFamily = timerFontFamily,
+                        compact = false,
                         modifier = Modifier
                             .fillMaxWidth()
                             .widthIn(max = 680.dp)
                             .padding(horizontal = 20.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (sessionState.isRunning) strings.cardsPracticingBadge else strings.cardsTimerBadge,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (sessionState.isRunning) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                }
-                            )
-                            Text(
-                                text = formattedTime,
-                                fontFamily = timerFontFamily,
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontSize = 33.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Spacer(Modifier.height(4.dp))
-                        LinearProgressIndicator(
-                            progress = { animatedProgress },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(CircleShape),
-                            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    }
+                    )
                 }
 
                 Spacer(Modifier.height(10.dp))
@@ -1275,30 +1668,40 @@ fun ReferenceStackScreen(
                     ReferenceCardStackArea(
                         cards = displayCards,
                         importedFonts = importedFonts,
-                        rotationDeg = animatedRotation,
-                        mirrorScaleX = animatedMirrorScale,
+                        rotationDegProvider = rotationDegProvider,
+                        mirrorScaleXProvider = mirrorScaleXProvider,
+                        quarterTurnSwapped = targetQuarterTurnSwapped,
                         grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
                         pixelDim = activePixelDim,
                         blurRadius = activeBlurRadius,
+                        showBlurToggle = showBlurToggle,
                         isCompact = isSquareOrShort,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
                         doubleDisplayMode = effectiveDoubleMode,
                         showBlackMargin = showReferenceBlackMargin,
                         showOverlays = showCardOverlays,
                         onToggleOverlays = { showCardOverlays = !showCardOverlays },
+                        playingYouTubeCardId = playingYouTubeCardId,
+                        onSetYouTubePlaying = { cardId, playing ->
+                            playingYouTubeCardId = if (playing) cardId else null
+                        },
+                        fbxOrbitModeCardId = fbxOrbitModeCardId,
+                        onSetFbxOrbitMode = { cardId, active ->
+                            fbxOrbitModeCardId = if (active) cardId else null
+                        },
                         isPomodoroMode = isPomodoroStack,
                         isFanMode = isFanStack,
                         isBlowing = isBlowing,
                         isFanWinner = isFanWinner,
                         blowingOutCardId = blowingOutCardId,
                         blowingDirection = blowingDirection,
-                        pomodoroFillFraction = pomodoroFillFraction,
+                        intervalSeconds = sessionState.intervalSeconds,
+                        remainingSecondsProvider = remainingSecondsProvider,
                         isTimerRunning = sessionState.isRunning,
-                        hasTimerInterval = sessionState.intervalSeconds > 0,
-                        formattedTime = formattedTime,
                         timerFontFamily = timerFontFamily,
                         onToggleRunning = onToggleRunning,
-                        onSelectDoubleDisplayMode = { doubleDisplayMode = it },
+                        onSelectDoubleDisplayMode = selectDoubleDisplayModeForTop,
+                        onSavePaneFraming = onSavePaneFraming,
                         onPickSecondaryImage = {
                             topCard?.let {
                                 pendingSecondaryTargetCardId = it.id
@@ -1307,15 +1710,20 @@ fun ReferenceStackScreen(
                                 )
                             }
                         },
-                        onClearSecondaryImage = { topCard?.let { onClearSecondaryImage(it.id) } },
+                        onClearSecondaryImage = { topCard?.let { pendingClearSecondaryCardId = it.id } },
                         onLaunchImport = {
                             photoPickerLauncher.launch(
                                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                             )
                         },
+                        onPasteFromClipboard = ::pasteImagesFromClipboard,
+                        showFbxImport = showFbxImport,
+                        onLaunchImportFbx = {
+                            fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                        },
                         onLaunchCreateTextCard = {
                             editingTextCardTarget = null
-                            creatingTextCard = true
+                            showAddTextChooserDialog = true
                         },
                         onEditTextCard = { target ->
                             creatingTextCard = false
@@ -1323,46 +1731,54 @@ fun ReferenceStackScreen(
                         },
                         onSendTextCardToTextTab = onSendTextCardToTextTab,
                         onNextCard = onNextCard,
-                        onOpenFullscreen = { showFullscreen = true },
-                        onDeleteCard = onDeleteCard
+                        onOpenFullscreen = {
+                            playingYouTubeCardId = null
+                            showFullscreen = true
+                        },
+                        onDeleteCard = { cardId -> pendingDeleteCardId = cardId }
                     )
                 }
 
                 if (displayCards.isNotEmpty()) {
                     Spacer(Modifier.height(if (isSquareOrShort) 6.dp else 10.dp))
 
-                    ReferenceTransformDock(
-                        sessionState = sessionState,
-                        pixelDim = activePixelDim,
-                        blurRadius = activeBlurRadius,
-                        showPixelationToggle = showPixelationToggle,
-                        showBlurToggle = showBlurToggle,
-                        onToggleMirror = handleToggleMirror,
-                        onRotateRight = handleRotateRight,
-                        onToggleGrayscale = onToggleGrayscale,
-                        onCyclePixelMode = onCyclePixelMode,
-                        onToggleBlur = onToggleBlur,
-                        onExportPixelPng = {
-                            if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
-                                exportPixelatedCardPng(activeTopExportPath, activePixelDim)
-                            }
-                        },
-                        onExportBlurPng = {
-                            if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
-                                exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
-                            }
-                        },
-                        modifier = Modifier
-                            .padding(horizontal = hPad)
-                            .widthIn(max = 520.dp)
-                    )
+                    if (!isTopYouTube && !isTopFbx) {
+                        ReferenceTransformDock(
+                            isMirrored = sessionState.isMirrored,
+                            grayscaleMode = sessionState.grayscaleMode,
+                            pixelDim = activePixelDim,
+                            blurRadius = activeBlurRadius,
+                            showPixelationToggle = showPixelationToggle,
+                            showBlurToggle = showBlurToggle,
+                            hideFilterSavePngButtons = hideFilterSavePngButtons,
+                            onToggleMirror = handleToggleMirror,
+                            onRotateRight = handleRotateRight,
+                            onToggleGrayscale = onToggleGrayscale,
+                            onCyclePixelMode = onCyclePixelMode,
+                            onToggleBlur = handleToggleBlur,
+                            onExportPixelPng = {
+                                if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
+                                    exportPixelatedCardPng(activeTopExportPath, activePixelDim)
+                                }
+                            },
+                            onExportBlurPng = {
+                                if (activeTopExportPath.isNotBlank() && activeBlurRadius > 0.5f) {
+                                    exportBlurredCardPng(activeTopExportPath, activeBlurRadius)
+                                }
+                            },
+                            modifier = Modifier
+                                .padding(horizontal = hPad)
+                                .widthIn(max = 520.dp)
+                        )
 
-                    Spacer(Modifier.height(if (isSquareOrShort) 6.dp else 8.dp))
+                        Spacer(Modifier.height(if (isSquareOrShort) 6.dp else 8.dp))
+                    }
 
                     ReferencePlaybackDock(
                         cardCount = displayCards.size,
-                        sessionState = sessionState,
-                        showPlayButton = !isFanStack,
+                        intervalSeconds = sessionState.intervalSeconds,
+                        isRunning = sessionState.isRunning,
+                        showPlayButton = !isFanStack && !hideTimer && !isTopYouTube,
                         onPreviousCard = onPreviousCard,
                         onToggleRunning = onToggleRunning,
                         onShuffleCards = onShuffleCards,
@@ -1378,24 +1794,217 @@ fun ReferenceStackScreen(
 }
 
 @Composable
+private fun ReferenceYouTubeControlBar(
+    title: String,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
+    onOpenFullscreen: () -> Unit,
+    onOpenExternal: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalStudioStrings.current
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = modifier.testTag("ref_youtube_title_bar")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.SmartDisplay,
+                    contentDescription = strings.youtubeVideoBadge,
+                    tint = Color(0xFFFF2B2B),
+                    modifier = Modifier.size(20.dp)
+                )
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalIconButton(
+                    onClick = onTogglePlay,
+                    colors = if (isPlaying) {
+                        IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        IconButtonDefaults.filledTonalIconButtonColors()
+                    },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("ref_youtube_external_play_toggle")
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlaying) strings.closeBtn else strings.youtubePlayDesc
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = onOpenFullscreen,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("ref_youtube_fullscreen_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Fullscreen,
+                        contentDescription = strings.cardsFullscreenDesc
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = onOpenExternal,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("ref_youtube_external_open_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                        contentDescription = strings.youtubeOpenExternalDesc
+                    )
+                }
+                FilledTonalIconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("ref_youtube_external_delete_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = strings.cardsDeleteDesc
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatReferenceTimerText(
+    remainingSeconds: Int,
+    intervalSeconds: Int,
+    freeIntervalLabel: String
+): String {
+    if (intervalSeconds <= 0) return freeIntervalLabel
+    val m = remainingSeconds / 60
+    val s = remainingSeconds % 60
+    return String.format(Locale.getDefault(), "%02d:%02d", m, s)
+}
+
+@Composable
+private fun ReferenceTimerBanner(
+    remainingSecondsProvider: () -> Int,
+    intervalSeconds: Int,
+    isRunning: Boolean,
+    timerFontFamily: FontFamily,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalStudioStrings.current
+    val remaining = remainingSecondsProvider()
+    val formatted = formatReferenceTimerText(remaining, intervalSeconds, strings.cardsFreeInterval)
+    val rawProgress = if (intervalSeconds <= 0) {
+        0f
+    } else {
+        (remaining.toFloat() / intervalSeconds.toFloat()).coerceIn(0f, 1f)
+    }
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = tween(durationMillis = 300),
+        label = "refTimerProgress"
+    )
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = if (isRunning) strings.cardsPracticingBadge else strings.cardsTimerBadge,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isRunning) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+            )
+            Text(
+                text = formatted,
+                fontFamily = timerFontFamily,
+                style = if (compact) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                fontSize = if (compact) 26.sp else 33.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        Spacer(Modifier.height(if (compact) 3.dp else 4.dp))
+        LinearProgressIndicator(
+            progress = { animatedProgress },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(CircleShape),
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    }
+}
+
+@Composable
 private fun PomodoroLiquidWaveOverlay(
-    fillFraction: Float,
+    intervalSeconds: Int,
+    remainingSecondsProvider: () -> Int,
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
     val waveColor = MaterialTheme.colorScheme.primary
     val secondaryWaveColor = MaterialTheme.colorScheme.secondary
-    val infiniteTransition = rememberInfiniteTransition(label = "pomodoroLiquidWave")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * PI.toFloat()),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2400, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wavePhase"
+    val remaining = remainingSecondsProvider()
+    val targetFill = if (intervalSeconds > 0) {
+        (1f - (remaining.toFloat() / intervalSeconds.toFloat()).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val animatedFill by animateFloatAsState(
+        targetValue = targetFill,
+        animationSpec = tween(durationMillis = 300),
+        label = "pomodoroWaveFill"
     )
-    val effectiveFill = if (isRunning) fillFraction.coerceIn(0.05f, 1f) else fillFraction.coerceIn(0f, 1f)
+    val phase = if (isRunning) {
+        val infiniteTransition = rememberInfiniteTransition(label = "pomodoroLiquidWave")
+        infiniteTransition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI.toFloat()),
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2400, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "wavePhase"
+        ).value
+    } else {
+        0f
+    }
+    val effectiveFill = if (isRunning) animatedFill.coerceIn(0.05f, 1f) else animatedFill.coerceIn(0f, 1f)
+    val backPath = remember { Path() }
+    val frontPath = remember { Path() }
+    val crestPath = remember { Path() }
 
     Canvas(modifier = modifier) {
         if (effectiveFill <= 0.005f || size.width <= 0f || size.height <= 0f) return@Canvas
@@ -1405,52 +2014,41 @@ private fun PomodoroLiquidWaveOverlay(
         val amp = (6.dp.toPx()).coerceAtMost(h * 0.045f) * if (effectiveFill >= 0.985f) 0.25f else 1f
         val step = (w / 32f).coerceAtLeast(6f)
 
-        val backPath = Path().apply {
-            moveTo(0f, h)
-            var x = 0f
-            while (x <= w + step) {
-                val clampedX = x.coerceAtMost(w)
-                val y = (baseY + sin((clampedX / w) * 2.2f * PI.toFloat() - phase * 0.85f + 1.2f) * amp * 0.85f)
-                    .coerceIn(0f, h)
-                lineTo(clampedX, y)
-                x += step
-            }
-            lineTo(w, h)
-            close()
+        backPath.reset()
+        backPath.moveTo(0f, h)
+        var x = 0f
+        while (x <= w + step) {
+            val clampedX = x.coerceAtMost(w)
+            val y = (baseY + sin((clampedX / w) * 2.2f * PI.toFloat() - phase * 0.85f + 1.2f) * amp * 0.85f)
+                .coerceIn(0f, h)
+            backPath.lineTo(clampedX, y)
+            x += step
         }
+        backPath.lineTo(w, h)
+        backPath.close()
         drawPath(path = backPath, color = secondaryWaveColor.copy(alpha = 0.16f))
 
-        val frontPath = Path().apply {
-            moveTo(0f, h)
-            var x = 0f
-            while (x <= w + step) {
-                val clampedX = x.coerceAtMost(w)
-                val y = (baseY + sin((clampedX / w) * 2.5f * PI.toFloat() + phase) * amp)
-                    .coerceIn(0f, h)
-                lineTo(clampedX, y)
-                x += step
+        frontPath.reset()
+        crestPath.reset()
+        frontPath.moveTo(0f, h)
+        x = 0f
+        var startedCrest = false
+        while (x <= w + step) {
+            val clampedX = x.coerceAtMost(w)
+            val y = (baseY + sin((clampedX / w) * 2.5f * PI.toFloat() + phase) * amp)
+                .coerceIn(0f, h)
+            frontPath.lineTo(clampedX, y)
+            if (!startedCrest) {
+                crestPath.moveTo(clampedX, y)
+                startedCrest = true
+            } else {
+                crestPath.lineTo(clampedX, y)
             }
-            lineTo(w, h)
-            close()
+            x += step
         }
+        frontPath.lineTo(w, h)
+        frontPath.close()
         drawPath(path = frontPath, color = waveColor.copy(alpha = 0.24f))
-
-        val crestPath = Path().apply {
-            var x = 0f
-            var started = false
-            while (x <= w + step) {
-                val clampedX = x.coerceAtMost(w)
-                val y = (baseY + sin((clampedX / w) * 2.5f * PI.toFloat() + phase) * amp)
-                    .coerceIn(0f, h)
-                if (!started) {
-                    moveTo(clampedX, y)
-                    started = true
-                } else {
-                    lineTo(clampedX, y)
-                }
-                x += step
-            }
-        }
         drawPath(
             path = crestPath,
             color = waveColor.copy(alpha = 0.58f),
@@ -1550,6 +2148,7 @@ private fun FanWindStreaksOverlay(
         ),
         label = "windPhase"
     )
+    val windPath = remember { Path() }
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
@@ -1558,17 +2157,16 @@ private fun FanWindStreaksOverlay(
             val baseY = h * yFrac
             val xOffset = ((progress + i * 0.21f) % 1f) * (w + 140.dp.toPx()) - 70.dp.toPx()
             val streakLen = (68 + (i % 3) * 26).dp.toPx()
-            val p = Path().apply {
-                moveTo(xOffset - streakLen, baseY)
-                quadraticTo(
-                    xOffset - streakLen * 0.45f,
-                    baseY - 14.dp.toPx(),
-                    xOffset,
-                    baseY + 4.dp.toPx()
-                )
-            }
+            windPath.reset()
+            windPath.moveTo(xOffset - streakLen, baseY)
+            windPath.quadraticTo(
+                xOffset - streakLen * 0.45f,
+                baseY - 14.dp.toPx(),
+                xOffset,
+                baseY + 4.dp.toPx()
+            )
             drawPath(
-                path = p,
+                path = windPath,
                 color = windColor.copy(alpha = 0.42f),
                 style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
             )
@@ -1577,36 +2175,67 @@ private fun FanWindStreaksOverlay(
 }
 
 @Composable
+private fun PomodoroEmptyTimerClock(
+    remainingSecondsProvider: () -> Int,
+    intervalSeconds: Int,
+    timerFontFamily: FontFamily,
+    isCompact: Boolean
+) {
+    val strings = LocalStudioStrings.current
+    val text = formatReferenceTimerText(
+        remainingSeconds = remainingSecondsProvider(),
+        intervalSeconds = intervalSeconds,
+        freeIntervalLabel = strings.cardsFreeInterval
+    )
+    Text(
+        text = text.ifBlank { strings.cardsFreeInterval },
+        fontFamily = timerFontFamily,
+        style = MaterialTheme.typography.displaySmall,
+        fontSize = if (isCompact) 36.sp else 44.sp,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+}
+
+@Composable
 private fun ReferenceCardStackArea(
     cards: List<ReferenceCard>,
     importedFonts: List<ImportedFontItem>,
-    rotationDeg: Float,
-    mirrorScaleX: Float,
+    rotationDegProvider: () -> Float,
+    mirrorScaleXProvider: () -> Float,
+    quarterTurnSwapped: Boolean,
     grayscaleFilter: ColorFilter?,
     pixelDim: Int,
     blurRadius: Float,
+    showBlurToggle: Boolean = false,
     isCompact: Boolean,
     enableDoubleReferenceCards: Boolean,
     doubleDisplayMode: Int,
     showBlackMargin: Boolean,
     showOverlays: Boolean,
     onToggleOverlays: () -> Unit,
+    playingYouTubeCardId: String? = null,
+    onSetYouTubePlaying: (String, Boolean) -> Unit = { _, _ -> },
+    fbxOrbitModeCardId: String? = null,
+    onSetFbxOrbitMode: (String, Boolean) -> Unit = { _, _ -> },
     isPomodoroMode: Boolean = false,
     isFanMode: Boolean = false,
     isBlowing: Boolean = false,
     isFanWinner: Boolean = false,
     blowingOutCardId: String? = null,
     blowingDirection: Float = 1f,
-    pomodoroFillFraction: Float = 0f,
+    intervalSeconds: Int = 0,
+    remainingSecondsProvider: () -> Int = { 0 },
     isTimerRunning: Boolean = false,
-    hasTimerInterval: Boolean = false,
-    formattedTime: String = "",
     timerFontFamily: FontFamily = AppFontChoice.RAPIDARROWS.fontFamily,
     onToggleRunning: () -> Unit = {},
     onSelectDoubleDisplayMode: (Int) -> Unit,
+    onSavePaneFraming: (cardId: String, isSecondary: Boolean, zoom: Float, panFracX: Float, panFracY: Float, cropFill: Boolean) -> Unit = { _, _, _, _, _, _ -> },
     onPickSecondaryImage: () -> Unit,
     onClearSecondaryImage: () -> Unit,
     onLaunchImport: () -> Unit,
+    onPasteFromClipboard: () -> Unit = {},
+    showFbxImport: Boolean = false,
+    onLaunchImportFbx: () -> Unit = {},
     onLaunchCreateTextCard: () -> Unit,
     onEditTextCard: (ReferenceCard) -> Unit,
     onSendTextCardToTextTab: (TextCardItem) -> Unit = {},
@@ -1615,6 +2244,7 @@ private fun ReferenceCardStackArea(
     onDeleteCard: (String) -> Unit
 ) {
     val strings = LocalStudioStrings.current
+    val hasTimerInterval = intervalSeconds > 0
     if (cards.isEmpty() && isPomodoroMode) {
         Surface(
             modifier = Modifier
@@ -1631,7 +2261,8 @@ private fun ReferenceCardStackArea(
             ) {
                 if (hasTimerInterval) {
                     PomodoroLiquidWaveOverlay(
-                        fillFraction = pomodoroFillFraction,
+                        intervalSeconds = intervalSeconds,
+                        remainingSecondsProvider = remainingSecondsProvider,
                         isRunning = isTimerRunning,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1649,12 +2280,11 @@ private fun ReferenceCardStackArea(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = formattedTime.ifBlank { strings.cardsFreeInterval },
-                        fontFamily = timerFontFamily,
-                        style = MaterialTheme.typography.displaySmall,
-                        fontSize = if (isCompact) 36.sp else 44.sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                    PomodoroEmptyTimerClock(
+                        remainingSecondsProvider = remainingSecondsProvider,
+                        intervalSeconds = intervalSeconds,
+                        timerFontFamily = timerFontFamily,
+                        isCompact = isCompact
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -1765,6 +2395,19 @@ private fun ReferenceCardStackArea(
                         Text(strings.cardsImportBtn, maxLines = 1, softWrap = false)
                     }
                     OutlinedButton(
+                        onClick = onPasteFromClipboard,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("empty_paste_references_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentPaste,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.clipboardPasteImageBtn, maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
                         onClick = onLaunchCreateTextCard,
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier.testTag("empty_create_text_card_button")
@@ -1777,6 +2420,21 @@ private fun ReferenceCardStackArea(
                         Spacer(Modifier.width(6.dp))
                         Text(strings.createTextCardBtn, maxLines = 1, softWrap = false)
                     }
+                    if (showFbxImport) {
+                        OutlinedButton(
+                            onClick = onLaunchImportFbx,
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("empty_import_fbx_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ViewInAr,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(strings.importFbxBtn, maxLines = 1, softWrap = false)
+                        }
+                    }
                 }
             }
         }
@@ -1787,28 +2445,46 @@ private fun ReferenceCardStackArea(
                 val depthIndex = cards.indexOf(card)
                 val layerZ = if (isFanMode && blowingOutCardId == card.id) 10f else (3 - depthIndex).toFloat()
                 key(card.id) {
+                    val isFbxOrbit = card.isFbxModel && fbxOrbitModeCardId == card.id
+                    val cardDualMode = if (depthIndex == 0) {
+                        doubleDisplayMode
+                    } else if (!card.secondaryFilePath.isNullOrBlank()) {
+                        card.dualViewMode.coerceIn(0, 2)
+                    } else {
+                        0
+                    }
                     SwipeableReferenceCard(
                         card = card,
                         importedFonts = importedFonts,
                         depthIndex = depthIndex,
-                        rotationDeg = if (depthIndex == 0) rotationDeg else 0f,
-                        mirrorScaleX = if (depthIndex == 0) mirrorScaleX else 1f,
+                        canSwipe = !isFbxOrbit,
+                        rotationDegProvider = if (depthIndex == 0) rotationDegProvider else { { 0f } },
+                        mirrorScaleXProvider = if (depthIndex == 0) mirrorScaleXProvider else { { 1f } },
+                        quarterTurnSwapped = if (depthIndex == 0) quarterTurnSwapped else false,
                         grayscaleFilter = grayscaleFilter,
                         pixelDim = pixelDim,
-                        blurRadius = blurRadius,
+                        blurRadius = if (showBlurToggle) card.blurRadius else 0f,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
-                        doubleDisplayMode = if (depthIndex == 0) doubleDisplayMode else 0,
+                        doubleDisplayMode = cardDualMode,
                         showBlackMargin = showBlackMargin,
                         showOverlays = showOverlays,
                         onToggleOverlays = onToggleOverlays,
+                        isYouTubePlaying = playingYouTubeCardId == card.id,
+                        onSetYouTubePlaying = { playing -> onSetYouTubePlaying(card.id, playing) },
+                        isFbxOrbitMode = isFbxOrbit,
+                        onToggleFbxOrbitMode = { onSetFbxOrbitMode(card.id, !isFbxOrbit) },
                         isPomodoroMode = isPomodoroMode,
                         isWinnerCard = isFanWinner && depthIndex == 0,
                         isBeingBlownAway = isFanMode && blowingOutCardId == card.id,
                         blowingDirection = blowingDirection,
-                        pomodoroFillFraction = pomodoroFillFraction,
+                        intervalSeconds = intervalSeconds,
+                        remainingSecondsProvider = remainingSecondsProvider,
                         isTimerRunning = isTimerRunning,
                         hasTimerInterval = hasTimerInterval,
                         onSelectDoubleDisplayMode = onSelectDoubleDisplayMode,
+                        onSavePaneFraming = { isSecondary, zoom, panFracX, panFracY, cropFill ->
+                            onSavePaneFraming(card.id, isSecondary, zoom, panFracX, panFracY, cropFill)
+                        },
                         onPickSecondaryImage = onPickSecondaryImage,
                         onClearSecondaryImage = onClearSecondaryImage,
                         onEditTextCard = { onEditTextCard(card) },
@@ -1834,11 +2510,13 @@ private fun ReferenceCardStackArea(
 
 @Composable
 private fun ReferenceTransformDock(
-    sessionState: ReferenceSessionState,
+    isMirrored: Boolean,
+    grayscaleMode: Boolean,
     pixelDim: Int,
     blurRadius: Float,
     showPixelationToggle: Boolean,
     showBlurToggle: Boolean,
+    hideFilterSavePngButtons: Boolean = false,
     onToggleMirror: () -> Unit,
     onRotateRight: () -> Unit,
     onToggleGrayscale: () -> Unit,
@@ -1865,7 +2543,7 @@ private fun ReferenceTransformDock(
         ) {
             IconButton(
                 onClick = onToggleMirror,
-                colors = if (sessionState.isMirrored) {
+                colors = if (isMirrored) {
                     IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.primary
@@ -1893,7 +2571,7 @@ private fun ReferenceTransformDock(
 
             IconButton(
                 onClick = onToggleGrayscale,
-                colors = if (sessionState.grayscaleMode) {
+                colors = if (grayscaleMode) {
                     IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.primary
@@ -1940,7 +2618,7 @@ private fun ReferenceTransformDock(
                         }
                     }
                 }
-                if (isPixelActive) {
+                if (isPixelActive && !hideFilterSavePngButtons) {
                     IconButton(
                         onClick = onExportPixelPng,
                         modifier = Modifier.testTag("ref_export_pixel_png_button")
@@ -1973,7 +2651,7 @@ private fun ReferenceTransformDock(
                         contentDescription = strings.blurChipLabel
                     )
                 }
-                if (isBlurActive) {
+                if (isBlurActive && !hideFilterSavePngButtons) {
                     IconButton(
                         onClick = onExportBlurPng,
                         modifier = Modifier.testTag("ref_export_blur_png_button")
@@ -1993,7 +2671,8 @@ private fun ReferenceTransformDock(
 @Composable
 private fun ReferencePlaybackDock(
     cardCount: Int,
-    sessionState: ReferenceSessionState,
+    intervalSeconds: Int,
+    isRunning: Boolean,
     showPlayButton: Boolean = true,
     onPreviousCard: () -> Unit,
     onToggleRunning: () -> Unit,
@@ -2032,18 +2711,18 @@ private fun ReferencePlaybackDock(
             if (showPlayButton) {
                 FilledIconButton(
                     onClick = onToggleRunning,
-                    enabled = sessionState.intervalSeconds > 0,
+                    enabled = intervalSeconds > 0,
                     modifier = Modifier
                         .size(50.dp)
                         .testTag("ref_play_pause_button")
                 ) {
                     Icon(
-                        imageVector = if (sessionState.isRunning) {
+                        imageVector = if (isRunning) {
                             Icons.Rounded.Pause
                         } else {
                             Icons.Rounded.PlayArrow
                         },
-                        contentDescription = if (sessionState.isRunning) strings.cardsPauseDesc else strings.cardsPlayDesc
+                        contentDescription = if (isRunning) strings.cardsPauseDesc else strings.cardsPlayDesc
                     )
                 }
             }
@@ -2313,12 +2992,314 @@ private fun ReferenceCardArtwork(
     }
 }
 
+@Composable
+private fun DualSplitHalfArtwork(
+    cardId: String,
+    paneKey: String,
+    filePath: String,
+    pixelDim: Int,
+    blurRadius: Float,
+    contentDescription: String,
+    colorFilter: ColorFilter?,
+    rotationDegProvider: () -> Float,
+    mirrorScaleXProvider: () -> Float,
+    quarterTurnSwapped: Boolean,
+    isInteractive: Boolean,
+    showOverlays: Boolean,
+    initialZoom: Float = 1f,
+    initialPanFracX: Float = 0f,
+    initialPanFracY: Float = 0f,
+    initialCropFill: Boolean = false,
+    onSaveFraming: (zoom: Float, panFracX: Float, panFracY: Float, cropFill: Boolean) -> Unit = { _, _, _, _ -> },
+    onTapOpenFullscreen: () -> Unit,
+    onEditingZoomChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalStudioStrings.current
+    val context = LocalContext.current
+    var zoom by remember(cardId, filePath, paneKey) { mutableFloatStateOf(initialZoom.coerceIn(0.55f, 4.5f)) }
+    var panFracX by remember(cardId, filePath, paneKey) { mutableFloatStateOf(initialPanFracX) }
+    var panFracY by remember(cardId, filePath, paneKey) { mutableFloatStateOf(initialPanFracY) }
+    var cropFill by remember(cardId, filePath, paneKey) { mutableStateOf(initialCropFill) }
+    var isEditingZoom by remember(cardId, filePath, paneKey) { mutableStateOf(false) }
+    var paneSize by remember { mutableStateOf(IntSize.Zero) }
+
+    LaunchedEffect(initialZoom, initialPanFracX, initialPanFracY, initialCropFill, isEditingZoom) {
+        if (!isEditingZoom) {
+            zoom = initialZoom.coerceIn(0.55f, 4.5f)
+            panFracX = initialPanFracX
+            panFracY = initialPanFracY
+            cropFill = initialCropFill
+        }
+    }
+
+    LaunchedEffect(isInteractive, isEditingZoom) {
+        onEditingZoomChange(isInteractive && isEditingZoom)
+    }
+
+    val panX = if (paneSize.width > 0) panFracX * paneSize.width else 0f
+    val panY = if (paneSize.height > 0) panFracY * paneSize.height else 0f
+    val isZoomed = abs(zoom - 1f) > 0.03f || abs(panFracX) > 0.01f || abs(panFracY) > 0.01f
+
+    val latestZoom by rememberUpdatedState(zoom)
+    val latestPanFracX by rememberUpdatedState(panFracX)
+    val latestPanFracY by rememberUpdatedState(panFracY)
+    val latestCropFill by rememberUpdatedState(cropFill)
+    val latestIsEditingZoom by rememberUpdatedState(isEditingZoom)
+    val latestPaneSize by rememberUpdatedState(paneSize)
+    val latestOnTapOpenFullscreen by rememberUpdatedState(onTapOpenFullscreen)
+    val latestOnSaveFraming by rememberUpdatedState(onSaveFraming)
+
+    fun clampDualPanFrac(fx: Float, fy: Float, z: Float, size: IntSize): Pair<Float, Float> {
+        if (size.width <= 0 || size.height <= 0 || abs(z - 1f) <= 0.02f) return 0f to 0f
+        val maxFrac = if (z > 1f) (z - 1f) * 0.55f else 0.42f
+        return fx.coerceIn(-maxFrac, maxFrac) to fy.coerceIn(-maxFrac, maxFrac)
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .clipToBounds()
+            .onSizeChanged { paneSize = it }
+            .then(
+                if (isInteractive) {
+                    Modifier
+                        .pointerInput(cardId, filePath, paneKey) {
+                            awaitEachGesture {
+                                awaitFirstDown(requireUnconsumed = false)
+                                var gestureInteracting = false
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount == 0) break
+                                    if (pressedCount >= 2 || latestIsEditingZoom) {
+                                        if (pressedCount >= 2 && !latestIsEditingZoom) {
+                                            isEditingZoom = true
+                                        }
+                                        val zDelta = event.calculateZoom()
+                                        val pDelta = event.calculatePan()
+                                        val nextZ = (latestZoom * zDelta).coerceIn(0.55f, 4.5f)
+                                        val pw = latestPaneSize.width.coerceAtLeast(1).toFloat()
+                                        val ph = latestPaneSize.height.coerceAtLeast(1).toFloat()
+                                        if (pressedCount >= 2 || abs(pDelta.x) > 0.5f || abs(pDelta.y) > 0.5f || latestIsEditingZoom) {
+                                            gestureInteracting = true
+                                            val (nfx, nfy) = clampDualPanFrac(
+                                                latestPanFracX + pDelta.x / pw,
+                                                latestPanFracY + pDelta.y / ph,
+                                                nextZ,
+                                                latestPaneSize
+                                            )
+                                            zoom = nextZ
+                                            panFracX = nfx
+                                            panFracY = nfy
+                                            event.changes.forEach { it.consume() }
+                                        }
+                                    } else if (gestureInteracting) {
+                                        event.changes.forEach { it.consume() }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                            }
+                        }
+                        .pointerInput(cardId, filePath, paneKey) {
+                            detectTapGestures(
+                                onTap = {
+                                    if (!latestIsEditingZoom) latestOnTapOpenFullscreen()
+                                },
+                                onDoubleTap = {
+                                    if (abs(latestZoom - 1f) > 0.04f) {
+                                        zoom = 1f
+                                        panFracX = 0f
+                                        panFracY = 0f
+                                        if (!latestIsEditingZoom) {
+                                            latestOnSaveFraming(1f, 0f, 0f, latestCropFill)
+                                        }
+                                    } else {
+                                        zoom = 2.1f
+                                        panFracX = 0f
+                                        panFracY = 0f
+                                        isEditingZoom = true
+                                    }
+                                }
+                            )
+                        }
+                } else {
+                    Modifier
+                }
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        val halfW = if (quarterTurnSwapped) maxHeight else maxWidth
+        val halfH = if (quarterTurnSwapped) maxWidth else maxHeight
+        val isPlainRaster = !isValidPixelGridCode(pixelDim) && blurRadius <= 0.5f
+        if (cropFill && isPlainRaster) {
+            val cropFillReq = remember(filePath) {
+                buildReferenceCardImageRequest(
+                    context = context,
+                    filePath = filePath,
+                    decodeSizePx = 960
+                )
+            }
+            AsyncImage(
+                model = cropFillReq,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                colorFilter = colorFilter,
+                modifier = Modifier
+                    .requiredSize(width = halfW, height = halfH)
+                    .graphicsLayer {
+                        val msx = mirrorScaleXProvider()
+                        translationX = panX
+                        translationY = panY
+                        scaleX = msx * zoom
+                        scaleY = zoom
+                        rotationZ = rotationDegProvider()
+                    }
+            )
+        } else {
+            ReferenceCardArtwork(
+                filePath = filePath,
+                pixelDim = pixelDim,
+                blurRadius = blurRadius,
+                contentDescription = contentDescription,
+                colorFilter = colorFilter,
+                modifier = Modifier
+                    .requiredSize(width = halfW, height = halfH)
+                    .graphicsLayer {
+                        val msx = mirrorScaleXProvider()
+                        translationX = panX
+                        translationY = panY
+                        scaleX = msx * zoom
+                        scaleY = zoom
+                        rotationZ = rotationDegProvider()
+                    }
+            )
+        }
+
+        if (isInteractive && (showOverlays || isZoomed || cropFill || isEditingZoom)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(6.dp)
+            ) {
+                if (isPlainRaster) {
+                    Surface(
+                        onClick = {
+                            val nextCrop = !cropFill
+                            cropFill = nextCrop
+                            onSaveFraming(zoom, panFracX, panFracY, nextCrop)
+                        },
+                        shape = CircleShape,
+                        color = if (cropFill) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.9f) else Color.Black.copy(alpha = 0.58f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("ref_dual_fit_toggle_$paneKey")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.FitScreen,
+                                contentDescription = strings.charactersFitImageLabel,
+                                tint = if (cropFill) MaterialTheme.colorScheme.primary else Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+                if (isZoomed) {
+                    Surface(
+                        onClick = {
+                            zoom = 1f
+                            panFracX = 0f
+                            panFracY = 0f
+                            if (!isEditingZoom) {
+                                onSaveFraming(1f, 0f, 0f, cropFill)
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color.Black.copy(alpha = 0.68f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                        modifier = Modifier.testTag("ref_dual_zoom_reset_$paneKey")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.RestartAlt,
+                                contentDescription = strings.charactersResetZoomDesc,
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = String.format(Locale.US, "%.1fx", zoom),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+                if (isEditingZoom) {
+                    Surface(
+                        onClick = {
+                            isEditingZoom = false
+                            onSaveFraming(zoom, panFracX, panFracY, cropFill)
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                        modifier = Modifier.testTag("ref_dual_save_zoom_$paneKey")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = strings.charactersSaveZoomLabel,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = strings.charactersSaveZoomLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        onClick = { isEditingZoom = true },
+                        shape = CircleShape,
+                        color = Color.Black.copy(alpha = 0.58f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("ref_dual_edit_zoom_$paneKey")
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.ZoomIn,
+                                contentDescription = strings.charactersEditZoomLabel,
+                                tint = Color.White,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 private data class CardBodyRenderState(
     val card: ReferenceCard,
     val importedFonts: List<ImportedFontItem>,
     val depthIndex: Int,
-    val rotationDeg: Float,
-    val mirrorScaleX: Float,
     val quarterTurnSwapped: Boolean,
     val grayscaleFilter: ColorFilter?,
     val pixelDim: Int,
@@ -2332,7 +3313,7 @@ private data class CardBodyRenderState(
     val sideButtonsOutside: Boolean,
     val isPomodoroMode: Boolean,
     val isWinnerCard: Boolean,
-    val pomodoroFillFraction: Float,
+    val intervalSeconds: Int,
     val isTimerRunning: Boolean,
     val hasTimerInterval: Boolean,
     val hasResolvedBounds: Boolean,
@@ -2345,8 +3326,9 @@ private fun SwipeableReferenceCard(
     importedFonts: List<ImportedFontItem>,
     depthIndex: Int,
     canSwipe: Boolean = true,
-    rotationDeg: Float,
-    mirrorScaleX: Float,
+    rotationDegProvider: () -> Float,
+    mirrorScaleXProvider: () -> Float,
+    quarterTurnSwapped: Boolean,
     grayscaleFilter: ColorFilter?,
     pixelDim: Int,
     blurRadius: Float,
@@ -2355,14 +3337,20 @@ private fun SwipeableReferenceCard(
     showBlackMargin: Boolean,
     showOverlays: Boolean,
     onToggleOverlays: () -> Unit,
+    isYouTubePlaying: Boolean = false,
+    onSetYouTubePlaying: (Boolean) -> Unit = {},
+    isFbxOrbitMode: Boolean = false,
+    onToggleFbxOrbitMode: () -> Unit = {},
     isPomodoroMode: Boolean = false,
     isWinnerCard: Boolean = false,
     isBeingBlownAway: Boolean = false,
     blowingDirection: Float = 1f,
-    pomodoroFillFraction: Float = 0f,
+    intervalSeconds: Int = 0,
+    remainingSecondsProvider: () -> Int = { 0 },
     isTimerRunning: Boolean = false,
     hasTimerInterval: Boolean = false,
     onSelectDoubleDisplayMode: (Int) -> Unit,
+    onSavePaneFraming: (isSecondary: Boolean, zoom: Float, panFracX: Float, panFracY: Float, cropFill: Boolean) -> Unit = { _, _, _, _, _ -> },
     onPickSecondaryImage: () -> Unit,
     onClearSecondaryImage: () -> Unit,
     onEditTextCard: () -> Unit,
@@ -2451,8 +3439,10 @@ private fun SwipeableReferenceCard(
         }
     }
 
+    var dualPaneLeftEditingZoom by remember(card.id) { mutableStateOf(false) }
+    var dualPaneRightEditingZoom by remember(card.id) { mutableStateOf(false) }
     val latestDepthIndex by rememberUpdatedState(depthIndex)
-    val latestCanSwipe by rememberUpdatedState(canSwipe)
+    val latestCanSwipe by rememberUpdatedState(canSwipe && !dualPaneLeftEditingZoom && !dualPaneRightEditingZoom)
     val latestOnOpenFullscreen by rememberUpdatedState(onOpenFullscreen)
     val latestOnSwipedAway by rememberUpdatedState(onSwipedAway)
     val latestOnToggleOverlays by rememberUpdatedState(onToggleOverlays)
@@ -2462,12 +3452,16 @@ private fun SwipeableReferenceCard(
     val latestOnEditTextCard by rememberUpdatedState(onEditTextCard)
     val latestOnSendToTextTab by rememberUpdatedState(onSendToTextTab)
     val latestOnDelete by rememberUpdatedState(onDelete)
+    val latestIsYouTubePlaying by rememberUpdatedState(isYouTubePlaying)
+    val latestOnToggleFbxOrbitMode by rememberUpdatedState(onToggleFbxOrbitMode)
 
-    val gestureModifier = Modifier
+    val gestureModifier = if (isYouTubePlaying || (card.isFbxModel && isFbxOrbitMode)) {
+        Modifier
+    } else Modifier
         .pointerInput(card.id) {
             detectTapGestures(
                 onTap = {
-                    if (latestDepthIndex == 0 && !awaitingRemovalAfterSwipe) {
+                    if (latestDepthIndex == 0 && !awaitingRemovalAfterSwipe && !latestIsYouTubePlaying) {
                         latestOnOpenFullscreen()
                     }
                 }
@@ -2526,7 +3520,7 @@ private fun SwipeableReferenceCard(
                     }
                 }
             ) { change, dragAmount ->
-                if (latestDepthIndex != 0 || awaitingRemovalAfterSwipe) return@detectDragGestures
+                if (latestDepthIndex != 0 || awaitingRemovalAfterSwipe || !latestCanSwipe) return@detectDragGestures
                 change.consume()
                 velocityTracker.addPosition(change.uptimeMillis, change.position)
                 scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -2536,12 +3530,17 @@ private fun SwipeableReferenceCard(
             }
         }
 
-    val quarterTurnSwapped = (rotationDeg.roundToInt() / 90) % 2 != 0
     val isTextCard = card.textCard != null
-    val hasSecondary = !isTextCard && enableDoubleReferenceCards && !card.secondaryFilePath.isNullOrBlank()
+    val isYouTubeCard = card.isYouTubeCard
+    val isFbxCard = card.isFbxModel
+    val hasSecondary = !isTextCard && !isYouTubeCard && !isFbxCard && enableDoubleReferenceCards && !card.secondaryFilePath.isNullOrBlank()
     val effectiveMode = if (hasSecondary) doubleDisplayMode.coerceIn(0, 2) else 0
     val activeSinglePath = if (effectiveMode == 1 && hasSecondary) card.secondaryFilePath!! else card.filePath
-    val singleAspect = if (isTextCard && !showBlackMargin) {
+    val singleAspect = if (isYouTubeCard && !showBlackMargin) {
+        16f / 9f
+    } else if (isFbxCard && !showBlackMargin) {
+        1f
+    } else if (isTextCard && !showBlackMargin) {
         card.textCard!!.aspectRatio.coerceIn(0.4f, 2.2f)
     } else if (!showBlackMargin && effectiveMode != 2) {
         rememberImageAspectRatio(activeSinglePath)
@@ -2569,6 +3568,7 @@ private fun SwipeableReferenceCard(
         val sideButtonsOutside = depthIndex == 0 &&
             !showBlackMargin &&
             effectiveMode != 2 &&
+            !isFbxCard &&
             singleAspect != null &&
             cardW < 268.dp &&
             (outerMaxWidth - cardW) >= 88.dp
@@ -2598,8 +3598,6 @@ private fun SwipeableReferenceCard(
             card = card,
             importedFonts = importedFonts,
             depthIndex = depthIndex,
-            rotationDeg = rotationDeg,
-            mirrorScaleX = mirrorScaleX,
             quarterTurnSwapped = quarterTurnSwapped,
             grayscaleFilter = grayscaleFilter,
             pixelDim = pixelDim,
@@ -2613,7 +3611,7 @@ private fun SwipeableReferenceCard(
             sideButtonsOutside = sideButtonsOutside,
             isPomodoroMode = isPomodoroMode,
             isWinnerCard = isWinnerCard,
-            pomodoroFillFraction = pomodoroFillFraction,
+            intervalSeconds = intervalSeconds,
             isTimerRunning = isTimerRunning,
             hasTimerInterval = hasTimerInterval,
             hasResolvedBounds = hasResolvedBounds,
@@ -2638,61 +3636,123 @@ private fun SwipeableReferenceCard(
                             .clip(RoundedCornerShape(22.dp)),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (state.effectiveMode == 2 && state.hasSecondary) {
+                        if (state.card.isYouTubeCard) {
+                            com.example.ui.components.YouTubeCardPlayer(
+                                videoId = state.card.youtubeVideoId.orEmpty(),
+                                label = state.card.label,
+                                isPlaying = isYouTubePlaying,
+                                isInteractive = state.depthIndex == 0 && !isBeingBlownAway,
+                                onPlayRequest = { onSetYouTubePlaying(true) },
+                                onStopRequest = { onSetYouTubePlaying(false) },
+                                showControlsOverlay = false,
+                                colorFilter = state.grayscaleFilter,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (state.card.isFbxModel) {
+                            FbxModelViewer(
+                                filePath = state.card.filePath,
+                                interactive = state.depthIndex == 0 && isFbxOrbitMode,
+                                showControls = state.depthIndex == 0 && isFbxOrbitMode,
+                                resolutionPx = if (state.depthIndex == 0 && isFbxOrbitMode) 360 else 240,
+                                resetOrbitLabel = bodyStrings.fbxResetOrbitLabel,
+                                wireframeLabel = bodyStrings.fbxWireframeLabel,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (state.effectiveMode == 2 && state.hasSecondary) {
                             Row(modifier = Modifier.fillMaxSize()) {
-                                BoxWithConstraints(
+                                DualSplitHalfArtwork(
+                                    cardId = state.card.id,
+                                    paneKey = "left",
+                                    filePath = state.card.filePath,
+                                    pixelDim = state.pixelDim,
+                                    blurRadius = state.blurRadius,
+                                    contentDescription = bodyStrings.cardsTitle,
+                                    colorFilter = state.grayscaleFilter,
+                                    rotationDegProvider = rotationDegProvider,
+                                    mirrorScaleXProvider = mirrorScaleXProvider,
+                                    quarterTurnSwapped = state.quarterTurnSwapped,
+                                    isInteractive = state.depthIndex == 0 && !isBeingBlownAway,
+                                    showOverlays = state.showOverlays,
+                                    initialZoom = state.card.primaryZoom,
+                                    initialPanFracX = state.card.primaryPanFracX,
+                                    initialPanFracY = state.card.primaryPanFracY,
+                                    initialCropFill = state.card.primaryCropFill,
+                                    onSaveFraming = { z, px, py, cf ->
+                                        onSavePaneFraming(false, z, px, py, cf)
+                                    },
+                                    onTapOpenFullscreen = { latestOnOpenFullscreen() },
+                                    onEditingZoomChange = { dualPaneLeftEditingZoom = it },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .clipToBounds(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val halfW = if (state.quarterTurnSwapped) maxHeight else maxWidth
-                                    val halfH = if (state.quarterTurnSwapped) maxWidth else maxHeight
-                                    ReferenceCardArtwork(
-                                        filePath = state.card.filePath,
-                                        pixelDim = state.pixelDim,
-                                        blurRadius = state.blurRadius,
-                                        contentDescription = bodyStrings.cardsTitle,
-                                        colorFilter = state.grayscaleFilter,
-                                        modifier = Modifier
-                                            .requiredSize(width = halfW, height = halfH)
-                                            .graphicsLayer {
-                                                scaleX = state.mirrorScaleX
-                                                rotationZ = state.rotationDeg
-                                            }
-                                    )
-                                }
+                                )
                                 Box(
                                     modifier = Modifier
                                         .width(1.dp)
                                         .fillMaxHeight()
                                         .background(Color.White.copy(alpha = 0.28f))
                                 )
-                                BoxWithConstraints(
+                                DualSplitHalfArtwork(
+                                    cardId = state.card.id,
+                                    paneKey = "right",
+                                    filePath = state.card.secondaryFilePath!!,
+                                    pixelDim = state.pixelDim,
+                                    blurRadius = state.blurRadius,
+                                    contentDescription = bodyStrings.cardsTitle,
+                                    colorFilter = state.grayscaleFilter,
+                                    rotationDegProvider = rotationDegProvider,
+                                    mirrorScaleXProvider = mirrorScaleXProvider,
+                                    quarterTurnSwapped = state.quarterTurnSwapped,
+                                    isInteractive = state.depthIndex == 0 && !isBeingBlownAway,
+                                    showOverlays = state.showOverlays,
+                                    initialZoom = state.card.secondaryZoom,
+                                    initialPanFracX = state.card.secondaryPanFracX,
+                                    initialPanFracY = state.card.secondaryPanFracY,
+                                    initialCropFill = state.card.secondaryCropFill,
+                                    onSaveFraming = { z, px, py, cf ->
+                                        onSavePaneFraming(true, z, px, py, cf)
+                                    },
+                                    onTapOpenFullscreen = { latestOnOpenFullscreen() },
+                                    onEditingZoomChange = { dualPaneRightEditingZoom = it },
                                     modifier = Modifier
                                         .weight(1f)
                                         .fillMaxHeight()
-                                        .clipToBounds(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    val halfW = if (state.quarterTurnSwapped) maxHeight else maxWidth
-                                    val halfH = if (state.quarterTurnSwapped) maxWidth else maxHeight
-                                    ReferenceCardArtwork(
-                                        filePath = state.card.secondaryFilePath!!,
-                                        pixelDim = state.pixelDim,
-                                        blurRadius = state.blurRadius,
-                                        contentDescription = bodyStrings.cardsTitle,
-                                        colorFilter = state.grayscaleFilter,
-                                        modifier = Modifier
-                                            .requiredSize(width = halfW, height = halfH)
-                                            .graphicsLayer {
-                                                scaleX = state.mirrorScaleX
-                                                rotationZ = state.rotationDeg
-                                            }
-                                    )
-                                }
+                                )
                             }
+                        } else if (state.hasSecondary) {
+                            val showingSecondary = state.effectiveMode == 1
+                            DualSplitHalfArtwork(
+                                cardId = state.card.id,
+                                paneKey = if (showingSecondary) "right" else "left",
+                                filePath = state.activeSinglePath,
+                                pixelDim = state.pixelDim,
+                                blurRadius = state.blurRadius,
+                                contentDescription = bodyStrings.cardsTitle,
+                                colorFilter = state.grayscaleFilter,
+                                rotationDegProvider = rotationDegProvider,
+                                mirrorScaleXProvider = mirrorScaleXProvider,
+                                quarterTurnSwapped = state.quarterTurnSwapped,
+                                isInteractive = state.depthIndex == 0 && !isBeingBlownAway,
+                                showOverlays = state.showOverlays,
+                                initialZoom = if (showingSecondary) state.card.secondaryZoom else state.card.primaryZoom,
+                                initialPanFracX = if (showingSecondary) state.card.secondaryPanFracX else state.card.primaryPanFracX,
+                                initialPanFracY = if (showingSecondary) state.card.secondaryPanFracY else state.card.primaryPanFracY,
+                                initialCropFill = if (showingSecondary) state.card.secondaryCropFill else state.card.primaryCropFill,
+                                onSaveFraming = { z, px, py, cf ->
+                                    onSavePaneFraming(showingSecondary, z, px, py, cf)
+                                },
+                                onTapOpenFullscreen = { latestOnOpenFullscreen() },
+                                onEditingZoomChange = { editing ->
+                                    if (showingSecondary) {
+                                        dualPaneRightEditingZoom = editing
+                                        dualPaneLeftEditingZoom = false
+                                    } else {
+                                        dualPaneLeftEditingZoom = editing
+                                        dualPaneRightEditingZoom = false
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
                         } else if (bodyIsTextCard && !isValidPixelGridCode(state.pixelDim) && state.blurRadius <= 0.5f && state.grayscaleFilter == null) {
                             val targetW = if (state.quarterTurnSwapped) maxHeight else maxWidth
                             val targetH = if (state.quarterTurnSwapped) maxWidth else maxHeight
@@ -2702,8 +3762,8 @@ private fun SwipeableReferenceCard(
                                 modifier = Modifier
                                     .requiredSize(width = targetW, height = targetH)
                                     .graphicsLayer {
-                                        scaleX = state.mirrorScaleX
-                                        rotationZ = state.rotationDeg
+                                        scaleX = mirrorScaleXProvider()
+                                        rotationZ = rotationDegProvider()
                                     }
                             )
                         } else {
@@ -2718,22 +3778,23 @@ private fun SwipeableReferenceCard(
                                 modifier = Modifier
                                     .requiredSize(width = targetW, height = targetH)
                                     .graphicsLayer {
-                                        scaleX = state.mirrorScaleX
-                                        rotationZ = state.rotationDeg
+                                        scaleX = mirrorScaleXProvider()
+                                        rotationZ = rotationDegProvider()
                                     }
                             )
                         }
 
                         if (state.depthIndex == 0 && state.isPomodoroMode && state.hasTimerInterval) {
                             PomodoroLiquidWaveOverlay(
-                                fillFraction = state.pomodoroFillFraction,
+                                intervalSeconds = state.intervalSeconds,
+                                remainingSecondsProvider = remainingSecondsProvider,
                                 isRunning = state.isTimerRunning,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
 
                         if (state.depthIndex == 0) {
-                            if (!state.sideButtonsOutside) {
+                            if (!state.sideButtonsOutside && !state.card.isYouTubeCard) {
                                 Surface(
                                     shape = CircleShape,
                                     color = Color.Black.copy(alpha = if (state.showOverlays) 0.58f else 0.34f),
@@ -2757,7 +3818,7 @@ private fun SwipeableReferenceCard(
                                 }
                             }
 
-                            if (state.showOverlays && state.enableDoubleReferenceCards && !bodyIsTextCard) {
+                            if (state.showOverlays && state.enableDoubleReferenceCards && !bodyIsTextCard && !state.card.isYouTubeCard && !state.card.isFbxModel) {
                                 DoubleCardModePill(
                                     hasSecondary = state.hasSecondary,
                                     doubleDisplayMode = state.effectiveMode,
@@ -2768,9 +3829,39 @@ private fun SwipeableReferenceCard(
                                         .align(Alignment.TopCenter)
                                         .padding(top = 10.dp)
                                 )
+                            } else if (state.showOverlays && state.card.isFbxModel) {
+                                Surface(
+                                    onClick = { latestOnToggleFbxOrbitMode() },
+                                    shape = CircleShape,
+                                    color = if (isFbxOrbitMode) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.62f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .padding(top = 10.dp)
+                                        .testTag("ref_fbx_orbit_toggle_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ViewInAr,
+                                            contentDescription = bodyStrings.fbxOrbitModeOn,
+                                            tint = if (isFbxOrbitMode) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "360°",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isFbxOrbitMode) MaterialTheme.colorScheme.onPrimary else Color.White
+                                        )
+                                    }
+                                }
                             }
 
-                            if (state.showOverlays && !state.sideButtonsOutside) {
+                            if (state.showOverlays && !state.sideButtonsOutside && !state.card.isYouTubeCard) {
                                 Row(
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
@@ -2778,6 +3869,26 @@ private fun SwipeableReferenceCard(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    if (state.card.isFbxModel) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = Color.Black.copy(alpha = 0.58f)
+                                        ) {
+                                            IconButton(
+                                                onClick = { latestOnOpenFullscreen() },
+                                                modifier = Modifier
+                                                    .size(38.dp)
+                                                    .testTag("ref_fbx_fullscreen_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Fullscreen,
+                                                    contentDescription = bodyStrings.cardsFullscreenDesc,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     if (bodyIsTextCard) {
                                         Surface(
                                             shape = CircleShape,
@@ -2855,7 +3966,7 @@ private fun SwipeableReferenceCard(
                             }
 
                             AnimatedVisibility(
-                                visible = state.showTapHint && state.showOverlays,
+                                visible = state.showTapHint && state.showOverlays && !state.card.isYouTubeCard,
                                 enter = fadeIn(tween(220)),
                                 exit = fadeOut(tween(450)),
                                 modifier = Modifier
@@ -2878,7 +3989,7 @@ private fun SwipeableReferenceCard(
                     }
         }
 
-        if (sideButtonsOutside) {
+        if (sideButtonsOutside && !isYouTubeCard) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -3004,6 +4115,7 @@ private fun FullscreenReferenceDialog(
     blurRadius: Float,
     showPixelationToggle: Boolean,
     showBlurToggle: Boolean,
+    hideFilterSavePngButtons: Boolean = false,
     enableDoubleReferenceCards: Boolean,
     doubleDisplayMode: Int,
     onSelectDoubleDisplayMode: (Int) -> Unit,
@@ -3041,15 +4153,61 @@ private fun FullscreenReferenceDialog(
         val currentCard = card ?: return@StudioOverlayPortal
         BackHandler { onDismiss() }
 
-        val hasSecondary = enableDoubleReferenceCards && !currentCard.secondaryFilePath.isNullOrBlank()
+        val isFsYouTube = currentCard.isYouTubeCard
+        val isFsFbx = currentCard.isFbxModel
+        val hasSecondary = !isFsYouTube && !isFsFbx && enableDoubleReferenceCards && !currentCard.secondaryFilePath.isNullOrBlank()
         val effectiveMode = if (hasSecondary) doubleDisplayMode.coerceIn(0, 2) else 0
         val activeSinglePath = if (effectiveMode == 1 && hasSecondary) currentCard.secondaryFilePath!! else currentCard.filePath
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF070709))
-                .onSizeChanged { containerSize = it }
+        val isFsGifCandidate = !isFsYouTube &&
+            !isFsFbx &&
+            currentCard.textCard == null &&
+            !(effectiveMode == 2 && hasSecondary) &&
+            !isValidPixelGridCode(pixelDim) &&
+            blurRadius <= 0.5f &&
+            activeSinglePath.isNotBlank() &&
+            ImageFormatUtils.isAnimatedFile(activeSinglePath)
+
+        var decodedGif by remember(currentCard.id, activeSinglePath, isFsGifCandidate) {
+            mutableStateOf<DecodedGifFrames?>(null)
+        }
+        var gifIsPlaying by remember(currentCard.id, activeSinglePath) { mutableStateOf(true) }
+        var gifFrameIndex by remember(currentCard.id, activeSinglePath) { mutableIntStateOf(0) }
+
+        LaunchedEffect(activeSinglePath, isFsGifCandidate) {
+            if (!isFsGifCandidate) {
+                decodedGif?.recycle()
+                decodedGif = null
+                return@LaunchedEffect
+            }
+            val result = decodeAnimatedGifFrames(activeSinglePath)
+            decodedGif?.recycle()
+            decodedGif = result
+            gifFrameIndex = 0
+        }
+
+        DisposableEffect(decodedGif) {
+            val active = decodedGif
+            onDispose { active?.recycle() }
+        }
+
+        LaunchedEffect(decodedGif, gifIsPlaying) {
+            val gif = decodedGif ?: return@LaunchedEffect
+            if (!gifIsPlaying || gif.count < 2) return@LaunchedEffect
+            while (true) {
+                val safeIdx = GifFrameMath.clampFrameIndex(gifFrameIndex, gif.count)
+                val waitMs = gif.delaysMs.getOrElse(safeIdx) { GifFrameMath.DEFAULT_FRAME_DELAY_MS }
+                    .coerceAtLeast(GifFrameMath.MIN_FRAME_DELAY_MS)
+                    .toLong()
+                kotlinx.coroutines.delay(waitMs)
+                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, 1, gif.count)
+            }
+        }
+
+        val gestureMod = if (isFsYouTube || isFsFbx) {
+            Modifier
+        } else {
+            Modifier
                 .pointerInput(currentCard.id) {
                     detectTapGestures(
                         onDoubleTap = {
@@ -3079,6 +4237,14 @@ private fun FullscreenReferenceDialog(
                         }
                     }
                 }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070709))
+                .onSizeChanged { containerSize = it }
+                .then(gestureMod)
         ) {
             val quarterTurnSwapped = (rotationDeg.roundToInt() / 90) % 2 != 0
             BoxWithConstraints(
@@ -3149,6 +4315,34 @@ private fun FullscreenReferenceDialog(
                             )
                         }
                     }
+                } else if (isFsYouTube) {
+                    var fsYtPlaying by remember(currentCard.id) { mutableStateOf(true) }
+                    com.example.ui.components.YouTubeCardPlayer(
+                        videoId = currentCard.youtubeVideoId.orEmpty(),
+                        label = currentCard.label,
+                        isPlaying = fsYtPlaying,
+                        isInteractive = true,
+                        onPlayRequest = { fsYtPlaying = true },
+                        onStopRequest = { fsYtPlaying = false },
+                        showControlsOverlay = false,
+                        colorFilter = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 12.dp)
+                            .aspectRatio(16f / 9f)
+                    )
+                } else if (isFsFbx) {
+                    FbxModelViewer(
+                        filePath = currentCard.filePath,
+                        interactive = true,
+                        showControls = true,
+                        resolutionPx = 420,
+                        resetOrbitLabel = strings.fbxResetOrbitLabel,
+                        wireframeLabel = strings.fbxWireframeLabel,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 64.dp, bottom = 24.dp, start = 8.dp, end = 8.dp)
+                    )
                 } else if (currentCard.textCard != null && !isValidPixelGridCode(pixelDim) && blurRadius <= 0.5f && grayscaleFilter == null) {
                     val textCard = currentCard.textCard
                     val cardAspect = textCard.aspectRatio.coerceIn(0.4f, 2.2f)
@@ -3172,21 +4366,38 @@ private fun FullscreenReferenceDialog(
                 } else {
                     val targetW = if (quarterTurnSwapped) maxHeight else maxWidth
                     val targetH = if (quarterTurnSwapped) maxWidth else maxHeight
+                    val activeGif = decodedGif?.takeIf { it.count >= 2 }
 
-                    ReferenceCardArtwork(
-                        filePath = activeSinglePath,
-                        pixelDim = pixelDim,
-                        blurRadius = blurRadius,
-                        contentDescription = strings.cardsFullscreenDesc,
-                        colorFilter = grayscaleFilter,
-                        decodeSizePx = 1800,
-                        modifier = Modifier
-                            .requiredSize(width = targetW, height = targetH)
-                            .graphicsLayer {
-                                scaleX = mirrorScaleX
-                                rotationZ = rotationDeg
-                            }
-                    )
+                    if (activeGif != null) {
+                        val safeIdx = GifFrameMath.clampFrameIndex(gifFrameIndex, activeGif.count)
+                        Image(
+                            bitmap = activeGif.imageBitmaps[safeIdx],
+                            contentDescription = strings.cardsFullscreenDesc,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = grayscaleFilter,
+                            modifier = Modifier
+                                .requiredSize(width = targetW, height = targetH)
+                                .graphicsLayer {
+                                    scaleX = mirrorScaleX
+                                    rotationZ = rotationDeg
+                                }
+                        )
+                    } else {
+                        ReferenceCardArtwork(
+                            filePath = activeSinglePath,
+                            pixelDim = pixelDim,
+                            blurRadius = blurRadius,
+                            contentDescription = strings.cardsFullscreenDesc,
+                            colorFilter = grayscaleFilter,
+                            decodeSizePx = 1800,
+                            modifier = Modifier
+                                .requiredSize(width = targetW, height = targetH)
+                                .graphicsLayer {
+                                    scaleX = mirrorScaleX
+                                    rotationZ = rotationDeg
+                                }
+                        )
+                    }
                 }
             }
 
@@ -3204,7 +4415,7 @@ private fun FullscreenReferenceDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (showTimer && sessionState.intervalSeconds > 0) {
+                    if (!isFsYouTube && showTimer && sessionState.intervalSeconds > 0) {
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = Color.Black.copy(alpha = 0.65f),
@@ -3239,7 +4450,7 @@ private fun FullscreenReferenceDialog(
                         Spacer(Modifier.width(1.dp))
                     }
 
-                    if (enableDoubleReferenceCards) {
+                    if (!isFsYouTube && !isFsFbx && enableDoubleReferenceCards) {
                         DoubleCardModePill(
                             hasSecondary = hasSecondary,
                             doubleDisplayMode = effectiveMode,
@@ -3254,7 +4465,10 @@ private fun FullscreenReferenceDialog(
                         color = Color.Black.copy(alpha = 0.65f),
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                     ) {
-                        IconButton(onClick = onDismiss) {
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("ref_fullscreen_close_button")
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
                                 contentDescription = strings.closeBtn,
@@ -3264,8 +4478,38 @@ private fun FullscreenReferenceDialog(
                     }
                 }
 
-                Surface(
+                if (!isFsYouTube && !isFsFbx) {
+                Column(
                     modifier = Modifier.align(Alignment.BottomCenter),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val activeGif = decodedGif?.takeIf { it.count >= 2 }
+                    if (activeGif != null) {
+                        GifScrubberControlBar(
+                            frameCount = activeGif.count,
+                            currentFrameIndex = gifFrameIndex,
+                            isPlaying = gifIsPlaying,
+                            onTogglePlay = { gifIsPlaying = !gifIsPlaying },
+                            onStepPrev = {
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, -1, activeGif.count)
+                            },
+                            onStepNext = {
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, 1, activeGif.count)
+                            },
+                            onSeekFrame = { target ->
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.clampFrameIndex(target, activeGif.count)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                        )
+                    }
+
+                Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color.Black.copy(alpha = 0.72f),
                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
@@ -3336,7 +4580,7 @@ private fun FullscreenReferenceDialog(
                                     }
                                 }
                             }
-                            if (isPix) {
+                            if (isPix && !hideFilterSavePngButtons) {
                                 IconButton(onClick = onExportPixelPng) {
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
@@ -3355,7 +4599,7 @@ private fun FullscreenReferenceDialog(
                                     tint = if (isBlurred) MaterialTheme.colorScheme.primary else Color.White
                                 )
                             }
-                            if (isBlurred) {
+                            if (isBlurred && !hideFilterSavePngButtons) {
                                 IconButton(onClick = onExportBlurPng) {
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
@@ -3384,6 +4628,8 @@ private fun FullscreenReferenceDialog(
                             }
                         }
                     }
+                }
+                }
                 }
             }
         }

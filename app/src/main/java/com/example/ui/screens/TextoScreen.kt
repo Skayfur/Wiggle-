@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileUpload
+import androidx.compose.material.icons.rounded.FontDownload
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Layers
@@ -107,6 +108,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
 import com.example.model.BoardWorkspace
 import com.example.model.ImportedFontItem
 import com.example.model.ReferenceStackWorkspace
@@ -115,7 +117,9 @@ import com.example.model.TextCardItem
 import com.example.model.TextLibraryWorkspace
 import com.example.ui.components.AspectPreservingTextCard
 import com.example.ui.components.CollageSlotPickerDialog
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.StudioOverlayPortal
+import com.example.ui.components.GoogleFontsBrowserDialog
 import com.example.ui.components.StyledTextCardContent
 import com.example.ui.components.TextCardEditorSheet
 import com.example.ui.components.TextCardPngExporter
@@ -143,6 +147,7 @@ fun TextoScreen(
     onSelectLibrary: (String) -> Unit = {},
     onCreateLibrary: (String) -> Unit = {},
     onRenameLibrary: (String, String) -> Unit = { _, _ -> },
+    onDuplicateLibrary: (String) -> Unit = {},
     onDeleteLibrary: (String) -> Unit = {},
     onAddCard: (TextCardItem) -> Unit,
     onUpdateCard: (TextCardItem) -> Unit,
@@ -181,9 +186,32 @@ fun TextoScreen(
     var showCollageFullscreen by remember { mutableStateOf(false) }
     var showSlideshow by remember { mutableStateOf(false) }
     var showLibrarySheet by remember { mutableStateOf(false) }
+    var showGoogleFontsBrowser by rememberSaveable { mutableStateOf(false) }
     var slotPickerTarget by remember { mutableStateOf<Int?>(null) }
     var sharedTextInput by remember { mutableStateOf("") }
     var pendingExportCard by remember { mutableStateOf<TextCardItem?>(null) }
+    var pendingDeleteCardId by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteSlideId by remember { mutableStateOf<String?>(null) }
+
+    pendingDeleteCardId?.let { cardId ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                onDeleteCard(cardId)
+                pendingDeleteCardId = null
+            },
+            onDismiss = { pendingDeleteCardId = null }
+        )
+    }
+
+    pendingDeleteSlideId?.let { slideId ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                onDeleteSlide(slideId)
+                pendingDeleteSlideId = null
+            },
+            onDismiss = { pendingDeleteSlideId = null }
+        )
+    }
 
     val fontPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -236,6 +264,15 @@ fun TextoScreen(
 
     val collageCards = remember(cards, collageCardIds) {
         collageCardIds.mapNotNull { id -> cards.firstOrNull { it.id == id } }.take(4)
+    }
+
+    if (showGoogleFontsBrowser) {
+        GoogleFontsBrowserDialog(
+            importedFonts = importedFonts,
+            onDownloadFamily = onImportGoogleFont,
+            onFontReady = {},
+            onDismiss = { showGoogleFontsBrowser = false }
+        )
     }
 
     if (showCreateEditor) {
@@ -346,6 +383,7 @@ fun TextoScreen(
             onSelectLibrary = onSelectLibrary,
             onCreateLibrary = onCreateLibrary,
             onRenameLibrary = onRenameLibrary,
+            onDuplicateLibrary = onDuplicateLibrary,
             onDeleteLibrary = onDeleteLibrary,
             onSendToCards = { onImportTextCardsToReferenceStack(activeLibrary.cards) },
             onSendToBoard = { onImportTextCardsToBoard(activeLibrary.cards) },
@@ -418,9 +456,9 @@ fun TextoScreen(
                     )
                     Text(
                         text = if (viewMode == TextoViewMode.PRESENTATION) {
-                            "${activeLibrary.name} · ${presentationSlides.size}"
+                            "${activeLibrary.localizedName(strings)} · ${presentationSlides.size}"
                         } else {
-                            "${activeLibrary.name} · ${cards.size}"
+                            "${activeLibrary.localizedName(strings)} · ${cards.size}"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -430,14 +468,14 @@ fun TextoScreen(
                 }
 
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (libraries.isNotEmpty()) {
                         FilledTonalIconButton(
                             onClick = { showLibrarySheet = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .testTag("text_library_button")
                         ) {
                             Icon(
@@ -448,11 +486,24 @@ fun TextoScreen(
                         }
                     }
 
+                    FilledTonalIconButton(
+                        onClick = { showGoogleFontsBrowser = true },
+                        modifier = Modifier
+                            .size(42.dp)
+                            .testTag("texto_google_fonts_button")
+                    ) {
+                        Icon(
+                            Icons.Rounded.FontDownload,
+                            contentDescription = strings.googleFontsTitle,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     if (viewMode == TextoViewMode.PRESENTATION && presentationSlides.isNotEmpty()) {
                         FilledTonalIconButton(
                             onClick = { showSlideshow = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .testTag("start_slideshow_button")
                         ) {
                             Icon(
@@ -467,7 +518,7 @@ fun TextoScreen(
                                 fontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "application/x-font-ttf", "application/x-font-otf", "*/*"))
                             },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(42.dp)
                                 .testTag("import_font_button")
                         ) {
                             Icon(
@@ -487,7 +538,7 @@ fun TextoScreen(
                             }
                         },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(42.dp)
                             .testTag("add_text_card_button")
                     ) {
                         Icon(
@@ -613,7 +664,7 @@ fun TextoScreen(
                                 onMoveDown = { onMoveSlide(slide.id, 1) },
                                 onDuplicate = { onDuplicateSlide(slide.id) },
                                 onExportPng = { triggerExportPng(slide.copy(aspectRatio = 16f / 9f)) },
-                                onDelete = { onDeleteSlide(slide.id) }
+                                onDelete = { pendingDeleteSlideId = slide.id }
                             )
                         }
                     }
@@ -842,7 +893,7 @@ fun TextoScreen(
                                     onEdit = { editingTarget = card },
                                     onExportPng = { triggerExportPng(card) },
                                     onDuplicate = { onDuplicateCard(card.id) },
-                                    onDelete = { onDeleteCard(card.id) },
+                                    onDelete = { pendingDeleteCardId = card.id },
                                     onToggleCollage = { onToggleCardInCollage(card.id) }
                                 )
                             }

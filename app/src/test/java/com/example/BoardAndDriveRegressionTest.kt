@@ -1,14 +1,22 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppLanguage
@@ -20,6 +28,8 @@ import com.example.data.stringsForLanguage
 import com.example.model.BoardGroupFrame
 import com.example.model.BoardImageItem
 import com.example.model.BoardWorkspace
+import com.example.model.advanceBoardRotationDeg
+import com.example.model.computeBoardItemCenterLocalPx
 import com.example.ui.screens.PureRefBoardScreen
 import com.example.ui.viewmodel.BoardViewportState
 import kotlinx.coroutines.flow.first
@@ -269,6 +279,8 @@ class BoardAndDriveRegressionTest {
             up(0)
         }
         composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
         val groupXBeforeGroupPinch = boardState.groups.first().x
         val itemXBeforeGroupPinch = boardState.items.first().x
         val rollbacksBeforeGroupPinch = cancelRollbackCount
@@ -434,8 +446,10 @@ class BoardAndDriveRegressionTest {
             val actualGroupW = (gBounds.right - gBounds.left).value
             val actualItemW = (iBounds.right - iBounds.left).value
 
-            assertEquals("Group width drifted at zoom=$targetZoom", groupW * targetZoom, actualGroupW, 4f)
-            assertEquals("Item width drifted at zoom=$targetZoom", itemW * targetZoom, actualItemW, 3f)
+            assertEquals("Group X drifted at zoom=$targetZoom", 20f * targetZoom, gBounds.left.value, 3f)
+            assertEquals("Group Y drifted at zoom=$targetZoom", 30f * targetZoom, gBounds.top.value, 3f)
+            assertEquals("Group layout width clamped at zoom=$targetZoom", groupW, actualGroupW, 4f)
+            assertEquals("Item layout width clamped at zoom=$targetZoom", itemW, actualItemW, 3f)
             assertEquals("Relative X shifted at zoom=$targetZoom", relOffsetX * targetZoom, actualDx, 3f)
             assertEquals("Relative Y shifted at zoom=$targetZoom", relOffsetY * targetZoom, actualDy, 3f)
         }
@@ -481,5 +495,515 @@ class BoardAndDriveRegressionTest {
         val endPage = PinterestUrlValidator.parseBoardFeedResourceJson("""{"resource_response":{"bookmark":"-end-","data":[]}}""")
         assertTrue(endPage.imageUrls.isEmpty())
         assertNull(endPage.nextBookmark)
+    }
+
+    @Test
+    fun boardRepository_cropAndCompress_updatesItemBoundsAndCreatesCompressedJpg() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = BoardRepository(context)
+        repo.loadIfNeeded()
+
+        val srcFile = java.io.File(context.cacheDir, "test_board_compress_src.png")
+        val bmp = android.graphics.Bitmap.createBitmap(800, 600, android.graphics.Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.RED)
+        srcFile.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        repo.createBoard("CropTest")
+        val boardId = repo.activeBoardId.first()
+        val sampleUri = android.net.Uri.fromFile(srcFile)
+        repo.importImages(listOf(sampleUri), centerX = 100f, centerY = 100f)
+        val item = repo.boards.first().first { it.id == boardId }.items.first()
+
+        repo.setItemRotationInMemory(item.id, 37.5f)
+        repo.setItemAspectRatioInMemory(item.id, 1.75f)
+        repo.setItemCrop(item.id, 0.1f, 0.2f, 0.8f, 0.9f, nextAspectRatio = 1.25f)
+
+        val updated = repo.boards.first().first { it.id == boardId }.items.first { it.id == item.id }
+        assertEquals(37.5f, updated.rotationDeg, 0.01f)
+        assertEquals(0.1f, updated.cropLeft, 0.01f)
+        assertEquals(0.2f, updated.cropTop, 0.01f)
+        assertEquals(0.8f, updated.cropRight, 0.01f)
+        assertEquals(0.9f, updated.cropBottom, 0.01f)
+        assertEquals(1.25f, updated.aspectRatio, 0.01f)
+        assertTrue(updated.hasCrop)
+
+        val compressedResult = repo.compressItemImageFile(item.id, qualityPercent = 65, maxDimensionPx = 400)
+        assertTrue(compressedResult.isSuccess)
+        val afterCompressed = repo.boards.first().first { it.id == boardId }.items.first { it.id == item.id }
+        assertTrue(afterCompressed.filePath.endsWith(".jpg"))
+        assertTrue(java.io.File(afterCompressed.filePath).exists())
+        srcFile.delete()
+    }
+
+    @Test
+    fun referenceCardsAndOrganizerRepositories_persistDualViewModeAndTagGroups() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val cardsRepo = com.example.data.ReferenceCardsRepository(context)
+        cardsRepo.loadIfNeeded()
+        val stack = cardsRepo.stacks.first().first()
+        val srcFile = java.io.File(context.cacheDir, "dual_card_src.png")
+        val bmp = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+        srcFile.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        cardsRepo.importImages(listOf(android.net.Uri.fromFile(srcFile)))
+        val cardId = cardsRepo.stacks.first().first { it.id == stack.id }.cards.first().id
+
+        cardsRepo.setCardDualViewMode(cardId, 1)
+        assertEquals(1, cardsRepo.stacks.first().first { it.id == stack.id }.cards.first { it.id == cardId }.dualViewMode)
+        cardsRepo.setCardDualViewMode(cardId, 2)
+        assertEquals(2, cardsRepo.stacks.first().first { it.id == stack.id }.cards.first { it.id == cardId }.dualViewMode)
+        srcFile.delete()
+
+        val orgRepo = com.example.data.ImageOrganizerRepository(context)
+        orgRepo.loadIfNeeded()
+        orgRepo.createTag("Volumen", groupName = "Luz")
+        assertEquals("Luz", orgRepo.tags.first().first { it.name == "Volumen" }.groupName)
+        orgRepo.renameTagGroup("Luz", "Valores")
+        assertEquals("Valores", orgRepo.tags.first().first { it.name == "Volumen" }.groupName)
+        orgRepo.setTagGroup("Volumen", "Forma")
+        assertEquals("Forma", orgRepo.tags.first().first { it.name == "Volumen" }.groupName)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun pureRefBoardScreen_freeTransformDialog_opensAndTriggersCropAndCompressCallbacks() {
+        val img = BoardImageItem(
+            id = "img_t",
+            filePath = "/tmp/nonexistent_ok.jpg",
+            x = 120f,
+            y = 140f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        var board by mutableStateOf(
+            BoardWorkspace(
+                id = "b_t",
+                name = "Board Transform",
+                updatedAtMillis = 1L,
+                items = listOf(img),
+                notes = emptyList(),
+                groups = emptyList()
+            )
+        )
+        var cropApplied = false
+        var compressTriggered = false
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                PureRefBoardScreen(
+                    boards = listOf(board),
+                    activeBoard = board,
+                    isFullscreen = false,
+                    canUndo = false,
+                    canRedo = false,
+                    onToggleFullscreen = {},
+                    onUndo = {},
+                    onRedo = {},
+                    onRecordDragSnapshot = {},
+                    onCancelDragSnapshot = {},
+                    onSelectBoard = {},
+                    onCreateBoard = {},
+                    onRenameBoard = { _, _ -> },
+                    onDeleteBoard = {},
+                    onImportUris = { _, _, _, _ -> },
+                    onSetItemPosition = { _, _, _ -> },
+                    onMoveSelectionBy = { _, _, _ -> },
+                    onMoveGroupBy = { _, _, _ -> },
+                    onResizeItemBy = { _, _ -> },
+                    onSetItemRotation = { id, deg, _ ->
+                        board = board.copy(items = board.items.map { if (it.id == id) it.copy(rotationDeg = deg) else it })
+                    },
+                    onSetItemAspectRatio = { id, ratio, _ ->
+                        board = board.copy(items = board.items.map { if (it.id == id) it.copy(aspectRatio = ratio) else it })
+                    },
+                    onSetItemCrop = { _, _, _, _, _, _ -> cropApplied = true },
+                    onCompressItemImage = { _, _, _ -> compressTriggered = true },
+                    onSetNotePosition = { _, _, _ -> },
+                    onResizeNoteBy = { _, _ -> },
+                    onPersistBoard = {},
+                    onBringItemToFront = {},
+                    onToggleMirror = {},
+                    onRotateItem = {},
+                    onToggleGrayscale = {},
+                    onToggleLock = {},
+                    onToggleLockAll = {},
+                    onDeleteItem = {},
+                    onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                    onBringNoteToFront = {},
+                    onToggleNoteLock = {},
+                    onDeleteNote = {},
+                    onGroupSelection = { _, _, _ -> },
+                    onUpdateGroup = { _, _, _, _ -> },
+                    onToggleGroupLock = {},
+                    onUngroup = {},
+                    onArrangeGrid = {},
+                    onSaveViewport = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Tap item to select it and reveal bottom inspector toolbar
+        composeTestRule.onNodeWithTag("board_item_img_t").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("board_free_transform_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_free_transform_dialog").assertExists()
+
+        // Rotate tab and stretch aspect slider must be removed (moved rotation to on-canvas handle)
+        composeTestRule.onNodeWithTag("board_transform_tab_rotate").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("board_stretch_aspect_slider").assertDoesNotExist()
+
+        // Apply crop on default Crop tab
+        composeTestRule.onNodeWithTag("board_transform_tab_crop").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_apply_crop_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(cropApplied)
+
+        // Switch to Compress tab and trigger compress
+        composeTestRule.onNodeWithTag("board_transform_tab_compress").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_compress_file_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        assertTrue(compressTriggered)
+
+        // Close dialog and verify on-canvas rotate handle rotates item continuously when dragged
+        composeTestRule.onNodeWithTag("board_free_transform_close").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_rotate_handle_img_t").assertExists()
+        composeTestRule.onNodeWithTag("board_rotate_handle_img_t").performTouchInput {
+            down(0, center)
+            advanceEventTime(60L)
+            moveBy(0, Offset(-45f, 80f))
+            advanceEventTime(60L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        assertTrue(
+            "Expected continuous non-90° rotation change (actual=${board.items.first().rotationDeg})",
+            kotlin.math.abs(board.items.first().rotationDeg) > 1f
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun referenceStackScreen_dualPaneSaveScalePersistsAndKeepsCardSwipeEnabled() {
+        val c1 = com.example.model.ReferenceCard(
+            id = "ref_1",
+            filePath = "/tmp/nonexistent_p1.jpg",
+            label = "First",
+            createdAtMillis = 10L,
+            secondaryFilePath = "/tmp/nonexistent_p2.jpg",
+            dualViewMode = 2,
+            primaryZoom = 2.0f,
+            primaryPanFracX = 0.1f,
+            primaryPanFracY = -0.1f
+        )
+        val c2 = com.example.model.ReferenceCard(
+            id = "ref_2",
+            filePath = "/tmp/nonexistent_p3.jpg",
+            label = "Second",
+            createdAtMillis = 20L
+        )
+        var cards by mutableStateOf(listOf(c1, c2))
+        var savedFramingCall: Tuple5ForTest? = null
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                com.example.ui.screens.ReferenceStackScreen(
+                    cards = cards,
+                    stacks = listOf(
+                        com.example.model.ReferenceStackWorkspace(
+                            id = "s1",
+                            name = "Stack 1",
+                            updatedAtMillis = 1L,
+                            cards = cards
+                        )
+                    ),
+                    activeStack = com.example.model.ReferenceStackWorkspace(
+                        id = "s1",
+                        name = "Stack 1",
+                        updatedAtMillis = 1L,
+                        cards = cards
+                    ),
+                    sessionState = com.example.ui.viewmodel.ReferenceSessionState(intervalSeconds = 0),
+                    showPixelationToggle = false,
+                    onImportUris = {},
+                    onSavePaneFraming = { cardId, isSec, z, px, py, cf ->
+                        savedFramingCall = Tuple5ForTest(cardId, isSec, z, px, py, cf)
+                        cards = cards.map {
+                            if (it.id == cardId && !isSec) {
+                                it.copy(primaryZoom = z, primaryPanFracX = px, primaryPanFracY = py, primaryCropFill = cf)
+                            } else it
+                        }
+                    },
+                    onNextCard = {
+                        cards = cards.drop(1) + cards.first()
+                    },
+                    onPreviousCard = {},
+                    onShuffleCards = {},
+                    onDeleteCard = {},
+                    onSelectInterval = {},
+                    onToggleRunning = {},
+                    onToggleGrayscale = {},
+                    onToggleMirror = {},
+                    onRotateRight = {},
+                    onCyclePixelMode = {},
+                    onSelectStack = {},
+                    onCreateStack = {},
+                    onRenameStack = { _, _ -> },
+                    onDeleteStack = {}
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Left pane renders saved 2.0x zoom; entering edit mode shows Save button & saving persists and re-enables swipe
+        composeTestRule.onNodeWithTag("ref_dual_edit_zoom_left").assertExists().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("ref_dual_save_zoom_left").assertExists().performClick()
+        composeTestRule.waitForIdle()
+        assertEquals("ref_1", savedFramingCall?.cardId)
+        assertEquals(2.0f, savedFramingCall?.zoom ?: 0f, 0.01f)
+    }
+
+    @Test
+    fun boardRotationHelpers_wrapCleanlyAcross180BoundaryAndComputeLocalCenter() {
+        val center = computeBoardItemCenterLocalPx(
+            itemX = 100f,
+            itemY = 50f,
+            itemWidthDp = 200f,
+            itemAspectRatio = 2f, // heightDp = 100f
+            zoom = 1.5f,
+            panXPx = 30f,
+            panYPx = -20f,
+            densityPx = 2f
+        )
+        // centerX = (100 + 100) * 3 + 30 = 630; centerY = (50 + 50) * 3 - 20 = 280
+        assertEquals(630f, center.x, 0.01f)
+        assertEquals(280f, center.y, 0.01f)
+
+        val (cwCross, p1) = advanceBoardRotationDeg(prevPointerDeg = 172f, curPointerDeg = -170f, currentAccumDeg = 10f)
+        // Step across +172 -> -170 is +18 degrees clockwise -> 28 deg
+        assertEquals(28f, cwCross, 0.01f)
+        assertEquals(-170f, p1, 0.01f)
+
+        val (ccwCross, p2) = advanceBoardRotationDeg(prevPointerDeg = -175f, curPointerDeg = 175f, currentAccumDeg = 5f)
+        // Step across -175 -> +175 is -10 degrees counter-clockwise -> 355 deg
+        assertEquals(355f, ccwCross, 0.01f)
+        assertEquals(175f, p2, 0.01f)
+    }
+
+    @Test
+    @Config(qualifiers = "w600dp-h400dp")
+    fun pureRefBoardScreen_offsetContainerCornerRotate_pivotsSmoothlyAroundItemCenter() {
+        val img = BoardImageItem(
+            id = "img_off",
+            filePath = "/tmp/nonexistent_off.jpg",
+            x = 100f,
+            y = 60f,
+            widthDp = 180f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        var board by mutableStateOf(
+            BoardWorkspace(
+                id = "b_off",
+                name = "Inset Board",
+                updatedAtMillis = 1L,
+                items = listOf(img),
+                notes = emptyList(),
+                groups = emptyList()
+            )
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                // Simulate WiggleStudioSideRail + Status/Toolbar insets shifting the board away from window (0,0)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(start = 78.dp, top = 48.dp)
+                ) {
+                    PureRefBoardScreen(
+                        boards = listOf(board),
+                        activeBoard = board,
+                        isFullscreen = false,
+                        canUndo = false,
+                        canRedo = false,
+                        onToggleFullscreen = {},
+                        onUndo = {},
+                        onRedo = {},
+                        onRecordDragSnapshot = {},
+                        onCancelDragSnapshot = {},
+                        onSelectBoard = {},
+                        onCreateBoard = {},
+                        onRenameBoard = { _, _ -> },
+                        onDeleteBoard = {},
+                        onImportUris = { _, _, _, _ -> },
+                        onSetItemPosition = { _, _, _ -> },
+                        onMoveSelectionBy = { _, _, _ -> },
+                        onMoveGroupBy = { _, _, _ -> },
+                        onResizeItemBy = { _, _ -> },
+                        onSetItemRotation = { id, deg, _ ->
+                            board = board.copy(items = board.items.map { if (it.id == id) it.copy(rotationDeg = deg) else it })
+                        },
+                        onSetNotePosition = { _, _, _ -> },
+                        onResizeNoteBy = { _, _ -> },
+                        onPersistBoard = {},
+                        onBringItemToFront = {},
+                        onToggleMirror = {},
+                        onRotateItem = {},
+                        onToggleGrayscale = {},
+                        onToggleLock = {},
+                        onToggleLockAll = {},
+                        onDeleteItem = {},
+                        onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                        onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                        onBringNoteToFront = {},
+                        onToggleNoteLock = {},
+                        onDeleteNote = {},
+                        onGroupSelection = { _, _, _ -> },
+                        onUpdateGroup = { _, _, _, _ -> },
+                        onToggleGroupLock = {},
+                        onUngroup = {},
+                        onArrangeGrid = {},
+                        onSaveViewport = { _, _, _, _ -> }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_item_img_off").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+
+        // Drag the top-right handle downward along the tangent (~45 degrees clockwise around true card center)
+        composeTestRule.onNodeWithTag("board_rotate_handle_img_off").performTouchInput {
+            down(0, center)
+            advanceEventTime(40L)
+            moveBy(0, Offset(24f, 60f))
+            advanceEventTime(40L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        val finalDeg = board.items.first().rotationDeg
+        // Clockwise downward pull from TopRight (~-45 deg relative to center) should yield +10..+65 degrees, NOT erratic >100° or inverted spin
+        assertTrue(
+            "Expected controlled clockwise rotation in [8f..75f] under inset chrome, was $finalDeg",
+            finalDeg in 8f..75f
+        )
+    }
+
+    private data class Tuple5ForTest(
+        val cardId: String,
+        val isSecondary: Boolean,
+        val zoom: Float,
+        val panX: Float,
+        val panY: Float,
+        val cropFill: Boolean
+    )
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun pureRefBoardScreen_ultraStrictCulling_unmountsOffscreenItemsAndKeepsOnscreenMounted() {
+        val onscreen = BoardImageItem(
+            id = "onscreen",
+            filePath = "/tmp/nonexistent_on.jpg",
+            x = 40f,
+            y = 40f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val offscreen = BoardImageItem(
+            id = "offscreen",
+            filePath = "/tmp/nonexistent_off.jpg",
+            x = 5000f,
+            y = 5000f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 2
+        )
+        val board = BoardWorkspace(
+            id = "b_cull",
+            name = "Cull Board",
+            updatedAtMillis = 1L,
+            items = listOf(onscreen, offscreen),
+            notes = emptyList(),
+            groups = emptyList()
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                PureRefBoardScreen(
+                    boards = listOf(board),
+                    activeBoard = board,
+                    isFullscreen = false,
+                    canUndo = false,
+                    canRedo = false,
+                    onToggleFullscreen = {},
+                    onUndo = {},
+                    onRedo = {},
+                    onRecordDragSnapshot = {},
+                    onCancelDragSnapshot = {},
+                    onSelectBoard = {},
+                    onCreateBoard = {},
+                    onRenameBoard = { _, _ -> },
+                    onDeleteBoard = {},
+                    onImportUris = { _, _, _, _ -> },
+                    onSetItemPosition = { _, _, _ -> },
+                    onMoveSelectionBy = { _, _, _ -> },
+                    onMoveGroupBy = { _, _, _ -> },
+                    onResizeItemBy = { _, _ -> },
+                    onSetNotePosition = { _, _, _ -> },
+                    onResizeNoteBy = { _, _ -> },
+                    onPersistBoard = {},
+                    onBringItemToFront = {},
+                    onToggleMirror = {},
+                    onRotateItem = {},
+                    onToggleGrayscale = {},
+                    onToggleLock = {},
+                    onToggleLockAll = {},
+                    onDeleteItem = {},
+                    onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                    onBringNoteToFront = {},
+                    onToggleNoteLock = {},
+                    onDeleteNote = {},
+                    onGroupSelection = { _, _, _ -> },
+                    onUpdateGroup = { _, _, _, _ -> },
+                    onToggleGroupLock = {},
+                    onUngroup = {},
+                    onArrangeGrid = {},
+                    ultraPerformanceMode = true,
+                    perfStrictViewportCulling = true,
+                    perfDistantCompressionLevel = 2,
+                    perfDisableCanvasEffects = true,
+                    onSaveViewport = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_item_onscreen").assertExists()
+        composeTestRule.onNodeWithTag("board_item_offscreen").assertDoesNotExist()
     }
 }

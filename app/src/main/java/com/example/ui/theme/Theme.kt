@@ -232,23 +232,25 @@ val WiggleShapes = Shapes(
 
 @Composable
 fun WiggleTheme(
-    themeMode: AppThemeMode = AppThemeMode.OBSIDIAN,
+    themeMode: AppThemeMode = AppThemeMode.ADAPTIVE_CARD_AUTO,
     primaryFontFamily: FontFamily = PlusJakartaFamily,
     secondaryFontFamily: FontFamily = PlusJakartaFamily,
     adaptivePalette: AdaptiveCardPalette? = null,
     savedAdaptivePalette: SavedAdaptivePaletteData? = null,
+    systemInDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
     val savedPalette = remember(savedAdaptivePalette) {
         savedAdaptivePalette?.toAdaptiveCardPalette()
     }
-    val colorScheme = remember(themeMode, adaptivePalette, savedPalette) {
+    val colorScheme = remember(themeMode, adaptivePalette, savedPalette, systemInDarkTheme) {
         when (themeMode) {
             AppThemeMode.OBSIDIAN -> WiggleDarkScheme
             AppThemeMode.AMOLED -> WiggleAmoledScheme
             AppThemeMode.DARK_GRAY -> WiggleDarkGrayScheme
             AppThemeMode.SLATE -> WiggleSlateScheme
             AppThemeMode.PAPER -> WiggleLightScheme
+            AppThemeMode.ADAPTIVE_CARD_AUTO -> buildAdaptiveScheme(adaptivePalette, lightFallback = !systemInDarkTheme)
             AppThemeMode.ADAPTIVE_CARD -> buildAdaptiveScheme(adaptivePalette, lightFallback = false)
             AppThemeMode.ADAPTIVE_CARD_LIGHT -> buildAdaptiveScheme(adaptivePalette, lightFallback = true)
             AppThemeMode.SAVED_ADAPTIVE -> buildAdaptiveScheme(savedPalette ?: adaptivePalette, lightFallback = savedPalette?.isLight ?: false)

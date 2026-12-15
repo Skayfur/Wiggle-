@@ -3,24 +3,33 @@ package com.example.ui.viewmodel
 import android.content.Context
 import android.net.Uri
 import android.util.Log
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.audio.StudioSoundCue
 import com.example.audio.StudioSoundEngine
+import com.example.data.AppUpdateCheckResult
+import com.example.data.AppUpdateChecker
 import com.example.data.ArtSpinDataSource
 import com.example.data.BoardRepository
 import com.example.data.ColorPalettesRepository
+import com.example.data.FileMetaCache
 import com.example.data.ImageOrganizerRepository
 import com.example.data.PinterestBoardImporter
 import com.example.data.PinterestFailureReason
 import com.example.data.PinterestImportException
+import com.example.data.PinterestImportPhase
+import com.example.data.PinterestImportProgress
+import com.example.data.PinterestUrlValidator
 import com.example.data.ReferenceCardsRepository
 import com.example.data.SketchbookRepository
 import com.example.data.TextCardsRepository
 import com.example.data.WheelLocksSnapshot
 import com.example.data.WheelLocksStore
+import com.example.model.YouTubeUrlParser
 import com.example.model.ArtistWheel
 import com.example.model.BoardWorkspace
+import com.example.model.CharacterRefLibrary
 import com.example.model.ColorPaletteLibrary
 import com.example.model.ImportedFontItem
 import com.example.model.OrganizedImageItem
@@ -40,13 +49,20 @@ import com.example.model.UiState
 import com.example.model.WheelCategory
 import com.example.model.WheelPalette
 import com.example.model.toHexRgb
+import com.example.ui.components.ColorSphereState
 import com.example.ui.components.TextCardPngExporter
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.URL
 import java.util.UUID
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -63,6 +79,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+@Immutable
 data class TimerUiState(
     val isVisible: Boolean = false,
     val promptWord: String = "",
@@ -75,6 +92,7 @@ data class TimerUiState(
     val isSaving: Boolean = false
 )
 
+@Immutable
 data class ReferenceSessionState(
     val intervalSeconds: Int = 120, // 0 means Libre (no auto-advance)
     val remainingSeconds: Int = 120,
@@ -89,16 +107,18 @@ data class ReferenceSessionState(
     val completedInSession: Int = 0
 )
 
+@Immutable
 data class BoardViewportState(
     val panX: Float = 0f,
     val panY: Float = 0f,
     val zoom: Float = 1f
 )
 
+@Immutable
 data class SketchbookViewState(
     val openedBookId: String? = null,
     val isGridView: Boolean = false,
-    val shelfIsGridView: Boolean = false,
+    val shelfIsGridView: Boolean = true,
     val spreadIndexByBook: Map<String, Int> = emptyMap(),
     val zoomBookId: String? = null,
     val zoomSlotIdx: Int = -1,
@@ -315,6 +335,13 @@ class ArtSpinViewModel(
             initialValue = emptyList()
         )
 
+    val characterRefLibraries: StateFlow<List<CharacterRefLibrary>> = imageOrganizerRepository.characterLibraries
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
     private val _selectedWheelId = MutableStateFlow<String?>(null)
     val selectedWheelId: StateFlow<String?> = _selectedWheelId.asStateFlow()
 
@@ -336,6 +363,18 @@ class ArtSpinViewModel(
     private val _refSessionState = MutableStateFlow(ReferenceSessionState())
     val refSessionState: StateFlow<ReferenceSessionState> = _refSessionState.asStateFlow()
 
+    private val _colorPickerMode = MutableStateFlow(0) // 0 = Wheel, 1 = 3D Sphere
+    val colorPickerMode: StateFlow<Int> = _colorPickerMode.asStateFlow()
+
+    private val _colorSphereState = MutableStateFlow(ColorSphereState())
+    val colorSphereState: StateFlow<ColorSphereState> = _colorSphereState.asStateFlow()
+
+    private val _isCheckingUpdate = MutableStateFlow(false)
+    val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
+
+    private val _updateCheckResult = MutableStateFlow<AppUpdateCheckResult?>(null)
+    val updateCheckResult: StateFlow<AppUpdateCheckResult?> = _updateCheckResult.asStateFlow()
+
     private val _events = MutableSharedFlow<String>()
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -343,17 +382,41 @@ class ArtSpinViewModel(
     private var refTimerJob: Job? = null
     private var hasAttemptedSeed = false
 
+    fun setColorPickerMode(mode: Int) {
+        _colorPickerMode.value = mode.coerceIn(0, 1)
+    }
+
+    fun updateColorSphereState(state: ColorSphereState) {
+        _colorSphereState.value = state
+    }
+
+    fun checkForAppUpdates(currentVersionName: String) {
+        if (_isCheckingUpdate.value) return
+        viewModelScope.launch {
+            _isCheckingUpdate.value = true
+            try {
+                _updateCheckResult.value = AppUpdateChecker.checkLatestRelease(currentVersionName)
+            } finally {
+                _isCheckingUpdate.value = false
+            }
+        }
+    }
+
     init {
         viewModelScope.launch {
-            referenceRepository.loadIfNeeded()
-            boardRepository.loadIfNeeded()
-            textCardsRepository.loadIfNeeded()
-            colorPalettesRepository.loadIfNeeded()
-            sketchbookRepository.loadIfNeeded()
-            imageOrganizerRepository.loadIfNeeded()
-            val snapshot = wheelLocksStore.load()
-            _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
-            _autoLockAfterSpin.value = snapshot.autoLockAfterSpin
+            coroutineScope {
+                launch(Dispatchers.IO) { referenceRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { boardRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { textCardsRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { colorPalettesRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { sketchbookRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { imageOrganizerRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) {
+                    val snapshot = wheelLocksStore.load()
+                    _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
+                    _autoLockAfterSpin.value = snapshot.autoLockAfterSpin
+                }
+            }
         }
         viewModelScope.launch {
             wheelsState.collect { state ->
@@ -559,6 +622,26 @@ class ArtSpinViewModel(
             repository.updateWheel(wheelId, title, category, words, wordColors, palette)
                 .onSuccess { emitMessage("Mazo actualizado.") }
                 .onFailure { emitMessage(it.localizedMessage ?: "No se pudo actualizar el mazo.") }
+        }
+    }
+
+    fun duplicateWheel(wheel: ArtistWheel) {
+        viewModelScope.launch {
+            val copyTitle = "${wheel.title} (2)".take(40)
+            val copyColors = wheel.words.indices.map { idx -> wheel.hexForIndex(idx) }
+            repository.createWheel(
+                title = copyTitle,
+                category = wheel.categoryEnum,
+                words = wheel.words,
+                wordColors = copyColors,
+                palette = wheel.paletteEnum
+            ).onSuccess { newId ->
+                _selectedWheelId.value = newId
+                _lastWinningWord.value = null
+                emitMessage("Mazo \"$copyTitle\" duplicado.")
+            }.onFailure {
+                emitMessage(it.localizedMessage ?: "No se pudo duplicar el mazo.")
+            }
         }
     }
 
@@ -768,6 +851,73 @@ class ArtSpinViewModel(
         }
     }
 
+    fun addReferenceYouTubeCard(videoId: String, title: String? = null) {
+        val safeId = YouTubeUrlParser.extractVideoId(videoId)
+            ?: videoId.trim().takeIf { YOUTUBE_ID_REGEX.matches(it) }
+            ?: run {
+                emitMessage("Enlace de YouTube no válido.")
+                return
+            }
+        viewModelScope.launch {
+            val cleanedTitle = title?.trim()?.take(120)?.takeIf { it.isNotEmpty() }
+                ?: fetchYouTubeOEmbedTitle(safeId)
+                ?: "YouTube · $safeId"
+            referenceRepository.addYouTubeCard(safeId, cleanedTitle)
+                .onFailure { emitMessage("No se pudo agregar el video de YouTube.") }
+        }
+    }
+
+    private suspend fun fetchYouTubeOEmbedTitle(safeVideoId: String): String? =
+        withContext(Dispatchers.IO) {
+            if (!YOUTUBE_ID_REGEX.matches(safeVideoId)) return@withContext null
+            runCatching {
+                val url = URL("https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=$safeVideoId&format=json")
+                if (!"https".equals(url.protocol, ignoreCase = true) ||
+                    !url.host.equals("www.youtube.com", ignoreCase = true)
+                ) {
+                    return@runCatching null
+                }
+                val addrs = InetAddress.getAllByName(url.host)
+                if (addrs.isEmpty() || addrs.any { !PinterestUrlValidator.isSafePublicAddress(it) }) {
+                    return@runCatching null
+                }
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    instanceFollowRedirects = false
+                    connectTimeout = 4_000
+                    readTimeout = 4_000
+                    requestMethod = "GET"
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "Wiggle-Android-App")
+                }
+                try {
+                    if (conn.responseCode !in 200..299) return@runCatching null
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(2048)
+                    var total = 0
+                    val maxBytes = 32 * 1024
+                    conn.inputStream.use { input ->
+                        while (true) {
+                            val r = input.read(buf)
+                            if (r <= 0) break
+                            val allowed = (maxBytes - total).coerceAtMost(r)
+                            if (allowed > 0) {
+                                out.write(buf, 0, allowed)
+                                total += allowed
+                            }
+                            if (total >= maxBytes) break
+                        }
+                    }
+                    val rawTitle = JSONObject(out.toString(Charsets.UTF_8.name()))
+                        .optString("title", "")
+                        .trim()
+                        .take(120)
+                    rawTitle.takeIf { it.isNotEmpty() }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+        }
+
     fun updateReferenceTextCard(cardId: String, textCard: TextCardItem, renderedFilePath: String) {
         viewModelScope.launch {
             referenceRepository.updateTextCard(cardId, textCard, renderedFilePath)
@@ -830,6 +980,13 @@ class ArtSpinViewModel(
         }
         viewModelScope.launch {
             referenceRepository.shuffleCards()
+        }
+    }
+
+    fun reorderReferenceCardsById(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        viewModelScope.launch {
+            referenceRepository.reorderCardsById(orderedIds)
         }
     }
 
@@ -911,10 +1068,36 @@ class ArtSpinViewModel(
         }
     }
 
-    fun toggleReferenceBlur(intensity: Float = 18f) {
-        _refSessionState.update { state ->
-            val nextBlur = if (state.blurRadius > 0.5f) 0f else intensity.coerceIn(6f, 40f)
-            state.copy(blurRadius = nextBlur)
+    fun setReferenceCardDualViewMode(cardId: String, mode: Int) {
+        viewModelScope.launch {
+            referenceRepository.setCardDualViewMode(cardId, mode)
+        }
+    }
+
+    fun saveReferenceCardPaneFraming(
+        cardId: String,
+        isSecondary: Boolean,
+        zoom: Float,
+        panFracX: Float,
+        panFracY: Float,
+        cropFill: Boolean
+    ) {
+        viewModelScope.launch {
+            referenceRepository.saveCardPaneFraming(
+                cardId = cardId,
+                isSecondary = isSecondary,
+                zoom = zoom,
+                panFracX = panFracX,
+                panFracY = panFracY,
+                cropFill = cropFill
+            )
+        }
+    }
+
+    fun toggleReferenceBlur(cardId: String? = null, intensity: Float = 18f) {
+        val targetId = cardId ?: referenceCards.value.firstOrNull()?.id ?: return
+        viewModelScope.launch {
+            referenceRepository.toggleCardBlur(targetId, intensity)
         }
     }
 
@@ -948,6 +1131,24 @@ class ArtSpinViewModel(
 
     fun renameReferenceStack(stackId: String, newName: String) {
         viewModelScope.launch { referenceRepository.renameStack(stackId, newName) }
+    }
+
+    fun duplicateReferenceStack(stackId: String) {
+        refTimerJob?.cancel()
+        _refSessionState.update {
+            it.copy(
+                isRunning = false,
+                remainingSeconds = it.intervalSeconds,
+                isMirrored = false,
+                rotationQuarterTurns = 0,
+                transformCardId = null
+            )
+        }
+        viewModelScope.launch {
+            if (referenceRepository.duplicateStack(stackId) != null) {
+                emitMessage("Pila duplicada.")
+            }
+        }
     }
 
     fun deleteReferenceStack(stackId: String) {
@@ -1018,6 +1219,14 @@ class ArtSpinViewModel(
         viewModelScope.launch { boardRepository.renameBoard(boardId, newName) }
     }
 
+    fun duplicateBoard(boardId: String) {
+        viewModelScope.launch {
+            if (boardRepository.duplicateBoard(boardId) != null) {
+                emitMessage("Board duplicado.")
+            }
+        }
+    }
+
     fun deleteBoard(boardId: String) {
         viewModelScope.launch {
             boardRepository.deleteBoard(boardId)
@@ -1042,6 +1251,28 @@ class ArtSpinViewModel(
                 .onFailure {
                     emitMessage("No se pudieron importar las imágenes al board.")
                 }
+        }
+    }
+
+    fun addBoardYouTubeVideo(
+        videoId: String,
+        title: String? = null,
+        lockNewImages: Boolean = false,
+        centerX: Float? = null,
+        centerY: Float? = null
+    ) {
+        viewModelScope.launch {
+            boardRepository.addYouTubeVideo(
+                videoId = videoId,
+                title = title,
+                lockNewImages = lockNewImages,
+                centerX = centerX,
+                centerY = centerY
+            ).onSuccess {
+                emitMessage("Video de YouTube añadido al board.")
+            }.onFailure {
+                emitMessage("No se pudo añadir el video de YouTube.")
+            }
         }
     }
 
@@ -1106,6 +1337,67 @@ class ArtSpinViewModel(
         }
     }
 
+    fun setBoardItemRotation(id: String, degrees: Float, persist: Boolean = true) {
+        val norm = ((degrees % 360f) + 360f) % 360f
+        if (!persist) {
+            boardRepository.setItemRotationInMemory(id, norm)
+        } else {
+            viewModelScope.launch {
+                boardRepository.updateImageAndPersist(id) { it.copy(rotationDeg = norm) }
+            }
+        }
+    }
+
+    fun setBoardItemAspectRatio(id: String, aspectRatio: Float, persist: Boolean = true) {
+        val clamped = aspectRatio.coerceIn(0.20f, 5.0f)
+        if (!persist) {
+            boardRepository.setItemAspectRatioInMemory(id, clamped)
+        } else {
+            viewModelScope.launch {
+                boardRepository.updateImageAndPersist(id) { it.copy(aspectRatio = clamped) }
+            }
+        }
+    }
+
+    fun setBoardItemCrop(
+        id: String,
+        cropLeft: Float,
+        cropTop: Float,
+        cropRight: Float,
+        cropBottom: Float,
+        nextAspectRatio: Float? = null
+    ) {
+        viewModelScope.launch {
+            boardRepository.setItemCrop(
+                id = id,
+                cropLeft = cropLeft,
+                cropTop = cropTop,
+                cropRight = cropRight,
+                cropBottom = cropBottom,
+                nextAspectRatio = nextAspectRatio
+            )
+        }
+    }
+
+    fun compressBoardItemImage(
+        id: String,
+        qualityPercent: Int,
+        maxDimensionPx: Int
+    ) {
+        viewModelScope.launch {
+            boardRepository.compressItemImageFile(id, qualityPercent, maxDimensionPx)
+                .onSuccess { (beforeKb, afterKb) ->
+                    activeBoard.value.items.firstOrNull { it.id == id }?.filePath?.let { path ->
+                        FileMetaCache.invalidate(path)
+                    }
+                    emitMessage("Imagen comprimida: ${beforeKb}KB -> ${afterKb}KB")
+                }
+                .onFailure {
+                    emitMessage("No se pudo comprimir la imagen.")
+                }
+        }
+    }
+
     fun toggleBoardItemGrayscale(id: String) {
         viewModelScope.launch {
             boardRepository.updateImageAndPersist(id) { it.copy(isGrayscale = !it.isGrayscale) }
@@ -1133,18 +1425,36 @@ class ArtSpinViewModel(
         }
     }
 
+    fun setBoardItemOpacity(id: String, opacity: Float, persist: Boolean = true) {
+        val clamped = opacity.coerceIn(0.10f, 1f)
+        if (!persist) {
+            boardRepository.setItemOpacityInMemory(id, clamped)
+        } else {
+            viewModelScope.launch {
+                boardRepository.updateImageAndPersist(id) { it.copy(opacity = clamped) }
+            }
+        }
+    }
+
     fun toggleLockAllBoardImages(locked: Boolean) {
         viewModelScope.launch {
             boardRepository.toggleLockAllImages(locked)
             emitMessage(
-                if (locked) "Imágenes bloqueadas para mover la vista."
-                else "Imágenes desbloqueadas."
+                if (locked) "Elementos bloqueados para mover la vista."
+                else "Elementos desbloqueados."
             )
         }
     }
 
     fun deleteBoardItem(id: String) {
         viewModelScope.launch { boardRepository.deleteItem(id) }
+    }
+
+    fun deleteBoardSelection(itemIds: Set<String>, noteIds: Set<String>) {
+        if (itemIds.isEmpty() && noteIds.isEmpty()) return
+        viewModelScope.launch {
+            boardRepository.deleteSelection(itemIds = itemIds, noteIds = noteIds)
+        }
     }
 
     fun duplicateBoardItems(itemIds: Set<String>, onDuplicated: (List<String>) -> Unit = {}) {
@@ -1272,6 +1582,14 @@ class ArtSpinViewModel(
 
     fun renameTextLibrary(libraryId: String, newName: String) {
         viewModelScope.launch { textCardsRepository.renameLibrary(libraryId, newName) }
+    }
+
+    fun duplicateTextLibrary(libraryId: String) {
+        viewModelScope.launch {
+            if (textCardsRepository.duplicateLibrary(libraryId) != null) {
+                emitMessage("Librería duplicada.")
+            }
+        }
     }
 
     fun deleteTextLibrary(libraryId: String) {
@@ -1475,6 +1793,14 @@ class ArtSpinViewModel(
         viewModelScope.launch { colorPalettesRepository.renameLibrary(libraryId, newName) }
     }
 
+    fun duplicateColorLibrary(libraryId: String) {
+        viewModelScope.launch {
+            if (colorPalettesRepository.duplicateLibrary(libraryId) != null) {
+                emitMessage("Biblioteca duplicada.")
+            }
+        }
+    }
+
     fun deleteColorLibrary(libraryId: String) {
         viewModelScope.launch {
             colorPalettesRepository.deleteLibrary(libraryId)
@@ -1512,6 +1838,14 @@ class ArtSpinViewModel(
 
     fun renameSketchbook(id: String, newTitle: String) {
         viewModelScope.launch { sketchbookRepository.renameSketchbook(id, newTitle) }
+    }
+
+    fun duplicateSketchbook(id: String) {
+        viewModelScope.launch {
+            if (sketchbookRepository.duplicateSketchbook(id) != null) {
+                emitMessage("Sketchbook duplicado.")
+            }
+        }
     }
 
     fun updateSketchbookCoverColor(id: String, colorHex: String) {
@@ -1699,8 +2033,78 @@ class ArtSpinViewModel(
         }
     }
 
-    fun createOrganizerInternalFolder(name: String) {
-        viewModelScope.launch { imageOrganizerRepository.createInternalFolder(name) }
+    fun createOrganizerInternalFolder(name: String, parentFolderId: String? = null) {
+        viewModelScope.launch { imageOrganizerRepository.createInternalFolder(name, parentFolderId) }
+    }
+
+    fun renameOrganizerFolder(folderId: String, newName: String) {
+        viewModelScope.launch { imageOrganizerRepository.renameFolder(folderId, newName) }
+    }
+
+    fun duplicateOrganizerFolder(folderId: String) {
+        viewModelScope.launch {
+            if (imageOrganizerRepository.duplicateFolder(folderId) != null) {
+                emitMessage("Carpeta duplicada.")
+            }
+        }
+    }
+
+    fun moveOrganizerFolder(folderId: String, targetParentId: String?) {
+        viewModelScope.launch {
+            val ok = imageOrganizerRepository.moveFolder(folderId, targetParentId)
+            if (!ok) emitMessage("No se puede mover una carpeta dentro de sí misma.")
+        }
+    }
+
+    fun renameOrganizerImage(itemId: String, newName: String) {
+        viewModelScope.launch { imageOrganizerRepository.renameImage(itemId, newName) }
+    }
+
+    fun moveOrganizerImages(itemIds: Set<String>, targetFolderId: String) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.moveImagesToFolder(itemIds, targetFolderId)
+            if (count > 0) emitMessage("$count movidas.")
+        }
+    }
+
+    fun copyOrganizerImages(itemIds: Set<String>, targetFolderId: String) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.copyImagesToFolder(itemIds, targetFolderId)
+            if (count > 0) emitMessage("$count copiadas.")
+        }
+    }
+
+    fun trashOrganizerImages(itemIds: Set<String>) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.trashImages(itemIds)
+            if (count > 0) emitMessage("$count en la papelera.")
+        }
+    }
+
+    fun restoreOrganizerImages(itemIds: Set<String>) {
+        if (itemIds.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.restoreImages(itemIds)
+            if (count > 0) emitMessage("$count restauradas.")
+        }
+    }
+
+    fun trashOrganizerFolder(folderId: String) {
+        viewModelScope.launch { imageOrganizerRepository.trashFolder(folderId) }
+    }
+
+    fun restoreOrganizerFolder(folderId: String) {
+        viewModelScope.launch { imageOrganizerRepository.restoreFolder(folderId) }
+    }
+
+    fun emptyOrganizerTrash() {
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.emptyTrash()
+            if (count > 0) emitMessage("Papelera vaciada.")
+        }
     }
 
     fun importOrganizerPhotos(folderId: String?, uris: List<Uri>) {
@@ -1742,6 +2146,9 @@ class ArtSpinViewModel(
     private val _isPinterestImporting = MutableStateFlow(false)
     val isPinterestImporting: StateFlow<Boolean> = _isPinterestImporting.asStateFlow()
 
+    private val _pinterestImportProgress = MutableStateFlow<PinterestImportProgress?>(null)
+    val pinterestImportProgress: StateFlow<PinterestImportProgress?> = _pinterestImportProgress.asStateFlow()
+
     fun importPinterestBoardToOrganizer(
         url: String,
         targetFolderId: String?,
@@ -1751,14 +2158,24 @@ class ArtSpinViewModel(
         if (_isPinterestImporting.value) return
         viewModelScope.launch {
             _isPinterestImporting.value = true
+            _pinterestImportProgress.value = PinterestImportProgress(PinterestImportPhase.SCANNING)
             val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
             var succeeded = false
             try {
-                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(
+                    rawUrl = url,
+                    targetDir = tmpDir,
+                    onProgress = { _pinterestImportProgress.value = it }
+                )
                 val download = downloadRes.getOrElse { err ->
                     emitMessage(formatPinterestError(err))
                     return@launch
                 }
+                _pinterestImportProgress.value = PinterestImportProgress(
+                    phase = PinterestImportPhase.SAVING,
+                    completed = download.downloadedFiles.size,
+                    total = download.downloadedFiles.size
+                )
                 imageOrganizerRepository.importFilesToInternalFolder(
                     folderId = targetFolderId,
                     sourceFiles = download.downloadedFiles,
@@ -1777,6 +2194,7 @@ class ArtSpinViewModel(
             } finally {
                 withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
                 _isPinterestImporting.value = false
+                _pinterestImportProgress.value = null
                 onComplete(succeeded)
             }
         }
@@ -1790,14 +2208,24 @@ class ArtSpinViewModel(
         if (_isPinterestImporting.value) return
         viewModelScope.launch {
             _isPinterestImporting.value = true
+            _pinterestImportProgress.value = PinterestImportProgress(PinterestImportPhase.SCANNING)
             val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
             var succeeded = false
             try {
-                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(
+                    rawUrl = url,
+                    targetDir = tmpDir,
+                    onProgress = { _pinterestImportProgress.value = it }
+                )
                 val download = downloadRes.getOrElse { err ->
                     emitMessage(formatPinterestError(err))
                     return@launch
                 }
+                _pinterestImportProgress.value = PinterestImportProgress(
+                    phase = PinterestImportPhase.SAVING,
+                    completed = download.downloadedFiles.size,
+                    total = download.downloadedFiles.size
+                )
                 val paths = download.downloadedFiles.map { it.absolutePath }
                 referenceRepository.importCardFiles(paths).onSuccess { count ->
                     succeeded = count > 0
@@ -1813,6 +2241,7 @@ class ArtSpinViewModel(
             } finally {
                 withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
                 _isPinterestImporting.value = false
+                _pinterestImportProgress.value = null
                 onComplete(succeeded)
             }
         }
@@ -1828,14 +2257,24 @@ class ArtSpinViewModel(
         if (_isPinterestImporting.value) return
         viewModelScope.launch {
             _isPinterestImporting.value = true
+            _pinterestImportProgress.value = PinterestImportProgress(PinterestImportPhase.SCANNING)
             val tmpDir = File(cacheDir, "pin_${UUID.randomUUID().toString().replace("-", "").take(10)}")
             var succeeded = false
             try {
-                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(url, tmpDir)
+                val downloadRes = PinterestBoardImporter.fetchAndDownloadBoard(
+                    rawUrl = url,
+                    targetDir = tmpDir,
+                    onProgress = { _pinterestImportProgress.value = it }
+                )
                 val download = downloadRes.getOrElse { err ->
                     emitMessage(formatPinterestError(err))
                     return@launch
                 }
+                _pinterestImportProgress.value = PinterestImportProgress(
+                    phase = PinterestImportPhase.SAVING,
+                    completed = download.downloadedFiles.size,
+                    total = download.downloadedFiles.size
+                )
                 val paths = download.downloadedFiles.map { it.absolutePath }
                 boardRepository.importImageFiles(
                     paths = paths,
@@ -1856,6 +2295,7 @@ class ArtSpinViewModel(
             } finally {
                 withContext(Dispatchers.IO) { runCatching { tmpDir.deleteRecursively() } }
                 _isPinterestImporting.value = false
+                _pinterestImportProgress.value = null
                 onComplete(succeeded)
             }
         }
@@ -1871,8 +2311,36 @@ class ArtSpinViewModel(
         }
     }
 
-    fun createOrganizerTag(name: String, colorHex: String?) {
-        viewModelScope.launch { imageOrganizerRepository.createTag(name, colorHex) }
+    fun createOrganizerTag(
+        name: String,
+        colorHex: String?,
+        parentTagName: String? = null,
+        groupName: String? = null
+    ) {
+        viewModelScope.launch {
+            imageOrganizerRepository.createTag(
+                name = name,
+                colorHex = colorHex,
+                parentTagName = parentTagName,
+                groupName = groupName
+            )
+        }
+    }
+
+    fun renameOrganizerTag(oldName: String, newName: String) {
+        viewModelScope.launch { imageOrganizerRepository.renameTag(oldName, newName) }
+    }
+
+    fun setOrganizerTagParent(tagName: String, parentTagName: String?) {
+        viewModelScope.launch { imageOrganizerRepository.setTagParent(tagName, parentTagName) }
+    }
+
+    fun setOrganizerTagGroup(tagName: String, groupName: String?) {
+        viewModelScope.launch { imageOrganizerRepository.setTagGroup(tagName, groupName) }
+    }
+
+    fun renameOrganizerTagGroup(oldGroupName: String, newGroupName: String?) {
+        viewModelScope.launch { imageOrganizerRepository.renameTagGroup(oldGroupName, newGroupName) }
     }
 
     fun deleteOrganizerTag(tagName: String) {
@@ -1881,6 +2349,80 @@ class ArtSpinViewModel(
 
     fun toggleOrganizerTagOnImages(itemIds: Set<String>, tagName: String) {
         viewModelScope.launch { imageOrganizerRepository.toggleTagOnImages(itemIds, tagName) }
+    }
+
+    // --- Character Mini Reference Libraries ---
+
+    fun syncCharacterRefLibraries(characters: List<Pair<String, String>>) {
+        viewModelScope.launch { imageOrganizerRepository.syncCharacterLibraries(characters) }
+    }
+
+    fun createCharacterRefTag(characterId: String, name: String, colorHex: String? = null) {
+        viewModelScope.launch { imageOrganizerRepository.createCharacterRefTag(characterId, name, colorHex) }
+    }
+
+    fun deleteCharacterRefTag(characterId: String, tagId: String) {
+        viewModelScope.launch { imageOrganizerRepository.deleteCharacterRefTag(characterId, tagId) }
+    }
+
+    fun addCharacterRefPhotos(
+        characterId: String,
+        uris: List<Uri>,
+        characterNameHint: String = "",
+        initialTagIds: List<String> = emptyList()
+    ) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch {
+            imageOrganizerRepository.addCharacterRefPhotos(characterId, uris, characterNameHint, initialTagIds)
+                .onSuccess { count ->
+                    if (count > 0) emitMessage("$count referencias añadidas.")
+                }
+        }
+    }
+
+    fun addCharacterRefFromOrganizerItems(
+        characterId: String,
+        sourceItems: List<OrganizedImageItem>,
+        characterNameHint: String = "",
+        initialTagIds: List<String> = emptyList()
+    ) {
+        if (sourceItems.isEmpty()) return
+        viewModelScope.launch {
+            val count = imageOrganizerRepository.addCharacterRefFromOrganizerItems(
+                characterId,
+                sourceItems,
+                characterNameHint,
+                initialTagIds
+            )
+            if (count > 0) emitMessage("$count referencias añadidas.")
+        }
+    }
+
+    fun toggleCharacterRefTag(characterId: String, itemId: String, tagId: String) {
+        viewModelScope.launch { imageOrganizerRepository.toggleCharacterRefTag(characterId, itemId, tagId) }
+    }
+
+    fun deleteCharacterRefItem(characterId: String, itemId: String) {
+        viewModelScope.launch { imageOrganizerRepository.deleteCharacterRefItem(characterId, itemId) }
+    }
+
+    fun updateCharacterRefLibraryMeta(characterId: String, customAccentHex: String?, note: String) {
+        viewModelScope.launch { imageOrganizerRepository.updateCharacterRefLibraryMeta(characterId, customAccentHex, note) }
+    }
+
+    fun reloadAllAfterBackupRestore(onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            referenceRepository.reloadFromDisk()
+            boardRepository.reloadFromDisk()
+            textCardsRepository.reloadFromDisk()
+            colorPalettesRepository.reloadFromDisk()
+            sketchbookRepository.reloadFromDisk()
+            imageOrganizerRepository.reloadFromDisk()
+            val snapshot = wheelLocksStore.load()
+            _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
+            _autoLockAfterSpin.value = snapshot.autoLockAfterSpin
+            onDone()
+        }
     }
 
     fun sendOrganizerUrisToReferenceStack(uriStrings: List<String>) {
@@ -2011,5 +2553,6 @@ class ArtSpinViewModel(
     private companion object {
         const val TAG = "WiggleVM"
         const val STOP_TIMEOUT_MILLIS = 5000L
+        val YOUTUBE_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
     }
 }

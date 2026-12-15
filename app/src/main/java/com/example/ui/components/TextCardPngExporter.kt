@@ -188,7 +188,9 @@ object TextCardPngExporter {
         shapeLayers.forEachIndexed { idx, layer ->
             renderEntries.add(Triple(layer.zOrder, idx, layer))
         }
-        renderEntries.add(Triple(card.primaryTextZOrder, 1000, "PRIMARY"))
+        if (card.text.isNotBlank()) {
+            renderEntries.add(Triple(card.primaryTextZOrder, 1000, "PRIMARY"))
+        }
         card.extraTextLayers.forEachIndexed { idx, layer ->
             if (layer.text.isNotBlank()) {
                 renderEntries.add(Triple(layer.zOrder, 2000 + idx, layer))

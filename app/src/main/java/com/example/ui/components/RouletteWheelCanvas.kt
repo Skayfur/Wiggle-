@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,6 +51,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -187,41 +190,31 @@ fun RouletteWheelCanvas(
     var lastTickSlice by remember { mutableIntStateOf(0) }
     var confettiTrigger by remember { mutableIntStateOf(0) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "minimalHub")
-    val idleHubScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.04f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1800, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "hubBreath"
-    )
-
-    val wheelScale by animateFloatAsState(
+    val wheelScaleState = animateFloatAsState(
         targetValue = if (isSpinning) 1.015f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy),
         label = "wheelSpinScale"
     )
 
-    val currentRot = rotationAnim.value
-    LaunchedEffect(currentRot, isSpinning, safeWords.size) {
+    LaunchedEffect(isSpinning, safeWords.size) {
         if (!isSpinning || safeWords.isEmpty()) return@LaunchedEffect
         val sweep = 360f / safeWords.size
-        val tickIndex = floor(currentRot / sweep).toInt()
-        if (tickIndex != lastTickSlice) {
-            lastTickSlice = tickIndex
-            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            StudioSoundEngine.play(StudioSoundCue.WHEEL_TICK)
-            scope.launch {
-                clapperAngle.snapTo(-18f)
-                clapperAngle.animateTo(
-                    targetValue = 0f,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioMediumBouncy,
-                        stiffness = Spring.StiffnessMedium
+        snapshotFlow { rotationAnim.value }.collect { currentRot ->
+            val tickIndex = floor(currentRot / sweep).toInt()
+            if (tickIndex != lastTickSlice) {
+                lastTickSlice = tickIndex
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                StudioSoundEngine.play(StudioSoundCue.WHEEL_TICK)
+                scope.launch {
+                    clapperAngle.snapTo(-18f)
+                    clapperAngle.animateTo(
+                        targetValue = 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -278,10 +271,35 @@ fun RouletteWheelCanvas(
         val wheelSize = min(maxWidth, maxHeight).coerceIn(240.dp, 380.dp)
         val hubSize = (wheelSize * 0.19f).coerceIn(52.dp, 72.dp)
 
+        val drawCache = remember {
+            object {
+                var cachedDiameter = -1f
+                var cachedShape: RouletteShapeMode? = null
+                var cachedShapePath: Path = Path()
+                var cachedHairlinePath: Path = Path()
+                var cachedPointerPath: Path = Path()
+                var cachedPointerDiameter = -1f
+
+                var cachedTextDiameter = -1f
+                var cachedWords: List<String> = emptyList()
+                var cachedColors: List<Color> = emptyList()
+                var cachedTypeface: Typeface? = null
+                var ellipsizedWords: Array<String> = emptyArray()
+                var fittedSizes: FloatArray = FloatArray(0)
+                var baselineOffsets: FloatArray = FloatArray(0)
+                var textArgb: IntArray = IntArray(0)
+                val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+            }
+        }
+
         Box(
             modifier = Modifier
                 .size(wheelSize)
-                .scale(wheelScale),
+                .graphicsLayer {
+                    val s = wheelScaleState.value
+                    scaleX = s
+                    scaleY = s
+                },
             contentAlignment = Alignment.Center
         ) {
             Canvas(
@@ -300,156 +318,185 @@ fun RouletteWheelCanvas(
                 }
                 val n = safeWords.size
                 val sweep = 360f / n
+                val rotDeg = rotationAnim.value
 
-                val shapePath = when (wheelShape) {
-                    RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
-                        center = center,
-                        baseRadius = wheelRadius,
-                        rotationDeg = rotationAnim.value,
-                        lobes = 12,
-                        waveAmplitudeFraction = 0.056f
-                    )
-                    RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
-                        center = center,
-                        radius = wheelRadius
-                    )
-                    RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
-                        center = center,
-                        radius = wheelRadius * 1.05f,
-                        sides = 6,
-                        rotationDeg = rotationAnim.value
-                    )
-                    RouletteShapeMode.STAR -> buildStarWheelPath(
-                        center = center,
-                        outerRadius = wheelRadius * 1.07f,
-                        innerRadius = wheelRadius * 0.84f,
-                        points = 12,
-                        rotationDeg = rotationAnim.value
-                    )
+                if (drawCache.cachedDiameter != diameter || drawCache.cachedShape != wheelShape) {
+                    drawCache.cachedDiameter = diameter
+                    drawCache.cachedShape = wheelShape
+                    drawCache.cachedShapePath = when (wheelShape) {
+                        RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
+                            center = center,
+                            baseRadius = wheelRadius,
+                            rotationDeg = 0f,
+                            lobes = 12,
+                            waveAmplitudeFraction = 0.056f
+                        )
+                        RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
+                            center = center,
+                            radius = wheelRadius
+                        )
+                        RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
+                            center = center,
+                            radius = wheelRadius * 1.05f,
+                            sides = 6,
+                            rotationDeg = 0f
+                        )
+                        RouletteShapeMode.STAR -> buildStarWheelPath(
+                            center = center,
+                            outerRadius = wheelRadius * 1.07f,
+                            innerRadius = wheelRadius * 0.84f,
+                            points = 12,
+                            rotationDeg = 0f
+                        )
+                    }
+                    drawCache.cachedHairlinePath = when (wheelShape) {
+                        RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
+                            center = center,
+                            baseRadius = wheelRadius + 7.dp.toPx(),
+                            rotationDeg = 0f,
+                            lobes = 12,
+                            waveAmplitudeFraction = 0.050f
+                        )
+                        RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
+                            center = center,
+                            radius = wheelRadius + 7.dp.toPx()
+                        )
+                        RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
+                            center = center,
+                            radius = wheelRadius * 1.05f + 7.dp.toPx(),
+                            sides = 6,
+                            rotationDeg = 0f
+                        )
+                        RouletteShapeMode.STAR -> buildStarWheelPath(
+                            center = center,
+                            outerRadius = wheelRadius * 1.07f + 7.dp.toPx(),
+                            innerRadius = wheelRadius * 0.84f + 7.dp.toPx(),
+                            points = 12,
+                            rotationDeg = 0f
+                        )
+                    }
                 }
-                val hairlinePath = when (wheelShape) {
-                    RouletteShapeMode.WAVY -> buildWavyScallopWheelPath(
-                        center = center,
-                        baseRadius = wheelRadius + 7.dp.toPx(),
-                        rotationDeg = rotationAnim.value,
-                        lobes = 12,
-                        waveAmplitudeFraction = 0.050f
-                    )
-                    RouletteShapeMode.CIRCLE -> buildCircleWheelPath(
-                        center = center,
-                        radius = wheelRadius + 7.dp.toPx()
-                    )
-                    RouletteShapeMode.HEXAGON -> buildPolygonWheelPath(
-                        center = center,
-                        radius = wheelRadius * 1.05f + 7.dp.toPx(),
-                        sides = 6,
-                        rotationDeg = rotationAnim.value
-                    )
-                    RouletteShapeMode.STAR -> buildStarWheelPath(
-                        center = center,
-                        outerRadius = wheelRadius * 1.07f + 7.dp.toPx(),
-                        innerRadius = wheelRadius * 0.84f + 7.dp.toPx(),
-                        points = 12,
-                        rotationDeg = rotationAnim.value
-                    )
-                }
-
-                // Minimalist hairline outer guide ring
-                drawPath(
-                    path = hairlinePath,
-                    color = hairlineColor.copy(alpha = 0.65f),
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
 
                 val overscanRadius = wheelRadius * 1.15f
                 val sliceTopLeft = Offset(center.x - overscanRadius, center.y - overscanRadius)
                 val sliceSize = Size(overscanRadius * 2f, overscanRadius * 2f)
 
-                clipPath(shapePath) {
-                    for (i in 0 until n) {
-                        val sliceColor = resolvedColors[i]
-                        val startAngle = -90f + i * sweep + rotationAnim.value
+                withTransform({
+                    rotate(degrees = rotDeg, pivot = center)
+                }) {
+                    // Minimalist hairline outer guide ring
+                    drawPath(
+                        path = drawCache.cachedHairlinePath,
+                        color = hairlineColor.copy(alpha = 0.65f),
+                        style = Stroke(width = 1.2.dp.toPx())
+                    )
 
-                        drawArc(
-                            color = sliceColor,
-                            startAngle = startAngle,
-                            sweepAngle = sweep,
-                            useCenter = true,
-                            topLeft = sliceTopLeft,
-                            size = sliceSize
-                        )
+                    clipPath(drawCache.cachedShapePath) {
+                        for (i in 0 until n) {
+                            val sliceColor = resolvedColors[i]
+                            val startAngle = -90f + i * sweep
 
-                        if (showDividers && n > 1) {
-                            val rad = startAngle * (PI / 180.0)
-                            drawLine(
-                                color = canvasBg,
-                                start = center,
-                                end = Offset(
-                                    x = center.x + (overscanRadius * cos(rad)).toFloat(),
-                                    y = center.y + (overscanRadius * sin(rad)).toFloat()
-                                ),
-                                strokeWidth = 2.dp.toPx(),
-                                cap = StrokeCap.Round
+                            drawArc(
+                                color = sliceColor,
+                                startAngle = startAngle,
+                                sweepAngle = sweep,
+                                useCenter = true,
+                                topLeft = sliceTopLeft,
+                                size = sliceSize
                             )
+
+                            if (showDividers && n > 1) {
+                                val rad = startAngle * (PI / 180.0)
+                                drawLine(
+                                    color = canvasBg,
+                                    start = center,
+                                    end = Offset(
+                                        x = center.x + (overscanRadius * cos(rad)).toFloat(),
+                                        y = center.y + (overscanRadius * sin(rad)).toFloat()
+                                    ),
+                                    strokeWidth = 2.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
                         }
                     }
+
+                    // Crisp outer rim border
+                    drawPath(
+                        path = drawCache.cachedShapePath,
+                        color = canvasBg,
+                        style = Stroke(width = 2.6.dp.toPx())
+                    )
                 }
 
-                // Crisp outer rim border
-                drawPath(
-                    path = shapePath,
-                    color = canvasBg,
-                    style = Stroke(width = 2.6.dp.toPx())
-                )
-
-                // Radial minimalist typography with luminance-aware contrast
+                // Radial minimalist typography with luminance-aware contrast (pre-cached layout)
+                val innerTextOffset = wheelRadius * 0.27f
+                val maxTextWidth = wheelRadius * 0.60f
                 val textSizePx = when {
                     n <= 6 -> 13.5.sp.toPx()
                     n <= 12 -> 11.5.sp.toPx()
                     n <= 20 -> 9.5.sp.toPx()
                     else -> 8.sp.toPx()
                 }
-                val innerTextOffset = wheelRadius * 0.27f
-                val maxTextWidth = wheelRadius * 0.60f
+                if (drawCache.cachedTextDiameter != diameter ||
+                    drawCache.cachedWords != safeWords ||
+                    drawCache.cachedColors != resolvedColors ||
+                    drawCache.cachedTypeface !== typeface
+                ) {
+                    drawCache.cachedTextDiameter = diameter
+                    drawCache.cachedWords = safeWords
+                    drawCache.cachedColors = resolvedColors
+                    drawCache.cachedTypeface = typeface
+                    drawCache.ellipsizedWords = Array(n) { "" }
+                    drawCache.fittedSizes = FloatArray(n)
+                    drawCache.baselineOffsets = FloatArray(n)
+                    drawCache.textArgb = IntArray(n)
+                    val tp = drawCache.textPaint
+                    tp.typeface = typeface
+                    val minScaledSize = textSizePx * 0.68f
+                    for (i in 0 until n) {
+                        drawCache.textArgb[i] = resolvedColors[i].contrastingTextColor().toArgb()
+                        tp.textSize = textSizePx
+                        val rawWord = safeWords[i]
+                        val measured = tp.measureText(rawWord)
+                        val fitted = if (measured > maxTextWidth && measured > 0f) {
+                            (textSizePx * (maxTextWidth / measured)).coerceIn(minScaledSize, textSizePx)
+                        } else {
+                            textSizePx
+                        }
+                        tp.textSize = fitted
+                        drawCache.fittedSizes[i] = fitted
+                        drawCache.baselineOffsets[i] = (tp.descent() + tp.ascent()) / 2f
+                        drawCache.ellipsizedWords[i] = TextUtils.ellipsize(
+                            rawWord,
+                            tp,
+                            maxTextWidth,
+                            TextUtils.TruncateAt.END
+                        ).toString()
+                    }
+                }
 
+                val tp = drawCache.textPaint
+                tp.typeface = typeface
+                val nativeCanvas = drawContext.canvas.nativeCanvas
                 for (i in 0 until n) {
-                    val midAngleDeg = -90f + (i + 0.5f) * sweep + rotationAnim.value
+                    val midAngleDeg = -90f + (i + 0.5f) * sweep + rotDeg
                     val normAngle = ((midAngleDeg % 360f) + 360f) % 360f
                     val isLeftSide = normAngle in 90f..270f
-                    val textColor = resolvedColors[i].contrastingTextColor()
-                    val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = textColor.toArgb()
-                        textSize = textSizePx
-                        this.typeface = typeface
-                        textAlign = if (isLeftSide) Paint.Align.RIGHT else Paint.Align.LEFT
-                    }
-                    val rawWord = safeWords[i]
-                    val minScaledSize = textSizePx * 0.68f
-                    var measured = paint.measureText(rawWord)
-                    if (measured > maxTextWidth && measured > 0f) {
-                        val fitted = (textSizePx * (maxTextWidth / measured)).coerceIn(minScaledSize, textSizePx)
-                        paint.textSize = fitted
-                    }
-                    val ellipsized = TextUtils.ellipsize(
-                        rawWord,
-                        paint,
-                        maxTextWidth,
-                        TextUtils.TruncateAt.END
-                    ).toString()
+                    tp.color = drawCache.textArgb[i]
+                    tp.textSize = drawCache.fittedSizes[i]
+                    tp.textAlign = if (isLeftSide) Paint.Align.RIGHT else Paint.Align.LEFT
 
-                    drawContext.canvas.nativeCanvas.apply {
-                        save()
-                        rotate(if (isLeftSide) midAngleDeg + 180f else midAngleDeg, center.x, center.y)
-                        val baselineOffset = (paint.descent() + paint.ascent()) / 2f
-                        val drawX = if (isLeftSide) center.x - innerTextOffset else center.x + innerTextOffset
-                        drawText(
-                            ellipsized,
-                            drawX,
-                            center.y - baselineOffset,
-                            paint
-                        )
-                        restore()
-                    }
+                    nativeCanvas.save()
+                    nativeCanvas.rotate(if (isLeftSide) midAngleDeg + 180f else midAngleDeg, center.x, center.y)
+                    val drawX = if (isLeftSide) center.x - innerTextOffset else center.x + innerTextOffset
+                    nativeCanvas.drawText(
+                        drawCache.ellipsizedWords[i],
+                        drawX,
+                        center.y - drawCache.baselineOffsets[i],
+                        tp
+                    )
+                    nativeCanvas.restore()
                 }
 
                 // Top pointer marker (Erica One asterisk or classic triangle)
@@ -468,18 +515,21 @@ fun RouletteWheelCanvas(
                         rotationDeg = 180f + clapperAngle.value * 1.4f
                     )
                 } else {
-                    rotate(degrees = clapperAngle.value, pivot = pivot) {
+                    if (drawCache.cachedPointerDiameter != diameter) {
+                        drawCache.cachedPointerDiameter = diameter
                         val pointerWidth = 18.dp.toPx()
                         val pointerHeight = 22.dp.toPx()
-                        val pointerPath = Path().apply {
+                        drawCache.cachedPointerPath = Path().apply {
                             moveTo(pivot.x, pivot.y + pointerHeight)
                             lineTo(pivot.x - pointerWidth / 2f, pivot.y)
                             lineTo(pivot.x + pointerWidth / 2f, pivot.y)
                             close()
                         }
-                        drawPath(path = pointerPath, color = pointerColor)
+                    }
+                    rotate(degrees = clapperAngle.value, pivot = pivot) {
+                        drawPath(path = drawCache.cachedPointerPath, color = pointerColor)
                         drawPath(
-                            path = pointerPath,
+                            path = drawCache.cachedPointerPath,
                             color = canvasBg,
                             style = Stroke(width = 1.5.dp.toPx())
                         )
@@ -491,7 +541,7 @@ fun RouletteWheelCanvas(
             Surface(
                 modifier = Modifier
                     .size(hubSize)
-                    .scale(if (isSpinning) 0.94f else idleHubScale)
+                    .scale(if (isSpinning) 0.94f else 1f)
                     .clip(CircleShape)
                     .border(2.dp, canvasBg, CircleShape)
                     .clickable(

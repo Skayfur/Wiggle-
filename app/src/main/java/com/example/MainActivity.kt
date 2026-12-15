@@ -1,7 +1,10 @@
 package com.example
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.core.content.IntentCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -11,21 +14,25 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,6 +60,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.PhotoLibrary
@@ -60,21 +68,26 @@ import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TextFields
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -90,6 +103,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -119,17 +136,20 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.audio.StudioSoundEngine
-import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
 import com.example.data.AppLanguage
 import com.example.data.AppThemeMode
 import com.example.data.ArtSpinRepository
 import com.example.data.BoardRepository
+import com.example.data.BoardZoomIndicatorMode
+import com.example.data.CharacterCardsRepository
 import com.example.data.ColorPalettesRepository
 import com.example.data.ImageOrganizerRepository
 import com.example.data.LocalGuestRepository
+import androidx.compose.ui.platform.LocalConfiguration
 import com.example.data.LocalStudioStrings
+import java.util.Locale
 import com.example.data.ReferenceCardsRepository
 import com.example.data.SketchbookRepository
 import com.example.data.StudioSettings
@@ -146,14 +166,17 @@ import com.example.model.RouletteShapeMode
 import com.example.model.TextCardItem
 import com.example.model.UiState
 import com.example.model.toComposeColorOrNull
+import com.example.ui.components.AppLibraryCategory
 import com.example.ui.components.EricaAsteriskIcon
 import com.example.ui.components.EricaWIcon
 import com.example.ui.components.HeaderTranslucentAsteriskWatermark
 import com.example.ui.components.LocalStudioOverlayHost
 import com.example.ui.components.PracticeTimerSheet
 import com.example.ui.components.StudioOverlayHostState
+import com.example.ui.components.TabIconStyleOnboardingOverlay
 import com.example.ui.components.TextCardPngExporter
 import com.example.ui.components.WheelEditorDialog
+import com.example.ui.screens.CharactersScreen
 import com.example.ui.screens.ColorScreen
 import com.example.ui.screens.OrganizerScreen
 import com.example.ui.screens.PureRefBoardScreen
@@ -162,6 +185,7 @@ import com.example.ui.screens.RouletteScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SketchbookScreen
 import com.example.ui.screens.TextoScreen
+import com.example.overlay.FloatingBoardService
 import com.example.ui.theme.AdaptiveCardPalette
 import com.example.ui.theme.WiggleTheme
 import com.example.ui.theme.extractAdaptiveCardPalette
@@ -169,6 +193,7 @@ import com.example.ui.theme.extractTopCardRouletteColors
 import com.example.ui.theme.getCachedAdaptiveCardPalette
 import com.example.ui.theme.toSavedData
 import com.example.ui.viewmodel.ArtSpinViewModel
+import com.example.ui.viewmodel.CharactersViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -215,6 +240,12 @@ enum class StudioTab(
         unselectedIcon = Icons.Outlined.TextFields,
         testTag = "nav_text"
     ),
+    CHARACTERS(
+        labelRes = R.string.tab_characters,
+        selectedIcon = Icons.Rounded.Face,
+        unselectedIcon = Icons.Outlined.Face,
+        testTag = "nav_characters"
+    ),
     COLOR(
         labelRes = R.string.tab_color,
         selectedIcon = Icons.Rounded.Palette,
@@ -250,6 +281,7 @@ enum class StudioTab(
         REFERENCES -> strings.tabCards
         BOARD -> strings.tabBoard
         TEXTO -> strings.tabText
+        CHARACTERS -> strings.tabCharacters
         COLOR -> strings.tabColor
         SKETCHBOOK -> strings.tabSketchbook
         ORGANIZER -> strings.tabOrganizer
@@ -261,10 +293,57 @@ enum class StudioTab(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            handleIncomingIntent(intent)
+        } else if (intent?.getBooleanExtra(FloatingBoardService.EXTRA_OPEN_BOARD_TAB, false) == true) {
+            WiggleApplication.requestOpenBoardTab()
+        }
         volumeControlStream = android.media.AudioManager.STREAM_MUSIC
         runCatching { enableEdgeToEdge() }
         setContent {
             AppNavigation()
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        if (intent.getBooleanExtra(FloatingBoardService.EXTRA_OPEN_BOARD_TAB, false)) {
+            WiggleApplication.requestOpenBoardTab()
+        }
+        val sharedUris = extractSharedImageUris(intent)
+        if (sharedUris.isNotEmpty()) {
+            WiggleApplication.requestPendingShareImages(sharedUris)
+        }
+    }
+
+    private fun extractSharedImageUris(intent: Intent): List<Uri> {
+        val action = intent.action ?: return emptyList()
+        if (action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) {
+            return emptyList()
+        }
+        val collected = LinkedHashSet<Uri>()
+        if (action == Intent.ACTION_SEND) {
+            IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?.let { collected.add(it) }
+        } else {
+            IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                ?.forEach { collected.add(it) }
+        }
+        val clip = intent.clipData
+        if (clip != null) {
+            for (i in 0 until clip.itemCount) {
+                clip.getItemAt(i)?.uri?.let { collected.add(it) }
+            }
+        }
+        val isImageMime = intent.type?.startsWith("image/") == true
+        return collected.filter { uri ->
+            isImageMime || (contentResolver.getType(uri)?.startsWith("image/") == true)
         }
     }
 }
@@ -277,14 +356,17 @@ fun AppNavigation() {
         runCatching { CredentialManager.create(context) }.getOrNull()
     }
     val firebaseAuth = remember(context) { resolveFirebaseAuthOrNull(context) }
-    val settingsStore = remember(context) { StudioSettingsStore(context) }
+    val settingsStore = remember(context) { WiggleApplication.sharedSettingsStore(context) }
     val settings by settingsStore.settings.collectAsStateWithLifecycle()
     val view = LocalView.current
     val activity = context as? ComponentActivity
     var topReferencePath by remember { mutableStateOf<String?>(null) }
     var importedFontsSnapshot by remember { mutableStateOf<List<ImportedFontItem>>(emptyList()) }
-    val adaptiveLightMode = settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT
-    val isDynamicAdaptiveMode = settings.themeMode == AppThemeMode.ADAPTIVE_CARD ||
+    val isSystemDark = isSystemInDarkTheme()
+    val adaptiveLightMode = settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
+        (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO && !isSystemDark)
+    val isDynamicAdaptiveMode = settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO ||
+        settings.themeMode == AppThemeMode.ADAPTIVE_CARD ||
         settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT
     var adaptivePalette by remember {
         mutableStateOf<AdaptiveCardPalette?>(
@@ -296,10 +378,11 @@ fun AppNavigation() {
         )
     }
 
-    var lastAppliedAdaptiveMode by remember { mutableStateOf(settings.themeMode) }
-    LaunchedEffect(settings.themeMode, topReferencePath) {
+    var lastAppliedAdaptiveKey by remember { mutableStateOf(settings.themeMode to adaptiveLightMode) }
+    LaunchedEffect(settings.themeMode, adaptiveLightMode, topReferencePath) {
         if (isDynamicAdaptiveMode) {
-            val modeChanged = lastAppliedAdaptiveMode != settings.themeMode
+            val currentKey = settings.themeMode to adaptiveLightMode
+            val modeChanged = lastAppliedAdaptiveKey != currentKey
             val startedMs = android.os.SystemClock.uptimeMillis()
             val cached = getCachedAdaptiveCardPalette(topReferencePath, lightMode = adaptiveLightMode)
             val resolved = cached ?: extractAdaptiveCardPalette(topReferencePath, lightMode = adaptiveLightMode)
@@ -308,33 +391,53 @@ fun AppNavigation() {
                 val remaining = 180L - elapsed
                 if (remaining > 0L) delay(remaining)
             }
-            lastAppliedAdaptiveMode = settings.themeMode
+            lastAppliedAdaptiveKey = currentKey
             if (resolved != null) {
                 adaptivePalette = resolved
+            } else if (modeChanged) {
+                adaptivePalette = null
             }
         } else {
-            lastAppliedAdaptiveMode = settings.themeMode
+            lastAppliedAdaptiveKey = settings.themeMode to adaptiveLightMode
             adaptivePalette = null
         }
     }
 
     val isLightTheme = settings.themeMode == AppThemeMode.PAPER ||
         settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
+        (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO && !isSystemDark) ||
         (settings.themeMode == AppThemeMode.ADAPTIVE_CARD && (adaptivePalette?.isLight == true)) ||
         (settings.themeMode == AppThemeMode.SAVED_ADAPTIVE && (settings.savedAdaptivePalette?.isLight == true))
-    val strings = remember(settings.language) { stringsForLanguage(settings.language) }
-    val primaryFontFamily = remember(settings.primaryFontKey, settings.language, importedFontsSnapshot) {
-        resolveUiFontFamily(settings.primaryFontKey, importedFontsSnapshot, settings.language)
+    val configuration = LocalConfiguration.current
+    val systemLocale = if (!configuration.locales.isEmpty) {
+        configuration.locales[0] ?: Locale.getDefault()
+    } else {
+        Locale.getDefault()
     }
-    val secondaryFontFamily = remember(settings.secondaryFontKey, settings.language, importedFontsSnapshot) {
-        resolveUiFontFamily(settings.secondaryFontKey, importedFontsSnapshot, settings.language)
+    val resolvedLanguage = remember(settings.followSystemLanguage, settings.language, systemLocale) {
+        settings.effectiveLanguage(systemLocale)
     }
-    val timerFontFamily = remember(settings.timerFontKey, settings.language, importedFontsSnapshot) {
-        resolveUiFontFamily(settings.timerFontKey, importedFontsSnapshot, settings.language)
+    val strings = remember(resolvedLanguage) { stringsForLanguage(resolvedLanguage) }
+    val primaryFontFamily = remember(settings.primaryFontKey, resolvedLanguage, importedFontsSnapshot) {
+        resolveUiFontFamily(settings.primaryFontKey, importedFontsSnapshot, resolvedLanguage)
+    }
+    val secondaryFontFamily = remember(settings.secondaryFontKey, resolvedLanguage, importedFontsSnapshot) {
+        resolveUiFontFamily(settings.secondaryFontKey, importedFontsSnapshot, resolvedLanguage)
+    }
+    val timerFontFamily = remember(settings.timerFontKey, resolvedLanguage, importedFontsSnapshot) {
+        resolveUiFontFamily(settings.timerFontKey, importedFontsSnapshot, resolvedLanguage)
     }
 
     LaunchedEffect(settings.soundEnabled) {
         StudioSoundEngine.isMuted = !settings.soundEnabled
+    }
+
+    LaunchedEffect(adaptivePalette) {
+        WiggleApplication.updateLiveAdaptivePalette(adaptivePalette)
+    }
+
+    LaunchedEffect(importedFontsSnapshot) {
+        WiggleApplication.updateLiveImportedFonts(importedFontsSnapshot)
     }
 
     LaunchedEffect(isLightTheme) {
@@ -354,7 +457,7 @@ fun AppNavigation() {
         }
     }
 
-    LaunchedEffect(isLightTheme, settings.isAppFullscreen, view) {
+    LaunchedEffect(isLightTheme, settings.isAppFullscreen, configuration.orientation, view) {
         runCatching {
             activity?.window?.let { win ->
                 val controller = WindowCompat.getInsetsController(win, view)
@@ -389,23 +492,7 @@ fun AppNavigation() {
         }
     }
 
-    var didAttemptAutoSignIn by rememberSaveable { mutableStateOf(false) }
-
-    LaunchedEffect(firebaseAuth) {
-        if (!didAttemptAutoSignIn) {
-            didAttemptAutoSignIn = true
-            if (firebaseAuth != null && runCatching { firebaseAuth.currentUser }.getOrNull() == null) {
-                attemptAutoSignIn(
-                    context = context,
-                    credentialManager = credentialManager,
-                    onAuthSuccess = {
-                        currentUser = runCatching { firebaseAuth.currentUser }.getOrNull()
-                    },
-                    onUnauthenticated = {},
-                    scope = scope
-                )
-            }
-        }
+    LaunchedEffect(Unit) {
         delay(1150L)
         showLaunchWordmark = false
     }
@@ -415,10 +502,17 @@ fun AppNavigation() {
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val shortSidePx = minOf(constraints.maxWidth, constraints.maxHeight).toFloat()
-        val effectiveDensity = remember(baseDensity, shortSidePx, settings.uiWidthDpOverride) {
-            if (settings.uiWidthDpOverride in 360..600 && shortSidePx > 0f) {
+        val shortSideDp = if (baseDensity.density > 0f) shortSidePx / baseDensity.density else 400f
+        val effectiveDensity = remember(baseDensity, shortSidePx, shortSideDp, settings.uiWidthDpOverride) {
+            val targetShortDp = when {
+                settings.uiWidthDpOverride in 360..600 -> settings.uiWidthDpOverride.toFloat()
+                // Auto-scale proportionally when resized into a narrow Android floating / split-screen window
+                shortSideDp in 100f..359f -> 360f
+                else -> null
+            }
+            if (targetShortDp != null && shortSidePx > 0f) {
                 Density(
-                    density = shortSidePx / settings.uiWidthDpOverride.toFloat(),
+                    density = (shortSidePx / targetShortDp).coerceAtLeast(0.72f),
                     fontScale = baseDensity.fontScale
                 )
             } else {
@@ -436,7 +530,8 @@ fun AppNavigation() {
                 primaryFontFamily = primaryFontFamily,
                 secondaryFontFamily = secondaryFontFamily,
                 adaptivePalette = adaptivePalette,
-                savedAdaptivePalette = settings.savedAdaptivePalette
+                savedAdaptivePalette = settings.savedAdaptivePalette,
+                systemInDarkTheme = isSystemDark
             ) {
             val saveCurrentAdaptiveTheme: () -> Unit = {
                 adaptivePalette?.toSavedData()?.let { saved ->
@@ -512,7 +607,20 @@ fun AppNavigation() {
                             onSelectSecondaryFont = { keyStr -> scope.launch { settingsStore.update { it.copy(secondaryFontKey = keyStr) } } },
                             onSelectTimerFont = { keyStr -> scope.launch { settingsStore.update { it.copy(timerFontKey = keyStr) } } },
                             timerFontFamily = timerFontFamily,
-                            onSelectLanguage = { lang -> scope.launch { settingsStore.update { it.copy(language = lang) } } },
+                            onSelectLanguage = { lang ->
+                                scope.launch {
+                                    settingsStore.update {
+                                        if (lang == null) {
+                                            it.copy(
+                                                followSystemLanguage = true,
+                                                language = AppLanguage.fromLocale(systemLocale)
+                                            )
+                                        } else {
+                                            it.copy(followSystemLanguage = false, language = lang)
+                                        }
+                                    }
+                                }
+                            },
                             onToggleAppFullscreen = { full -> scope.launch { settingsStore.update { it.copy(isAppFullscreen = full) } } },
                             onSelectUiWidthDpOverride = { dpVal ->
                                 val clamped = if (dpVal == 0) 0 else dpVal.coerceIn(360, 600)
@@ -522,6 +630,7 @@ fun AppNavigation() {
                             onToggleAsteriskTabIcons = { enabled -> scope.launch { settingsStore.update { it.copy(asteriskTabIcons = enabled) } } },
                             onToggleAsteriskRoulettePointer = { enabled -> scope.launch { settingsStore.update { it.copy(asteriskRoulettePointer = enabled) } } },
                             onToggleHeaderAsteriskWatermark = { show -> scope.launch { settingsStore.update { it.copy(showHeaderAsteriskWatermark = show) } } },
+                            onToggleAnimateHeaderAsterisk = { animate -> scope.launch { settingsStore.update { it.copy(animateHeaderAsteriskWatermark = animate) } } },
                             onToggleShowCardPixelation = { show -> scope.launch { settingsStore.update { it.copy(showCardPixelation = show) } } },
                             onTogglePixelDimPreset = { dim ->
                                 scope.launch {
@@ -539,10 +648,95 @@ fun AppNavigation() {
                             onAddCustomPixelPreset = addCustomPixelPreset,
                             onToggleShowCardBlur = { show -> scope.launch { settingsStore.update { it.copy(showCardBlur = show) } } },
                             onUpdateBlurIntensity = { intensity -> scope.launch { settingsStore.update { it.copy(blurIntensity = intensity.coerceIn(6, 40)) } } },
+                            onSelectBoardZoomIndicatorMode = { mode ->
+                                scope.launch { settingsStore.update { it.copy(boardZoomIndicatorMode = mode) } }
+                            },
+                            onToggleHideFilterSavePngButtons = { hide ->
+                                scope.launch { settingsStore.update { it.copy(hideFilterSavePngButtons = hide) } }
+                            },
                             onToggleDoubleReferenceCards = toggleDoubleReferenceCards,
                             onToggleReferenceBlackMargin = toggleReferenceBlackMargin,
+                            onToggleHideReferenceTimer = { hide ->
+                                scope.launch { settingsStore.update { it.copy(hideReferenceTimer = hide) } }
+                            },
                             onUpdateRefCustomTimerSeconds = { secs ->
                                 scope.launch { settingsStore.update { it.copy(refCustomTimerSeconds = secs.coerceIn(0, 3600)) } }
+                            },
+                            onToggleEnableFbx3dImport = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(enableFbx3dImport = enabled) } }
+                            },
+                            onToggleUltraPerformanceMode = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(ultraPerformanceMode = enabled) } }
+                            },
+                            onTogglePerfStrictCulling = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfStrictViewportCulling = enabled) } }
+                            },
+                            onSelectPerfDistantCompression = { level ->
+                                val mappedPct = when (level.coerceIn(0, 2)) {
+                                    0 -> 0
+                                    1 -> 50
+                                    else -> 80
+                                }
+                                scope.launch {
+                                    settingsStore.update {
+                                        it.copy(
+                                            perfDistantCompressionLevel = level.coerceIn(0, 2),
+                                            perfCompressionPercent = mappedPct
+                                        )
+                                    }
+                                }
+                            },
+                            onUpdatePerfCompressionPercent = { pct ->
+                                val clamped = pct.coerceIn(0, 100)
+                                val mappedLevel = when {
+                                    clamped < 20 -> 0
+                                    clamped < 60 -> 1
+                                    else -> 2
+                                }
+                                scope.launch {
+                                    settingsStore.update {
+                                        it.copy(
+                                            perfCompressionPercent = clamped,
+                                            perfDistantCompressionLevel = mappedLevel
+                                        )
+                                    }
+                                }
+                            },
+                            onTogglePerfImageAntialiasing = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfImageAntialiasing = enabled) } }
+                            },
+                            onSelectPerfMaxTexturePx = { maxPx ->
+                                scope.launch { settingsStore.update { it.copy(perfMaxTexturePx = maxPx.coerceIn(512, 2048)) } }
+                            },
+                            onTogglePerfPauseAnimated = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfPauseAnimatedBoardItems = enabled) } }
+                            },
+                            onTogglePerfForceRgb565 = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfForceRgb565 = enabled) } }
+                            },
+                            onTogglePerfDeferDecode = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfDeferDecodeWhileMoving = enabled) } }
+                            },
+                            onTogglePerfDisableEffects = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfDisableCanvasEffects = enabled) } }
+                            },
+                            onTogglePerfReduceAnims = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfReduceAppAnimations = enabled) } }
+                            },
+                            onSelectOrganizerViewMode = { mode ->
+                                scope.launch { settingsStore.update { it.copy(organizerViewModeName = mode.name) } }
+                            },
+                            onToggleOrganizerRealAspectRatio = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(organizerRealAspectRatio = enabled) } }
+                            },
+                            onUpdateOrganizerGridCellDp = { cellDp ->
+                                scope.launch { settingsStore.update { it.copy(organizerGridCellDp = cellDp.coerceIn(72f, 260f)) } }
+                            },
+                            onUpdateCharacterPaletteRatio = { ratio ->
+                                scope.launch { settingsStore.update { it.copy(characterPaletteRatio = ratio.coerceIn(0.18f, 0.52f)) } }
+                            },
+                            onUpdateCharacterPanelRatio = { ratio ->
+                                scope.launch { settingsStore.update { it.copy(characterPanelRatio = ratio.coerceIn(0.30f, 0.74f)) } }
                             },
                             onToggleRouletteShowDividers = { show ->
                                 scope.launch { settingsStore.update { it.copy(rouletteShowDividers = show) } }
@@ -567,8 +761,11 @@ fun AppNavigation() {
                             },
                             onMoveTabOrder = moveTabOrder,
                             onRenameTab = renameTab,
+                            onSaveLastSelectedTab = { tab ->
+                                scope.launch { settingsStore.update { it.copy(lastSelectedTabName = tab.name) } }
+                            },
                             onToggleSoundEnabled = { enabled -> scope.launch { settingsStore.update { it.copy(soundEnabled = enabled) } } },
-                            onResetPreferences = { scope.launch { settingsStore.update { StudioSettings() } } },
+                            onResetPreferences = { scope.launch { settingsStore.update { StudioSettings(hasChosenTabIconStyle = true) } } },
                             onTopReferencePathChanged = { topReferencePath = it },
                             onImportedFontsChanged = { importedFontsSnapshot = it },
                             externalMessage = signInErrorMessage,
@@ -600,7 +797,20 @@ fun AppNavigation() {
                             onSelectSecondaryFont = { keyStr -> scope.launch { settingsStore.update { it.copy(secondaryFontKey = keyStr) } } },
                             onSelectTimerFont = { keyStr -> scope.launch { settingsStore.update { it.copy(timerFontKey = keyStr) } } },
                             timerFontFamily = timerFontFamily,
-                            onSelectLanguage = { lang -> scope.launch { settingsStore.update { it.copy(language = lang) } } },
+                            onSelectLanguage = { lang ->
+                                scope.launch {
+                                    settingsStore.update {
+                                        if (lang == null) {
+                                            it.copy(
+                                                followSystemLanguage = true,
+                                                language = AppLanguage.fromLocale(systemLocale)
+                                            )
+                                        } else {
+                                            it.copy(followSystemLanguage = false, language = lang)
+                                        }
+                                    }
+                                }
+                            },
                             onToggleAppFullscreen = { full -> scope.launch { settingsStore.update { it.copy(isAppFullscreen = full) } } },
                             onSelectUiWidthDpOverride = { dpVal ->
                                 val clamped = if (dpVal == 0) 0 else dpVal.coerceIn(360, 600)
@@ -610,6 +820,7 @@ fun AppNavigation() {
                             onToggleAsteriskTabIcons = { enabled -> scope.launch { settingsStore.update { it.copy(asteriskTabIcons = enabled) } } },
                             onToggleAsteriskRoulettePointer = { enabled -> scope.launch { settingsStore.update { it.copy(asteriskRoulettePointer = enabled) } } },
                             onToggleHeaderAsteriskWatermark = { show -> scope.launch { settingsStore.update { it.copy(showHeaderAsteriskWatermark = show) } } },
+                            onToggleAnimateHeaderAsterisk = { animate -> scope.launch { settingsStore.update { it.copy(animateHeaderAsteriskWatermark = animate) } } },
                             onToggleShowCardPixelation = { show -> scope.launch { settingsStore.update { it.copy(showCardPixelation = show) } } },
                             onTogglePixelDimPreset = { dim ->
                                 scope.launch {
@@ -627,10 +838,95 @@ fun AppNavigation() {
                             onAddCustomPixelPreset = addCustomPixelPreset,
                             onToggleShowCardBlur = { show -> scope.launch { settingsStore.update { it.copy(showCardBlur = show) } } },
                             onUpdateBlurIntensity = { intensity -> scope.launch { settingsStore.update { it.copy(blurIntensity = intensity.coerceIn(6, 40)) } } },
+                            onSelectBoardZoomIndicatorMode = { mode ->
+                                scope.launch { settingsStore.update { it.copy(boardZoomIndicatorMode = mode) } }
+                            },
+                            onToggleHideFilterSavePngButtons = { hide ->
+                                scope.launch { settingsStore.update { it.copy(hideFilterSavePngButtons = hide) } }
+                            },
                             onToggleDoubleReferenceCards = toggleDoubleReferenceCards,
                             onToggleReferenceBlackMargin = toggleReferenceBlackMargin,
+                            onToggleHideReferenceTimer = { hide ->
+                                scope.launch { settingsStore.update { it.copy(hideReferenceTimer = hide) } }
+                            },
                             onUpdateRefCustomTimerSeconds = { secs ->
                                 scope.launch { settingsStore.update { it.copy(refCustomTimerSeconds = secs.coerceIn(0, 3600)) } }
+                            },
+                            onToggleEnableFbx3dImport = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(enableFbx3dImport = enabled) } }
+                            },
+                            onToggleUltraPerformanceMode = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(ultraPerformanceMode = enabled) } }
+                            },
+                            onTogglePerfStrictCulling = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfStrictViewportCulling = enabled) } }
+                            },
+                            onSelectPerfDistantCompression = { level ->
+                                val mappedPct = when (level.coerceIn(0, 2)) {
+                                    0 -> 0
+                                    1 -> 50
+                                    else -> 80
+                                }
+                                scope.launch {
+                                    settingsStore.update {
+                                        it.copy(
+                                            perfDistantCompressionLevel = level.coerceIn(0, 2),
+                                            perfCompressionPercent = mappedPct
+                                        )
+                                    }
+                                }
+                            },
+                            onUpdatePerfCompressionPercent = { pct ->
+                                val clamped = pct.coerceIn(0, 100)
+                                val mappedLevel = when {
+                                    clamped < 20 -> 0
+                                    clamped < 60 -> 1
+                                    else -> 2
+                                }
+                                scope.launch {
+                                    settingsStore.update {
+                                        it.copy(
+                                            perfCompressionPercent = clamped,
+                                            perfDistantCompressionLevel = mappedLevel
+                                        )
+                                    }
+                                }
+                            },
+                            onTogglePerfImageAntialiasing = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfImageAntialiasing = enabled) } }
+                            },
+                            onSelectPerfMaxTexturePx = { maxPx ->
+                                scope.launch { settingsStore.update { it.copy(perfMaxTexturePx = maxPx.coerceIn(512, 2048)) } }
+                            },
+                            onTogglePerfPauseAnimated = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfPauseAnimatedBoardItems = enabled) } }
+                            },
+                            onTogglePerfForceRgb565 = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfForceRgb565 = enabled) } }
+                            },
+                            onTogglePerfDeferDecode = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfDeferDecodeWhileMoving = enabled) } }
+                            },
+                            onTogglePerfDisableEffects = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfDisableCanvasEffects = enabled) } }
+                            },
+                            onTogglePerfReduceAnims = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(perfReduceAppAnimations = enabled) } }
+                            },
+                            onSelectOrganizerViewMode = { mode ->
+                                scope.launch { settingsStore.update { it.copy(organizerViewModeName = mode.name) } }
+                            },
+                            onToggleOrganizerRealAspectRatio = { enabled ->
+                                scope.launch { settingsStore.update { it.copy(organizerRealAspectRatio = enabled) } }
+                            },
+                            onUpdateOrganizerGridCellDp = { cellDp ->
+                                scope.launch { settingsStore.update { it.copy(organizerGridCellDp = cellDp.coerceIn(72f, 260f)) } }
+                            },
+                            onUpdateCharacterPaletteRatio = { ratio ->
+                                scope.launch { settingsStore.update { it.copy(characterPaletteRatio = ratio.coerceIn(0.18f, 0.52f)) } }
+                            },
+                            onUpdateCharacterPanelRatio = { ratio ->
+                                scope.launch { settingsStore.update { it.copy(characterPanelRatio = ratio.coerceIn(0.30f, 0.74f)) } }
                             },
                             onToggleRouletteShowDividers = { show ->
                                 scope.launch { settingsStore.update { it.copy(rouletteShowDividers = show) } }
@@ -655,8 +951,11 @@ fun AppNavigation() {
                             },
                             onMoveTabOrder = moveTabOrder,
                             onRenameTab = renameTab,
+                            onSaveLastSelectedTab = { tab ->
+                                scope.launch { settingsStore.update { it.copy(lastSelectedTabName = tab.name) } }
+                            },
                             onToggleSoundEnabled = { enabled -> scope.launch { settingsStore.update { it.copy(soundEnabled = enabled) } } },
-                            onResetPreferences = { scope.launch { settingsStore.update { StudioSettings() } } },
+                            onResetPreferences = { scope.launch { settingsStore.update { StudioSettings(hasChosenTabIconStyle = true) } } },
                             onTopReferencePathChanged = { topReferencePath = it },
                             onImportedFontsChanged = { importedFontsSnapshot = it },
                             externalMessage = signInErrorMessage,
@@ -687,10 +986,34 @@ fun AppNavigation() {
                     }
                 }
 
-                // Active full-screen studio overlays rendered inside root edge-to-edge Box
-                overlayHost.activeContent?.invoke()
-                BackHandler(enabled = overlayHost.activeKey != null) {
+                // Active full-screen studio overlays (stacked in Z-order) rendered inside root edge-to-edge Box
+                overlayHost.entries.forEach { entry ->
+                    key(entry.key) {
+                        entry.content()
+                    }
+                }
+                BackHandler(enabled = overlayHost.entries.isNotEmpty()) {
                     overlayHost.dismissActive()
+                }
+
+                // First-launch bottom bar icon style chooser (Asterisk vs Standard icons)
+                AnimatedVisibility(
+                    visible = !showLaunchWordmark && !settings.hasChosenTabIconStyle,
+                    exit = fadeOut(tween(durationMillis = 240))
+                ) {
+                    TabIconStyleOnboardingOverlay(
+                        initialUseAsterisk = settings.asteriskTabIcons,
+                        onConfirm = { useAsterisk ->
+                            scope.launch {
+                                settingsStore.update {
+                                    it.copy(
+                                        asteriskTabIcons = useAsterisk,
+                                        hasChosenTabIconStyle = true
+                                    )
+                                }
+                            }
+                        }
+                    )
                 }
 
                 // Animated Wiggle* launch overlay in Erica One Regular with true-center spinning asterisk
@@ -756,27 +1079,49 @@ fun WiggleStudioRoot(
     onSelectSecondaryFont: (String) -> Unit,
     onSelectTimerFont: (String) -> Unit,
     timerFontFamily: FontFamily,
-    onSelectLanguage: (AppLanguage) -> Unit,
+    onSelectLanguage: (AppLanguage?) -> Unit,
     onToggleAppFullscreen: (Boolean) -> Unit,
     onSelectUiWidthDpOverride: (Int) -> Unit,
     onToggleHideTabLabels: (Boolean) -> Unit,
     onToggleAsteriskTabIcons: (Boolean) -> Unit,
     onToggleAsteriskRoulettePointer: (Boolean) -> Unit,
     onToggleHeaderAsteriskWatermark: (Boolean) -> Unit,
+    onToggleAnimateHeaderAsterisk: (Boolean) -> Unit = {},
     onToggleShowCardPixelation: (Boolean) -> Unit,
     onTogglePixelDimPreset: (Int) -> Unit,
     onAddCustomPixelPreset: (Int) -> Unit,
     onToggleShowCardBlur: (Boolean) -> Unit,
     onUpdateBlurIntensity: (Int) -> Unit,
+    onSelectBoardZoomIndicatorMode: (BoardZoomIndicatorMode) -> Unit = {},
+    onToggleHideFilterSavePngButtons: (Boolean) -> Unit = {},
     onToggleDoubleReferenceCards: (Boolean) -> Unit,
     onToggleReferenceBlackMargin: (Boolean) -> Unit,
+    onToggleHideReferenceTimer: (Boolean) -> Unit,
     onUpdateRefCustomTimerSeconds: (Int) -> Unit,
+    onToggleEnableFbx3dImport: (Boolean) -> Unit = {},
+    onToggleUltraPerformanceMode: (Boolean) -> Unit = {},
+    onTogglePerfStrictCulling: (Boolean) -> Unit = {},
+    onSelectPerfDistantCompression: (Int) -> Unit = {},
+    onUpdatePerfCompressionPercent: (Int) -> Unit = {},
+    onTogglePerfImageAntialiasing: (Boolean) -> Unit = {},
+    onSelectPerfMaxTexturePx: (Int) -> Unit = {},
+    onTogglePerfPauseAnimated: (Boolean) -> Unit = {},
+    onTogglePerfForceRgb565: (Boolean) -> Unit = {},
+    onTogglePerfDeferDecode: (Boolean) -> Unit = {},
+    onTogglePerfDisableEffects: (Boolean) -> Unit = {},
+    onTogglePerfReduceAnims: (Boolean) -> Unit = {},
+    onSelectOrganizerViewMode: (com.example.model.OrganizerViewMode) -> Unit = {},
+    onToggleOrganizerRealAspectRatio: (Boolean) -> Unit = {},
+    onUpdateOrganizerGridCellDp: (Float) -> Unit = {},
+    onUpdateCharacterPaletteRatio: (Float) -> Unit = {},
+    onUpdateCharacterPanelRatio: (Float) -> Unit = {},
     onToggleRouletteShowDividers: (Boolean) -> Unit,
     onSelectRouletteShape: (RouletteShapeMode) -> Unit,
     onToggleRouletteSyncCardColors: (Boolean) -> Unit,
     onToggleTabEnabled: (StudioTab, Boolean) -> Unit,
     onMoveTabOrder: (StudioTab, Int) -> Unit,
     onRenameTab: (StudioTab, String) -> Unit,
+    onSaveLastSelectedTab: (StudioTab) -> Unit = {},
     onToggleSoundEnabled: (Boolean) -> Unit,
     onResetPreferences: () -> Unit,
     onTopReferencePathChanged: (String?) -> Unit,
@@ -807,7 +1152,7 @@ fun WiggleStudioRoot(
                 ArtSpinViewModel(
                     repository = dataSource,
                     referenceRepository = ReferenceCardsRepository(app),
-                    boardRepository = BoardRepository(app),
+                    boardRepository = WiggleApplication.sharedBoardRepository(app),
                     textCardsRepository = TextCardsRepository(app),
                     colorPalettesRepository = ColorPalettesRepository(app),
                     sketchbookRepository = SketchbookRepository(app),
@@ -819,113 +1164,27 @@ fun WiggleStudioRoot(
         }
     )
 
+    val charactersViewModel: CharactersViewModel = viewModel(
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                CharactersViewModel(CharacterCardsRepository(app))
+            }
+        }
+    )
+
     val context = LocalContext.current
     val strings = LocalStudioStrings.current
-    val wheelsState by viewModel.wheelsState.collectAsStateWithLifecycle()
-    val referenceCards by viewModel.referenceCards.collectAsStateWithLifecycle()
-    val referenceStacks by viewModel.referenceStacks.collectAsStateWithLifecycle()
-    val activeReferenceStack by viewModel.activeReferenceStack.collectAsStateWithLifecycle()
-    val boards by viewModel.boards.collectAsStateWithLifecycle()
-    val activeBoard by viewModel.activeBoard.collectAsStateWithLifecycle()
-    val canBoardUndo by viewModel.canBoardUndo.collectAsStateWithLifecycle()
-    val canBoardRedo by viewModel.canBoardRedo.collectAsStateWithLifecycle()
-    val textCards by viewModel.textCards.collectAsStateWithLifecycle()
-    val presentationSlides by viewModel.presentationSlides.collectAsStateWithLifecycle()
-    val textLibraries by viewModel.textLibraries.collectAsStateWithLifecycle()
-    val activeTextLibrary by viewModel.activeTextLibrary.collectAsStateWithLifecycle()
-    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
-    val collageCardIds by viewModel.collageCardIds.collectAsStateWithLifecycle()
-    val savedPalettes by viewModel.savedPalettes.collectAsStateWithLifecycle()
-    val colorLibraries by viewModel.colorLibraries.collectAsStateWithLifecycle()
-    val activeColorLibrary by viewModel.activeColorLibrary.collectAsStateWithLifecycle()
-    val sketchbooks by viewModel.sketchbooks.collectAsStateWithLifecycle()
-    val activeSketchbookId by viewModel.activeSketchbookId.collectAsStateWithLifecycle()
-    val sketchbookViewState by viewModel.sketchbookViewState.collectAsStateWithLifecycle()
-    val organizerFolders by viewModel.organizerFolders.collectAsStateWithLifecycle()
-    val organizerTags by viewModel.organizerTags.collectAsStateWithLifecycle()
-    val organizerItems by viewModel.organizerItems.collectAsStateWithLifecycle()
-    val refSessionState by viewModel.refSessionState.collectAsStateWithLifecycle()
-    val selectedWheelId by viewModel.selectedWheelId.collectAsStateWithLifecycle()
-    val lastWinningWord by viewModel.lastWinningWord.collectAsStateWithLifecycle()
-    val isSpinning by viewModel.isSpinning.collectAsStateWithLifecycle()
-    val lockedWordsByWheel by viewModel.lockedWordsByWheel.collectAsStateWithLifecycle()
-    val autoLockAfterSpin by viewModel.autoLockAfterSpin.collectAsStateWithLifecycle()
-    val timerState by viewModel.timerState.collectAsStateWithLifecycle()
-    val isPinterestImporting by viewModel.isPinterestImporting.collectAsStateWithLifecycle()
 
-    val topRefPath = referenceCards.firstOrNull()?.filePath
-    val activeWheelWordCount = (wheelsState as? UiState.Success)?.data?.let { list ->
-        (list.firstOrNull { it.id == selectedWheelId } ?: list.firstOrNull())?.words?.size
-    } ?: 12
-    var rouletteSyncedColors by remember { mutableStateOf<List<Color>?>(null) }
-
-    LaunchedEffect(topRefPath) {
-        onTopReferencePathChanged(topRefPath)
-    }
-
-    LaunchedEffect(settings.rouletteSyncCardColors, topRefPath, activeWheelWordCount) {
-        if (settings.rouletteSyncCardColors && !topRefPath.isNullOrBlank()) {
-            val hexes = extractTopCardRouletteColors(
-                filePath = topRefPath,
-                count = activeWheelWordCount.coerceAtLeast(12)
-            )
-            rouletteSyncedColors = hexes.mapNotNull { it.toComposeColorOrNull() }.takeIf { it.isNotEmpty() }
-        } else {
-            rouletteSyncedColors = null
-        }
-    }
-
-    val warmedMainRefPaths = remember { HashSet<String>() }
-    val refContentSignature = remember(referenceCards) {
-        referenceCards.map { "${it.id}|${it.filePath}|${it.secondaryFilePath.orEmpty()}" }.toSet()
-    }
-
-    LaunchedEffect(refContentSignature) {
-        if (referenceCards.isEmpty()) return@LaunchedEffect
-        val loader = context.imageLoader
-        referenceCards.take(16).forEach { card ->
-            if (card.textCard == null && card.filePath.isNotBlank() && warmedMainRefPaths.add(card.filePath)) {
-                loader.enqueue(
-                    ImageRequest.Builder(context)
-                        .data(File(card.filePath))
-                        .size(960)
-                        .precision(Precision.INEXACT)
-                        .memoryCacheKey("ref_${card.filePath}_960")
-                        .crossfade(false)
-                        .build()
-                )
-            }
-            card.secondaryFilePath?.takeIf { it.isNotBlank() }?.let { secPath ->
-                if (warmedMainRefPaths.add(secPath)) {
-                    loader.enqueue(
-                        ImageRequest.Builder(context)
-                            .data(File(secPath))
-                            .size(960)
-                            .precision(Precision.INEXACT)
-                            .memoryCacheKey("ref_${secPath}_960")
-                            .crossfade(false)
-                            .build()
-                    )
-                }
-            }
-        }
-        if (warmedMainRefPaths.size > 160) warmedMainRefPaths.clear()
-    }
-
-    LaunchedEffect(refContentSignature, settings.themeMode) {
-        if (settings.themeMode == AppThemeMode.ADAPTIVE_CARD || settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT) {
-            val light = settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT
-            withContext(Dispatchers.IO) {
-                referenceCards.take(24).forEach { card ->
-                    extractAdaptiveCardPalette(card.filePath, lightMode = light)
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(importedFonts) {
-        onImportedFontsChanged(importedFonts)
-    }
+    StudioSideEffectsHost(
+        viewModel = viewModel,
+        charactersViewModel = charactersViewModel,
+        settings = settings,
+        onTopReferencePathChanged = onTopReferencePathChanged,
+        onImportedFontsChanged = onImportedFontsChanged
+    )
 
     val orderedTabs = remember(settings.tabOrder) {
         val byName = StudioTab.entries.associateBy { it.name }
@@ -935,7 +1194,48 @@ fun WiggleStudioRoot(
         orderedTabs.filter { it == StudioTab.SETTINGS || it.name in settings.enabledTabs }
     }
 
-    var currentTab by rememberSaveable { mutableStateOf(StudioTab.REFERENCES) }
+    val savedInitialTab = StudioTab.entries.firstOrNull { it.name == settings.lastSelectedTabName }
+        ?.takeIf { it in visibleTabs }
+        ?: (visibleTabs.firstOrNull { it == StudioTab.REFERENCES } ?: visibleTabs.firstOrNull() ?: StudioTab.SETTINGS)
+    var currentTab by rememberSaveable { mutableStateOf(savedInitialTab) }
+    var didApplyInitialSavedTab by rememberSaveable { mutableStateOf(settings.lastSelectedTabName.isNotBlank()) }
+    var userChangedTabManually by rememberSaveable { mutableStateOf(false) }
+
+    fun navigateToTab(target: StudioTab) {
+        userChangedTabManually = true
+        didApplyInitialSavedTab = true
+        if (target !in visibleTabs) {
+            onToggleTabEnabled(target, true)
+        }
+        currentTab = target
+        onSaveLastSelectedTab(target)
+    }
+
+    LaunchedEffect(settings.lastSelectedTabName, visibleTabs) {
+        if (!didApplyInitialSavedTab && !userChangedTabManually && settings.lastSelectedTabName.isNotBlank()) {
+            val saved = StudioTab.entries.firstOrNull { it.name == settings.lastSelectedTabName }
+            if (saved != null && saved in visibleTabs) {
+                currentTab = saved
+            }
+            didApplyInitialSavedTab = true
+        }
+    }
+
+    val openBoardTabSeq by WiggleApplication.openBoardTabSeq.collectAsStateWithLifecycle()
+    var lastHandledOpenBoardSeq by rememberSaveable { mutableStateOf(0L) }
+    LaunchedEffect(openBoardTabSeq, visibleTabs) {
+        if (openBoardTabSeq > lastHandledOpenBoardSeq) {
+            lastHandledOpenBoardSeq = openBoardTabSeq
+            if (StudioTab.BOARD in visibleTabs) {
+                didApplyInitialSavedTab = true
+                currentTab = StudioTab.BOARD
+                onSaveLastSelectedTab(StudioTab.BOARD)
+            }
+        }
+    }
+    val pendingShareState by WiggleApplication.pendingShareImages.collectAsStateWithLifecycle()
+    val pendingShareSeq = pendingShareState.first
+    val pendingShareUris = pendingShareState.second
     var isBoardFullscreen by rememberSaveable { mutableStateOf(false) }
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingWheel by remember { mutableStateOf<ArtistWheel?>(null) }
@@ -956,11 +1256,12 @@ fun WiggleStudioRoot(
             val card = pendingRefExportCard
             pendingRefExportCard = null
             if (uri != null && card != null) {
+                val latestFonts = viewModel.importedFonts.value
                 scope.launch {
                     TextCardPngExporter.saveToGalleryOrUri(
                         context = context,
                         card = card,
-                        importedFonts = importedFonts,
+                        importedFonts = latestFonts,
                         targetUri = uri,
                         successMessage = strings.pngExportSuccessMsg
                     )
@@ -973,19 +1274,126 @@ fun WiggleStudioRoot(
 
     LaunchedEffect(visibleTabs) {
         if (currentTab !in visibleTabs) {
-            currentTab = visibleTabs.firstOrNull() ?: StudioTab.SETTINGS
+            val fallback = visibleTabs.firstOrNull() ?: StudioTab.SETTINGS
+            currentTab = fallback
+        }
+    }
+
+    if (pendingShareUris.isNotEmpty()) {
+        AlertDialog(
+            onDismissRequest = { WiggleApplication.consumePendingShareImages(pendingShareSeq) },
+            title = { Text("${strings.shareReceiveTitle} (${pendingShareUris.size})") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = strings.shareReceiveSubtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            val uris = pendingShareUris
+                            WiggleApplication.consumePendingShareImages(pendingShareSeq)
+                            viewModel.importBoardImages(uris)
+                            navigateToTab(StudioTab.BOARD)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_target_board_button")
+                    ) {
+                        Text(strings.shareTargetBoard)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val uris = pendingShareUris
+                            WiggleApplication.consumePendingShareImages(pendingShareSeq)
+                            viewModel.importReferenceImages(uris)
+                            navigateToTab(StudioTab.REFERENCES)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_target_cards_button")
+                    ) {
+                        Text(strings.shareTargetCards)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val uris = pendingShareUris
+                            WiggleApplication.consumePendingShareImages(pendingShareSeq)
+                            viewModel.importOrganizerPhotos(null, uris)
+                            navigateToTab(StudioTab.ORGANIZER)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_target_organizer_button")
+                    ) {
+                        Text(strings.shareTargetOrganizer)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val uris = pendingShareUris
+                            WiggleApplication.consumePendingShareImages(pendingShareSeq)
+                            charactersViewModel.addImagesFromUris(
+                                uris = uris,
+                                onLimitReached = { viewModel.showStudioMessage(strings.charactersMaxImagesMsg) },
+                                onError = { err -> viewModel.showStudioMessage(err) }
+                            )
+                            navigateToTab(StudioTab.CHARACTERS)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_target_characters_button")
+                    ) {
+                        Text(strings.shareTargetCharacters)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { WiggleApplication.consumePendingShareImages(pendingShareSeq) },
+                    modifier = Modifier.testTag("share_target_cancel_button")
+                ) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
+    var snackbarJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun showBriefSnackbar(message: String) {
+        snackbarJob?.cancel()
+        snackbarHostState.currentSnackbarData?.dismiss()
+        snackbarJob = scope.launch {
+            val dismissTimer = launch {
+                kotlinx.coroutines.delay(1800L)
+                snackbarHostState.currentSnackbarData?.dismiss()
+            }
+            try {
+                snackbarHostState.showSnackbar(
+                    message = message,
+                    duration = androidx.compose.material3.SnackbarDuration.Indefinite
+                )
+            } finally {
+                dismissTimer.cancel()
+            }
         }
     }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { message ->
-            snackbarHostState.showSnackbar(message)
+            showBriefSnackbar(message)
         }
     }
 
     LaunchedEffect(externalMessage) {
         if (!externalMessage.isNullOrBlank()) {
-            scope.launch { snackbarHostState.showSnackbar(externalMessage) }
+            showBriefSnackbar(externalMessage)
             onConsumeExternalMessage()
         }
     }
@@ -996,7 +1404,7 @@ fun WiggleStudioRoot(
     } else if (settings.isAppFullscreen) {
         BackHandler { onToggleAppFullscreen(false) }
     } else if (currentTab != homeTab) {
-        BackHandler { currentTab = homeTab }
+        BackHandler { navigateToTab(homeTab) }
     }
 
     if (showCreateDialog) {
@@ -1022,14 +1430,9 @@ fun WiggleStudioRoot(
         )
     }
 
-    PracticeTimerSheet(
-        state = timerState,
-        timerFontFamily = timerFontFamily,
-        onSelectDuration = viewModel::selectTimerDuration,
-        onToggleRunning = viewModel::toggleTimerRunning,
-        onAddMinute = viewModel::addOneMinuteToTimer,
-        onComplete = viewModel::completePracticeSession,
-        onDismiss = viewModel::dismissPracticeTimer
+    PracticeTimerSheetHost(
+        viewModel = viewModel,
+        timerFontFamily = timerFontFamily
     )
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -1047,19 +1450,53 @@ fun WiggleStudioRoot(
                         currentTab = currentTab,
                         settings = settings,
                         strings = strings,
-                        onSelectTab = { currentTab = it }
+                        onSelectTab = { navigateToTab(it) }
                     )
                 }
             }
         ) { innerPadding ->
+            val supportsExternalImageDrop = currentTab == StudioTab.REFERENCES ||
+                currentTab == StudioTab.BOARD ||
+                currentTab == StudioTab.SKETCHBOOK ||
+                currentTab == StudioTab.ORGANIZER ||
+                currentTab == StudioTab.CHARACTERS
+            val isExternalDragHovering = com.example.ui.components.rememberExternalImageDropHoverState(
+                enabled = supportsExternalImageDrop,
+                onImagesDropped = { uris ->
+                    if (uris.isEmpty()) return@rememberExternalImageDropHoverState
+                    when (currentTab) {
+                        StudioTab.REFERENCES -> viewModel.importReferenceImages(uris)
+                        StudioTab.BOARD -> viewModel.importBoardImages(uris)
+                        StudioTab.SKETCHBOOK -> {
+                            val targetBookId = (viewModel.sketchbookViewState.value.openedBookId
+                                ?: viewModel.activeSketchbookId.value)
+                                .orEmpty()
+                                .ifBlank { viewModel.sketchbooks.value.firstOrNull()?.id.orEmpty() }
+                            if (targetBookId.isNotBlank()) {
+                                viewModel.addSketchbookPagesFromUris(targetBookId, uris)
+                            }
+                        }
+                        StudioTab.ORGANIZER -> viewModel.importOrganizerPhotos(null, uris)
+                        StudioTab.CHARACTERS -> charactersViewModel.addImagesFromUris(
+                            uris = uris,
+                            onLimitReached = { viewModel.showStudioMessage(strings.charactersMaxImagesMsg) },
+                            onError = { err -> viewModel.showStudioMessage(err) }
+                        )
+                        else -> Unit
+                    }
+                }
+            )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
             ) {
+                val reduceAnims = settings.ultraPerformanceMode && settings.perfReduceAppAnimations
                 HeaderTranslucentAsteriskWatermark(
                     visible = settings.showHeaderAsteriskWatermark && !hideChrome && currentTab != StudioTab.BOARD,
-                    tint = MaterialTheme.colorScheme.onBackground,
+                    tint = MaterialTheme.colorScheme.primary,
+                    alpha = 0.095f,
+                    animate = settings.animateHeaderAsteriskWatermark && !reduceAnims,
                     modifier = Modifier
                         .size(340.dp)
                         .align(Alignment.TopStart)
@@ -1072,7 +1509,7 @@ fun WiggleStudioRoot(
                             currentTab = currentTab,
                             settings = settings,
                             strings = strings,
-                            onSelectTab = { currentTab = it },
+                            onSelectTab = { navigateToTab(it) },
                             modifier = Modifier.zIndex(2f)
                         )
                     }
@@ -1080,334 +1517,98 @@ fun WiggleStudioRoot(
                     AnimatedContent(
                         targetState = currentTab,
                         transitionSpec = {
-                            (fadeIn(tween(220)) + scaleIn(
-                                initialScale = 0.985f,
-                                animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
-                            )) togetherWith fadeOut(tween(140))
+                            if (reduceAnims) {
+                                EnterTransition.None togetherWith ExitTransition.None
+                            } else {
+                                fadeIn(tween(75)) togetherWith fadeOut(tween(55))
+                            }
                         },
                         label = "studioTabAnimatedContent",
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clipToBounds()
+                            .then(if (currentTab == StudioTab.SKETCHBOOK) Modifier else Modifier.clipToBounds())
                     ) { tab ->
                         when (tab) {
-                            StudioTab.ROULETTE -> RouletteScreen(
-                                wheelsState = wheelsState,
-                                selectedWheelId = selectedWheelId,
-                                lastWinningWord = lastWinningWord,
-                                isSpinning = isSpinning,
-                                lockedWordsByWheel = lockedWordsByWheel,
-                                autoLockAfterSpin = autoLockAfterSpin,
-                                useAsteriskPointer = settings.asteriskRoulettePointer,
-                                showDividers = settings.rouletteShowDividers,
-                                wheelShape = settings.rouletteShape,
-                                syncedSliceColors = rouletteSyncedColors,
-                                onSelectWheel = viewModel::selectWheel,
-                                onSpinStarted = viewModel::onSpinStarted,
-                                onSpinCompleted = viewModel::onSpinCompleted,
-                                onAddWord = viewModel::addWordToWheel,
-                                onUpdateWordColor = viewModel::updateWordColor,
-                                onRemoveWord = viewModel::removeWordFromWheel,
-                                onShuffleWords = viewModel::shuffleWheelWords,
-                                onToggleAutoLock = viewModel::toggleAutoLockAfterSpin,
-                                onToggleWordLock = viewModel::toggleWordLocked,
-                                onUnlockAllWords = viewModel::unlockAllWords,
-                                onSaveQuickPractice = viewModel::saveQuickPractice,
-                                onStartPracticeTimer = { wheel, prompt ->
-                                    viewModel.openPracticeTimer(wheel, prompt, minutes = 10)
-                                },
+                            StudioTab.ROULETTE -> RouletteTabHost(
+                                viewModel = viewModel,
+                                settings = settings,
                                 onOpenNewWheel = { showCreateDialog = true },
-                                onEditWheel = { editingWheel = it },
-                                onDeleteWheel = viewModel::deleteWheel,
-                                onRestoreStarters = viewModel::restoreStarterDecks
+                                onEditWheel = { editingWheel = it }
                             )
 
-                            StudioTab.REFERENCES -> ReferenceStackScreen(
-                                cards = referenceCards,
-                                stacks = referenceStacks,
-                                activeStack = activeReferenceStack,
-                                sessionState = refSessionState,
+                            StudioTab.REFERENCES -> ReferencesTabHost(
+                                viewModel = viewModel,
+                                settings = settings,
                                 timerFontFamily = timerFontFamily,
-                                showPixelationToggle = settings.showCardPixelation,
-                                showBlurToggle = settings.showCardBlur,
-                                enableDoubleReferenceCards = settings.enableDoubleReferenceCards,
-                                showReferenceBlackMargin = settings.showReferenceBlackMargin,
-                                customTimerSeconds = settings.refCustomTimerSeconds,
-                                importedFonts = importedFonts,
-                                enabledPixelDims = settings.enabledPixelDims,
-                                boards = boards,
-                                onImportUris = viewModel::importReferenceImages,
-                                onSetSecondaryImage = viewModel::setReferenceCardSecondaryImage,
-                                onClearSecondaryImage = viewModel::clearReferenceCardSecondaryImage,
-                                onNextCard = { viewModel.nextReferenceCard(fromTimerAutoAdvance = false) },
-                                onPreviousCard = viewModel::previousReferenceCard,
-                                onShuffleCards = viewModel::shuffleReferenceCards,
-                                onDeleteCard = viewModel::deleteReferenceCard,
-                                onSelectInterval = viewModel::selectReferenceInterval,
-                                onToggleRunning = viewModel::toggleReferenceTimerRunning,
-                                onToggleGrayscale = viewModel::toggleReferenceGrayscale,
-                                onToggleMirror = viewModel::toggleReferenceMirror,
-                                onRotateRight = viewModel::rotateReferenceRight,
-                                onCyclePixelMode = { viewModel.cycleReferencePixelMode(settings.enabledPixelDims) },
-                                onToggleBlur = { viewModel.toggleReferenceBlur(settings.blurIntensity.toFloat()) },
-                                onSelectStack = viewModel::selectReferenceStack,
-                                onCreateStack = viewModel::createReferenceStack,
-                                onRenameStack = viewModel::renameReferenceStack,
-                                onDeleteStack = viewModel::deleteReferenceStack,
-                                onSendStackToBoard = {
-                                    viewModel.importImagesToBoard(referenceCards.map { it.filePath })
-                                },
                                 onImportCustomFont = {
                                     refFontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "*/*"))
                                 },
-                                onImportGoogleFont = viewModel::importGoogleFont,
-                                onDeleteImportedFont = viewModel::deleteCustomFont,
-                                onImportTextBgImage = viewModel::importTextCardBackgroundImage,
-                                onImportTextBgFromFile = viewModel::importFileAsTextCardBackground,
-                                onExportTextCardPng = { card ->
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                                        scope.launch {
-                                            TextCardPngExporter.saveToGalleryOrUri(
-                                                context = context,
-                                                card = card,
-                                                importedFonts = importedFonts,
-                                                targetUri = null,
-                                                successMessage = strings.pngExportSuccessMsg
-                                            )
-                                                .onSuccess { viewModel.showStudioMessage(it) }
-                                                .onFailure { viewModel.showStudioMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
-                                        }
-                                    } else {
-                                        pendingRefExportCard = card
-                                        refPngExportLauncher.launch("wiggle_texto_${System.currentTimeMillis()}.png")
-                                    }
-                                },
-                                onAddTextCard = viewModel::addReferenceTextCard,
-                                onUpdateTextCard = viewModel::updateReferenceTextCard,
-                                onSendTextCardToTextTab = viewModel::sendReferenceTextCardToTextTab,
-                                isPinterestImporting = isPinterestImporting,
-                                onImportPinterestBoard = { url, onDone ->
-                                    viewModel.importPinterestBoardToReferences(url, context.cacheDir, onDone)
-                                },
-                                onShowMessage = viewModel::showStudioMessage
-                            )
-
-                            StudioTab.BOARD -> PureRefBoardScreen(
-                                boards = boards,
-                                activeBoard = activeBoard,
-                                isFullscreen = isBoardFullscreen,
-                                canUndo = canBoardUndo,
-                                canRedo = canBoardRedo,
-                                onToggleFullscreen = { isBoardFullscreen = !isBoardFullscreen },
-                                onUndo = viewModel::undoBoard,
-                                onRedo = viewModel::redoBoard,
-                                onRecordDragSnapshot = viewModel::recordBoardDragSnapshot,
-                                onCancelDragSnapshot = viewModel::cancelBoardDragSnapshot,
-                                onSelectBoard = viewModel::selectBoard,
-                                onCreateBoard = viewModel::createBoard,
-                                onRenameBoard = viewModel::renameBoard,
-                                onDeleteBoard = viewModel::deleteBoard,
-                                onImportUris = viewModel::importBoardImages,
-                                onSetItemPosition = viewModel::setBoardItemPosition,
-                                onMoveSelectionBy = viewModel::moveBoardSelectionBy,
-                                onMoveGroupBy = viewModel::moveBoardGroupBy,
-                                onResizeItemBy = viewModel::resizeBoardItemBy,
-                                onSetNotePosition = viewModel::setBoardNotePosition,
-                                onResizeNoteBy = viewModel::resizeBoardNoteBy,
-                                onPersistBoard = viewModel::persistBoard,
-                                onBringItemToFront = viewModel::bringBoardItemToFront,
-                                onToggleMirror = viewModel::toggleBoardItemMirror,
-                                onRotateItem = viewModel::rotateBoardItem,
-                                onToggleGrayscale = viewModel::toggleBoardItemGrayscale,
-                                onToggleLock = viewModel::toggleBoardItemLock,
-                                onToggleLockAll = viewModel::toggleLockAllBoardImages,
-                                onDuplicateItems = viewModel::duplicateBoardItems,
-                                onDeleteItem = viewModel::deleteBoardItem,
-                                onAddNote = viewModel::addBoardNote,
-                                onUpdateNote = viewModel::updateBoardNote,
-                                onBringNoteToFront = viewModel::bringBoardNoteToFront,
-                                onToggleNoteLock = viewModel::toggleBoardNoteLock,
-                                onDeleteNote = viewModel::deleteBoardNote,
-                                onGroupSelection = viewModel::groupBoardSelection,
-                                onUpdateGroup = viewModel::updateBoardGroup,
-                                onToggleGroupLock = viewModel::toggleBoardGroupLock,
-                                onUngroup = viewModel::ungroupBoardGroup,
-                                onArrangeGrid = viewModel::arrangeBoardGrid,
-                                onCyclePixelDim = { id -> viewModel.cycleBoardItemPixelDim(id, settings.enabledPixelDims) },
-                                showCardBlur = settings.showCardBlur,
-                                onToggleBlur = { id -> viewModel.toggleBoardItemBlur(id, settings.blurIntensity.toFloat()) },
-                                onSendBoardToCards = {
-                                    viewModel.importImagesToReferenceStack(activeBoard.items.map { it.filePath })
-                                },
-                                getSavedViewport = viewModel::getBoardViewport,
-                                onSaveViewport = viewModel::saveBoardViewport,
-                                isPinterestImporting = isPinterestImporting,
-                                onImportPinterestBoard = { url, cx, cy, onDone ->
-                                    viewModel.importPinterestBoardToBoard(url, context.cacheDir, cx, cy, onDone)
-                                },
-                                onShowMessage = viewModel::showStudioMessage
-                            )
-
-                            StudioTab.TEXTO -> TextoScreen(
-                                cards = textCards,
-                                presentationSlides = presentationSlides,
-                                importedFonts = importedFonts,
-                                collageCardIds = collageCardIds,
-                                libraries = textLibraries,
-                                activeLibrary = activeTextLibrary,
-                                referenceStacks = referenceStacks,
-                                boards = boards,
-                                enabledPixelDims = settings.enabledPixelDims,
-                                onSelectLibrary = viewModel::selectTextLibrary,
-                                onCreateLibrary = viewModel::createTextLibrary,
-                                onRenameLibrary = viewModel::renameTextLibrary,
-                                onDeleteLibrary = viewModel::deleteTextLibrary,
-                                onAddCard = viewModel::addTextCard,
-                                onUpdateCard = viewModel::updateTextCard,
-                                onDuplicateCard = viewModel::duplicateTextCard,
-                                onDeleteCard = viewModel::deleteTextCard,
-                                onReorderCards = viewModel::reorderTextCards,
-                                onAddSlide = viewModel::addPresentationSlide,
-                                onUpdateSlide = viewModel::updatePresentationSlide,
-                                onDuplicateSlide = viewModel::duplicatePresentationSlide,
-                                onDeleteSlide = viewModel::deletePresentationSlide,
-                                onMoveSlide = viewModel::movePresentationSlide,
-                                onApplySharedText = viewModel::applySharedTextToCards,
-                                onAdjustCollageTextSizes = viewModel::adjustCollageTextSizes,
-                                onAdjustCollageShapeScales = viewModel::adjustCollageShapeScales,
-                                onToggleCardInCollage = viewModel::toggleCardInCollage,
-                                onSetCollageSlotCard = viewModel::setCollageSlotCard,
-                                onImportCustomFont = viewModel::importCustomFont,
-                                onImportGoogleFont = viewModel::importGoogleFont,
-                                onDeleteCustomFont = viewModel::deleteCustomFont,
-                                onImportBackgroundImage = viewModel::importTextCardBackgroundImage,
-                                onImportBackgroundFromFile = viewModel::importFileAsTextCardBackground,
-                                onImportTextCardsToBoard = { cardsToSend ->
-                                    viewModel.importTextCardsToBoard(context, cardsToSend)
-                                },
-                                onImportTextCardsToReferenceStack = { cardsToSend ->
-                                    viewModel.importTextCardsToReferenceStack(context, cardsToSend)
-                                },
-                                onShowMessage = viewModel::showStudioMessage
-                            )
-
-                            StudioTab.COLOR -> ColorScreen(
-                                savedPalettes = savedPalettes,
-                                colorLibraries = colorLibraries,
-                                activeColorLibrary = activeColorLibrary,
-                                enabledPixelDims = settings.enabledPixelDims,
-                                onSelectColorLibrary = viewModel::selectColorLibrary,
-                                onCreateColorLibrary = viewModel::createColorLibrary,
-                                onRenameColorLibrary = viewModel::renameColorLibrary,
-                                onDeleteColorLibrary = viewModel::deleteColorLibrary,
-                                onSavePalette = viewModel::saveColorPalette,
-                                onDeletePalette = viewModel::deleteColorPalette,
-                                onShowMessage = viewModel::showStudioMessage
-                            )
-
-                            StudioTab.SKETCHBOOK -> SketchbookScreen(
-                                sketchbooks = sketchbooks,
-                                activeSketchbookId = activeSketchbookId,
-                                viewState = sketchbookViewState,
-                                onOpenBookView = viewModel::openSketchbook,
-                                onCloseBookView = viewModel::closeSketchbook,
-                                onSetGridView = viewModel::setSketchbookGridView,
-                                onSetShelfGridView = viewModel::setSketchbookShelfGridView,
-                                onSetSpreadIndex = viewModel::setSketchbookSpreadIndex,
-                                getSavedBookZoom = viewModel::getSketchbookZoom,
-                                onSaveBookZoom = viewModel::saveSketchbookZoom,
-                                getSavedShelfScroll = viewModel::getSketchbookShelfScroll,
-                                onSaveShelfScroll = viewModel::saveSketchbookShelfScroll,
-                                textCards = textCards,
-                                importedFonts = importedFonts,
-                                enabledPixelDims = settings.enabledPixelDims,
-                                referenceStacks = referenceStacks,
-                                boards = boards,
-                                onSelectSketchbook = viewModel::selectSketchbook,
-                                onCreateSketchbook = viewModel::createSketchbook,
-                                onRenameSketchbook = viewModel::renameSketchbook,
-                                onUpdateCoverColor = viewModel::updateSketchbookCoverColor,
-                                onUpdateBookSettings = viewModel::updateSketchbookSettings,
-                                onSetCoverImageFromUri = viewModel::setSketchbookCoverImageFromUri,
-                                onSetBackCoverImageFromUri = viewModel::setSketchbookBackCoverImageFromUri,
-                                onSetCoverPage = viewModel::setSketchbookCoverPage,
-                                onSetBackCoverPage = viewModel::setSketchbookBackCoverPage,
-                                onSetCoverTextCard = viewModel::setSketchbookCoverTextCard,
-                                onSetBackCoverTextCard = viewModel::setSketchbookBackCoverTextCard,
-                                onUpdateCoverFitMode = viewModel::updateSketchbookCoverFitMode,
-                                onSwapCovers = viewModel::swapSketchbookCovers,
-                                onDeleteSketchbook = viewModel::deleteSketchbook,
-                                onAddPagesFromUris = viewModel::addSketchbookPagesFromUris,
-                                onAddBlankPage = viewModel::addSketchbookBlankPage,
-                                onClearPageToBlank = viewModel::clearSketchbookPageToBlank,
-                                onSetPageImageFromUri = viewModel::setSketchbookPageImageFromUri,
-                                onAddTextCardPage = viewModel::addSketchbookTextCardPage,
-                                onUpdateTextCardPage = viewModel::updateSketchbookTextCardPage,
-                                onUpdatePageOptions = viewModel::updateSketchbookPageOptions,
-                                onDeletePage = viewModel::deleteSketchbookPage,
-                                onReorderPages = viewModel::reorderSketchbookPages,
-                                onReorderPagesById = viewModel::reorderSketchbookPagesById,
-                                onReorderSketchbooks = viewModel::reorderSketchbooks,
-                                onStackSketchbooks = viewModel::stackSketchbooks,
-                                onUnstackSketchbook = viewModel::unstackSketchbook,
-                                onRenameSketchbookStack = viewModel::renameSketchbookStack,
-                                onDisbandSketchbookStack = viewModel::disbandSketchbookStack,
-                                onSendPagesToCards = viewModel::importImagesToReferenceStack,
-                                onSendPagesToBoard = { paths -> viewModel.importImagesToBoard(paths) },
-                                onImportCustomFont = {
-                                    refFontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "*/*"))
-                                },
-                                onImportGoogleFont = viewModel::importGoogleFont,
-                                onDeleteImportedFont = viewModel::deleteCustomFont,
-                                onImportTextBgImage = viewModel::importTextCardBackgroundImage,
-                                onImportTextBgFromFile = viewModel::importFileAsTextCardBackground,
-                                onShowMessage = viewModel::showStudioMessage
-                            )
-
-                            StudioTab.ORGANIZER -> OrganizerScreen(
-                                folders = organizerFolders,
-                                tags = organizerTags,
-                                items = organizerItems,
-                                sketchbooks = sketchbooks,
-                                onLinkSafFolder = viewModel::linkOrganizerSafFolder,
-                                onCreateInternalFolder = viewModel::createOrganizerInternalFolder,
-                                onImportPhotosToInternalFolder = viewModel::importOrganizerPhotos,
-                                onRefreshSafFolders = viewModel::refreshOrganizerSafFolders,
-                                onDeleteFolder = viewModel::deleteOrganizerFolder,
-                                onDeleteImages = viewModel::deleteOrganizerImages,
-                                onCreateTag = viewModel::createOrganizerTag,
-                                onDeleteTag = viewModel::deleteOrganizerTag,
-                                onToggleTagOnImages = viewModel::toggleOrganizerTagOnImages,
-                                onSendToCards = viewModel::sendOrganizerUrisToReferenceStack,
-                                onSendToBoard = viewModel::sendOrganizerUrisToBoard,
-                                onSendToSketchbook = viewModel::sendOrganizerUrisToSketchbook,
-                                onSetFolderCover = viewModel::setOrganizerFolderCover,
-                                isPinterestImporting = isPinterestImporting,
-                                onImportPinterestBoard = { url, folderId, onDone ->
-                                    viewModel.importPinterestBoardToOrganizer(url, folderId, context.cacheDir, onDone)
+                                onLaunchLegacyPngExport = { card ->
+                                    pendingRefExportCard = card
+                                    refPngExportLauncher.launch("wiggle_texto_${System.currentTimeMillis()}.png")
                                 }
                             )
 
-                            StudioTab.SETTINGS -> SettingsScreen(
+                            StudioTab.BOARD -> BoardTabHost(
+                                viewModel = viewModel,
                                 settings = settings,
-                                importedFonts = importedFonts,
-                                autoLockAfterSpin = autoLockAfterSpin,
+                                isFullscreen = isBoardFullscreen,
+                                onToggleFullscreen = { isBoardFullscreen = !isBoardFullscreen }
+                            )
+
+                            StudioTab.TEXTO -> TextoTabHost(
+                                viewModel = viewModel,
+                                settings = settings
+                            )
+
+                            StudioTab.CHARACTERS -> CharactersTabHost(
+                                viewModel = viewModel,
+                                charactersViewModel = charactersViewModel,
+                                settings = settings,
+                                onUpdateCharacterPaletteRatio = onUpdateCharacterPaletteRatio,
+                                onUpdateCharacterPanelRatio = onUpdateCharacterPanelRatio
+                            )
+
+                            StudioTab.COLOR -> ColorTabHost(
+                                viewModel = viewModel,
+                                settings = settings
+                            )
+
+                            StudioTab.SKETCHBOOK -> SketchbookTabHost(
+                                viewModel = viewModel,
+                                settings = settings,
+                                onImportCustomFont = {
+                                    refFontPickerLauncher.launch(arrayOf("font/ttf", "font/otf", "*/*"))
+                                }
+                            )
+
+                            StudioTab.ORGANIZER -> OrganizerTabHost(
+                                viewModel = viewModel,
+                                charactersViewModel = charactersViewModel,
+                                settings = settings,
+                                visibleTabs = visibleTabs,
+                                onSelectOrganizerViewMode = onSelectOrganizerViewMode,
+                                onToggleOrganizerRealAspectRatio = onToggleOrganizerRealAspectRatio,
+                                onUpdateOrganizerGridCellDp = onUpdateOrganizerGridCellDp,
+                                onToggleTabEnabled = onToggleTabEnabled,
+                                onNavigateToTab = { navigateToTab(it) }
+                            )
+
+                            StudioTab.SETTINGS -> SettingsTabHost(
+                                viewModel = viewModel,
+                                charactersViewModel = charactersViewModel,
+                                settings = settings,
                                 isGuestMode = isGuestMode,
                                 isSigningIn = isSigningIn,
                                 userEmail = userEmail,
                                 userDisplayName = userDisplayName,
                                 hasActiveAdaptivePalette = hasActiveAdaptivePalette,
                                 onSelectTheme = onSelectTheme,
-                                onSaveCurrentAdaptiveTheme = {
-                                    onSaveCurrentAdaptiveTheme()
-                                    viewModel.showStudioMessage(strings.adaptiveThemeSavedMsg)
-                                },
+                                onSaveCurrentAdaptiveTheme = onSaveCurrentAdaptiveTheme,
                                 onSelectPrimaryFont = onSelectPrimaryFont,
                                 onSelectSecondaryFont = onSelectSecondaryFont,
                                 onSelectTimerFont = onSelectTimerFont,
-                                onImportCustomFont = viewModel::importCustomFont,
-                                onImportGoogleFont = viewModel::importGoogleFont,
                                 onSelectLanguage = onSelectLanguage,
                                 onToggleAppFullscreen = onToggleAppFullscreen,
                                 onSelectUiWidthDpOverride = onSelectUiWidthDpOverride,
@@ -1415,14 +1616,30 @@ fun WiggleStudioRoot(
                                 onToggleAsteriskTabIcons = onToggleAsteriskTabIcons,
                                 onToggleAsteriskRoulettePointer = onToggleAsteriskRoulettePointer,
                                 onToggleHeaderAsteriskWatermark = onToggleHeaderAsteriskWatermark,
+                                onToggleAnimateHeaderAsterisk = onToggleAnimateHeaderAsterisk,
                                 onToggleShowCardPixelation = onToggleShowCardPixelation,
                                 onTogglePixelDimPreset = onTogglePixelDimPreset,
                                 onAddCustomPixelPreset = onAddCustomPixelPreset,
                                 onToggleShowCardBlur = onToggleShowCardBlur,
                                 onUpdateBlurIntensity = onUpdateBlurIntensity,
+                                onSelectBoardZoomIndicatorMode = onSelectBoardZoomIndicatorMode,
+                                onToggleHideFilterSavePngButtons = onToggleHideFilterSavePngButtons,
                                 onToggleDoubleReferenceCards = onToggleDoubleReferenceCards,
                                 onToggleReferenceBlackMargin = onToggleReferenceBlackMargin,
+                                onToggleHideReferenceTimer = onToggleHideReferenceTimer,
                                 onUpdateRefCustomTimerSeconds = onUpdateRefCustomTimerSeconds,
+                                onToggleEnableFbx3dImport = onToggleEnableFbx3dImport,
+                                onToggleUltraPerformanceMode = onToggleUltraPerformanceMode,
+                                onTogglePerfStrictCulling = onTogglePerfStrictCulling,
+                                onSelectPerfDistantCompression = onSelectPerfDistantCompression,
+                                onUpdatePerfCompressionPercent = onUpdatePerfCompressionPercent,
+                                onTogglePerfImageAntialiasing = onTogglePerfImageAntialiasing,
+                                onSelectPerfMaxTexturePx = onSelectPerfMaxTexturePx,
+                                onTogglePerfPauseAnimated = onTogglePerfPauseAnimated,
+                                onTogglePerfForceRgb565 = onTogglePerfForceRgb565,
+                                onTogglePerfDeferDecode = onTogglePerfDeferDecode,
+                                onTogglePerfDisableEffects = onTogglePerfDisableEffects,
+                                onTogglePerfReduceAnims = onTogglePerfReduceAnims,
                                 onToggleRouletteShowDividers = onToggleRouletteShowDividers,
                                 onSelectRouletteShape = onSelectRouletteShape,
                                 onToggleRouletteSyncCardColors = onToggleRouletteSyncCardColors,
@@ -1430,21 +1647,968 @@ fun WiggleStudioRoot(
                                 onMoveTabOrder = onMoveTabOrder,
                                 onRenameTab = onRenameTab,
                                 onToggleSoundEnabled = onToggleSoundEnabled,
-                                onToggleAutoLockAfterSpin = viewModel::toggleAutoLockAfterSpin,
-                                onRestoreStarterDecks = viewModel::restoreStarterDecks,
-                                onResetPreferences = {
-                                    onResetPreferences()
-                                    viewModel.showStudioMessage(strings.appearanceResetMsg)
-                                },
+                                onResetPreferences = onResetPreferences,
                                 onSignOut = onSignOut,
-                                onSignInClick = onRequestSignIn
+                                onRequestSignIn = onRequestSignIn
                             )
                         }
                     }
                 }
+                com.example.ui.components.ExternalImageDropOverlay(
+                    visible = isExternalDragHovering,
+                    label = strings.dropImagesHereHint,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(10f)
+                )
             }
         }
     }
+}
+
+@Composable
+private fun StudioSideEffectsHost(
+    viewModel: ArtSpinViewModel,
+    charactersViewModel: CharactersViewModel,
+    settings: StudioSettings,
+    onTopReferencePathChanged: (String?) -> Unit,
+    onImportedFontsChanged: (List<ImportedFontItem>) -> Unit
+) {
+    val context = LocalContext.current
+    val charactersState by charactersViewModel.state.collectAsStateWithLifecycle()
+    val referenceCards by viewModel.referenceCards.collectAsStateWithLifecycle()
+    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
+
+    LaunchedEffect(charactersState.libraries) {
+        val allChars = charactersState.libraries
+            .flatMap { it.cards }
+            .map { it.id to it.name }
+        viewModel.syncCharacterRefLibraries(allChars)
+    }
+
+    val topRefPath = referenceCards.firstOrNull()?.filePath
+    LaunchedEffect(topRefPath) {
+        onTopReferencePathChanged(topRefPath)
+    }
+
+    LaunchedEffect(importedFonts) {
+        onImportedFontsChanged(importedFonts)
+    }
+
+    val warmedMainRefPaths = remember { HashSet<String>() }
+    val refContentSignature = remember(referenceCards) {
+        referenceCards.take(10).map { "${it.id}|${it.filePath}|${it.secondaryFilePath.orEmpty()}" }
+    }
+
+    LaunchedEffect(refContentSignature, settings.ultraPerformanceMode, settings.perfDisableCanvasEffects) {
+        if (referenceCards.isEmpty() || (settings.ultraPerformanceMode && settings.perfDisableCanvasEffects)) {
+            return@LaunchedEffect
+        }
+        kotlinx.coroutines.delay(220L)
+        val loader = context.imageLoader
+        val memCache = loader.memoryCache
+        fun enqueueRefWarm(path: String) {
+            if (path.isBlank() || !warmedMainRefPaths.add(path)) return
+            val key = "ref_${path}_960"
+            if (memCache?.get(coil.memory.MemoryCache.Key(key)) != null) return
+            loader.enqueue(
+                ImageRequest.Builder(context)
+                    .data(File(path))
+                    .size(960)
+                    .precision(Precision.INEXACT)
+                    .memoryCacheKey(key)
+                    .crossfade(false)
+                    .build()
+            )
+        }
+        referenceCards.take(4).forEach { card ->
+            if (card.textCard == null) enqueueRefWarm(card.filePath)
+            card.secondaryFilePath?.let(::enqueueRefWarm)
+        }
+        val remaining = referenceCards.drop(4).take(6)
+        if (remaining.isNotEmpty()) {
+            kotlinx.coroutines.delay(900L)
+            remaining.forEach { card ->
+                if (card.textCard == null) enqueueRefWarm(card.filePath)
+                card.secondaryFilePath?.let(::enqueueRefWarm)
+            }
+        }
+        if (warmedMainRefPaths.size > 160) warmedMainRefPaths.clear()
+    }
+
+    val systemDarkForPrewarm = isSystemInDarkTheme()
+    LaunchedEffect(refContentSignature, settings.themeMode, systemDarkForPrewarm) {
+        if (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO ||
+            settings.themeMode == AppThemeMode.ADAPTIVE_CARD ||
+            settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT
+        ) {
+            kotlinx.coroutines.delay(450L)
+            val light = settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
+                (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO && !systemDarkForPrewarm)
+            withContext(Dispatchers.IO) {
+                referenceCards.take(4).forEach { card ->
+                    extractAdaptiveCardPalette(card.filePath, lightMode = light)
+                    kotlinx.coroutines.yield()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PracticeTimerSheetHost(
+    viewModel: ArtSpinViewModel,
+    timerFontFamily: FontFamily
+) {
+    val timerState by viewModel.timerState.collectAsStateWithLifecycle()
+    PracticeTimerSheet(
+        state = timerState,
+        timerFontFamily = timerFontFamily,
+        onSelectDuration = viewModel::selectTimerDuration,
+        onToggleRunning = viewModel::toggleTimerRunning,
+        onAddMinute = viewModel::addOneMinuteToTimer,
+        onComplete = viewModel::completePracticeSession,
+        onDismiss = viewModel::dismissPracticeTimer
+    )
+}
+
+@Composable
+private fun RouletteTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings,
+    onOpenNewWheel: () -> Unit,
+    onEditWheel: (ArtistWheel) -> Unit
+) {
+    val wheelsState by viewModel.wheelsState.collectAsStateWithLifecycle()
+    val selectedWheelId by viewModel.selectedWheelId.collectAsStateWithLifecycle()
+    val lastWinningWord by viewModel.lastWinningWord.collectAsStateWithLifecycle()
+    val isSpinning by viewModel.isSpinning.collectAsStateWithLifecycle()
+    val lockedWordsByWheel by viewModel.lockedWordsByWheel.collectAsStateWithLifecycle()
+    val autoLockAfterSpin by viewModel.autoLockAfterSpin.collectAsStateWithLifecycle()
+    val referenceCards by viewModel.referenceCards.collectAsStateWithLifecycle()
+
+    val topRefPath = referenceCards.firstOrNull()?.filePath
+    val activeWheelWordCount = (wheelsState as? UiState.Success)?.data?.let { list ->
+        (list.firstOrNull { it.id == selectedWheelId } ?: list.firstOrNull())?.words?.size
+    } ?: 12
+    var rouletteSyncedColors by remember { mutableStateOf<List<Color>?>(null) }
+
+    LaunchedEffect(settings.rouletteSyncCardColors, topRefPath, activeWheelWordCount) {
+        if (settings.rouletteSyncCardColors && !topRefPath.isNullOrBlank()) {
+            val hexes = extractTopCardRouletteColors(
+                filePath = topRefPath,
+                count = activeWheelWordCount.coerceAtLeast(12)
+            )
+            rouletteSyncedColors = hexes.mapNotNull { it.toComposeColorOrNull() }.takeIf { it.isNotEmpty() }
+        } else {
+            rouletteSyncedColors = null
+        }
+    }
+
+    RouletteScreen(
+        wheelsState = wheelsState,
+        selectedWheelId = selectedWheelId,
+        lastWinningWord = lastWinningWord,
+        isSpinning = isSpinning,
+        lockedWordsByWheel = lockedWordsByWheel,
+        autoLockAfterSpin = autoLockAfterSpin,
+        useAsteriskPointer = settings.asteriskRoulettePointer,
+        showDividers = settings.rouletteShowDividers,
+        wheelShape = settings.rouletteShape,
+        syncedSliceColors = rouletteSyncedColors,
+        onSelectWheel = viewModel::selectWheel,
+        onSpinStarted = viewModel::onSpinStarted,
+        onSpinCompleted = viewModel::onSpinCompleted,
+        onAddWord = viewModel::addWordToWheel,
+        onUpdateWordColor = viewModel::updateWordColor,
+        onRemoveWord = viewModel::removeWordFromWheel,
+        onShuffleWords = viewModel::shuffleWheelWords,
+        onToggleAutoLock = viewModel::toggleAutoLockAfterSpin,
+        onToggleWordLock = viewModel::toggleWordLocked,
+        onUnlockAllWords = viewModel::unlockAllWords,
+        onSaveQuickPractice = viewModel::saveQuickPractice,
+        onStartPracticeTimer = { wheel, prompt ->
+            viewModel.openPracticeTimer(wheel, prompt, minutes = 10)
+        },
+        onOpenNewWheel = onOpenNewWheel,
+        onEditWheel = onEditWheel,
+        onDuplicateWheel = { wheelId ->
+            (wheelsState as? UiState.Success)?.data?.firstOrNull { it.id == wheelId }?.let { wheel ->
+                viewModel.duplicateWheel(wheel)
+            }
+        },
+        onDeleteWheel = viewModel::deleteWheel,
+        onRestoreStarters = viewModel::restoreStarterDecks
+    )
+}
+
+@Composable
+private fun ReferencesTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings,
+    timerFontFamily: FontFamily,
+    onImportCustomFont: () -> Unit,
+    onLaunchLegacyPngExport: (TextCardItem) -> Unit
+) {
+    val context = LocalContext.current
+    val strings = LocalStudioStrings.current
+    val scope = rememberCoroutineScope()
+    val referenceCards by viewModel.referenceCards.collectAsStateWithLifecycle()
+    val referenceStacks by viewModel.referenceStacks.collectAsStateWithLifecycle()
+    val activeReferenceStack by viewModel.activeReferenceStack.collectAsStateWithLifecycle()
+    val refSessionState by viewModel.refSessionState.collectAsStateWithLifecycle()
+    val boards by viewModel.boards.collectAsStateWithLifecycle()
+    val textCards by viewModel.textCards.collectAsStateWithLifecycle()
+    val textLibraries by viewModel.textLibraries.collectAsStateWithLifecycle()
+    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
+    val isPinterestImporting by viewModel.isPinterestImporting.collectAsStateWithLifecycle()
+    val pinterestImportProgress by viewModel.pinterestImportProgress.collectAsStateWithLifecycle()
+
+    ReferenceStackScreen(
+        cards = referenceCards,
+        stacks = referenceStacks,
+        activeStack = activeReferenceStack,
+        sessionState = refSessionState,
+        timerFontFamily = timerFontFamily,
+        showPixelationToggle = settings.showCardPixelation,
+        showBlurToggle = settings.showCardBlur,
+        hideFilterSavePngButtons = settings.hideFilterSavePngButtons,
+        enableDoubleReferenceCards = settings.enableDoubleReferenceCards,
+        showReferenceBlackMargin = settings.showReferenceBlackMargin,
+        hideTimer = settings.hideReferenceTimer,
+        customTimerSeconds = settings.refCustomTimerSeconds,
+        showFbxImport = settings.enableFbx3dImport,
+        importedFonts = importedFonts,
+        enabledPixelDims = settings.enabledPixelDims,
+        boards = boards,
+        onImportUris = viewModel::importReferenceImages,
+        onAddYouTubeCard = viewModel::addReferenceYouTubeCard,
+        onSetSecondaryImage = viewModel::setReferenceCardSecondaryImage,
+        onClearSecondaryImage = viewModel::clearReferenceCardSecondaryImage,
+        onSetCardDualViewMode = viewModel::setReferenceCardDualViewMode,
+        onSavePaneFraming = viewModel::saveReferenceCardPaneFraming,
+        onNextCard = { viewModel.nextReferenceCard(fromTimerAutoAdvance = false) },
+        onPreviousCard = viewModel::previousReferenceCard,
+        onShuffleCards = viewModel::shuffleReferenceCards,
+        onReorderCardsById = viewModel::reorderReferenceCardsById,
+        onDeleteCard = viewModel::deleteReferenceCard,
+        onSelectInterval = viewModel::selectReferenceInterval,
+        onToggleRunning = viewModel::toggleReferenceTimerRunning,
+        onToggleGrayscale = viewModel::toggleReferenceGrayscale,
+        onToggleMirror = viewModel::toggleReferenceMirror,
+        onRotateRight = viewModel::rotateReferenceRight,
+        onCyclePixelMode = { viewModel.cycleReferencePixelMode(settings.enabledPixelDims) },
+        onToggleBlur = { viewModel.toggleReferenceBlur(null, settings.blurIntensity.toFloat()) },
+        onToggleCardBlur = { cardId -> viewModel.toggleReferenceBlur(cardId, settings.blurIntensity.toFloat()) },
+        onSelectStack = viewModel::selectReferenceStack,
+        onCreateStack = viewModel::createReferenceStack,
+        onRenameStack = viewModel::renameReferenceStack,
+        onDuplicateStack = viewModel::duplicateReferenceStack,
+        onDeleteStack = viewModel::deleteReferenceStack,
+        onSendStackToBoard = {
+            val filePaths = referenceCards
+                .filterNot { it.isYouTubeCard }
+                .map { it.filePath }
+                .filter { it.isNotBlank() && com.example.data.FileMetaCache.exists(it) }
+            if (filePaths.isNotEmpty()) {
+                viewModel.importImagesToBoard(filePaths)
+            }
+            referenceCards
+                .filter { it.isYouTubeCard }
+                .forEach { yt ->
+                    yt.youtubeVideoId?.let { vid ->
+                        viewModel.addBoardYouTubeVideo(vid, yt.label)
+                    }
+                }
+        },
+        onSendCardToBoard = { card ->
+            if (card.isYouTubeCard && !card.youtubeVideoId.isNullOrBlank()) {
+                viewModel.addBoardYouTubeVideo(card.youtubeVideoId, card.label)
+            } else if (card.filePath.isNotBlank() && com.example.data.FileMetaCache.exists(card.filePath)) {
+                viewModel.importImagesToBoard(listOf(card.filePath))
+            } else if (card.textCard != null) {
+                viewModel.importTextCardsToBoard(context, listOf(card.textCard))
+            }
+        },
+        onImportCustomFont = onImportCustomFont,
+        onImportGoogleFont = viewModel::importGoogleFont,
+        onDeleteImportedFont = viewModel::deleteCustomFont,
+        onImportTextBgImage = viewModel::importTextCardBackgroundImage,
+        onImportTextBgFromFile = viewModel::importFileAsTextCardBackground,
+        onExportTextCardPng = { card ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                scope.launch {
+                    TextCardPngExporter.saveToGalleryOrUri(
+                        context = context,
+                        card = card,
+                        importedFonts = importedFonts,
+                        targetUri = null,
+                        successMessage = strings.pngExportSuccessMsg
+                    )
+                        .onSuccess { viewModel.showStudioMessage(it) }
+                        .onFailure { viewModel.showStudioMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
+                }
+            } else {
+                onLaunchLegacyPngExport(card)
+            }
+        },
+        savedTextCards = remember(textCards, textLibraries) {
+            val seen = LinkedHashMap<String, com.example.model.TextCardItem>()
+            textCards.forEach { seen.putIfAbsent(it.id, it) }
+            textLibraries.forEach { lib ->
+                lib.cards.forEach { seen.putIfAbsent(it.id, it) }
+            }
+            seen.values.toList()
+        },
+        onAddTextCard = viewModel::addReferenceTextCard,
+        onImportExistingTextCards = { picked ->
+            viewModel.importTextCardsToReferenceStack(context, picked)
+        },
+        onUpdateTextCard = viewModel::updateReferenceTextCard,
+        onSendTextCardToTextTab = viewModel::sendReferenceTextCardToTextTab,
+        isPinterestImporting = isPinterestImporting,
+        pinterestImportProgress = pinterestImportProgress,
+        onImportPinterestBoard = { url, onDone ->
+            viewModel.importPinterestBoardToReferences(url, context.cacheDir, onDone)
+        },
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun BoardTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings,
+    isFullscreen: Boolean,
+    onToggleFullscreen: () -> Unit
+) {
+    val context = LocalContext.current
+    val boards by viewModel.boards.collectAsStateWithLifecycle()
+    val activeBoard by viewModel.activeBoard.collectAsStateWithLifecycle()
+    val canBoardUndo by viewModel.canBoardUndo.collectAsStateWithLifecycle()
+    val canBoardRedo by viewModel.canBoardRedo.collectAsStateWithLifecycle()
+    val isPinterestImporting by viewModel.isPinterestImporting.collectAsStateWithLifecycle()
+    val pinterestImportProgress by viewModel.pinterestImportProgress.collectAsStateWithLifecycle()
+
+    PureRefBoardScreen(
+        boards = boards,
+        activeBoard = activeBoard,
+        isFullscreen = isFullscreen,
+        canUndo = canBoardUndo,
+        canRedo = canBoardRedo,
+        onToggleFullscreen = onToggleFullscreen,
+        onUndo = viewModel::undoBoard,
+        onRedo = viewModel::redoBoard,
+        onRecordDragSnapshot = viewModel::recordBoardDragSnapshot,
+        onCancelDragSnapshot = viewModel::cancelBoardDragSnapshot,
+        onSelectBoard = viewModel::selectBoard,
+        onCreateBoard = viewModel::createBoard,
+        onRenameBoard = viewModel::renameBoard,
+        onDuplicateBoard = viewModel::duplicateBoard,
+        onDeleteBoard = viewModel::deleteBoard,
+        onImportUris = viewModel::importBoardImages,
+        onAddYouTubeVideo = viewModel::addBoardYouTubeVideo,
+        onSetItemPosition = viewModel::setBoardItemPosition,
+        onMoveSelectionBy = viewModel::moveBoardSelectionBy,
+        onMoveGroupBy = viewModel::moveBoardGroupBy,
+        onResizeItemBy = viewModel::resizeBoardItemBy,
+        onSetNotePosition = viewModel::setBoardNotePosition,
+        onResizeNoteBy = viewModel::resizeBoardNoteBy,
+        onPersistBoard = viewModel::persistBoard,
+        onBringItemToFront = viewModel::bringBoardItemToFront,
+        onToggleMirror = viewModel::toggleBoardItemMirror,
+        onRotateItem = viewModel::rotateBoardItem,
+        onSetItemRotation = viewModel::setBoardItemRotation,
+        onSetItemAspectRatio = viewModel::setBoardItemAspectRatio,
+        onSetItemCrop = viewModel::setBoardItemCrop,
+        onCompressItemImage = viewModel::compressBoardItemImage,
+        onToggleGrayscale = viewModel::toggleBoardItemGrayscale,
+        onSetItemOpacity = viewModel::setBoardItemOpacity,
+        onToggleLock = viewModel::toggleBoardItemLock,
+        onToggleLockAll = viewModel::toggleLockAllBoardImages,
+        onDuplicateItems = viewModel::duplicateBoardItems,
+        onDeleteItem = viewModel::deleteBoardItem,
+        onDeleteSelection = viewModel::deleteBoardSelection,
+        onAddNote = viewModel::addBoardNote,
+        onUpdateNote = viewModel::updateBoardNote,
+        onBringNoteToFront = viewModel::bringBoardNoteToFront,
+        onToggleNoteLock = viewModel::toggleBoardNoteLock,
+        onDeleteNote = viewModel::deleteBoardNote,
+        onGroupSelection = viewModel::groupBoardSelection,
+        onUpdateGroup = viewModel::updateBoardGroup,
+        onToggleGroupLock = viewModel::toggleBoardGroupLock,
+        onUngroup = viewModel::ungroupBoardGroup,
+        onArrangeGrid = viewModel::arrangeBoardGrid,
+        onCyclePixelDim = { id -> viewModel.cycleBoardItemPixelDim(id, settings.enabledPixelDims) },
+        showCardBlur = settings.showCardBlur,
+        hideFilterSavePngButtons = settings.hideFilterSavePngButtons,
+        boardZoomIndicatorMode = settings.boardZoomIndicatorMode,
+        showFbxImport = settings.enableFbx3dImport,
+        ultraPerformanceMode = settings.ultraPerformanceMode,
+        perfStrictViewportCulling = settings.perfStrictViewportCulling,
+        perfDistantCompressionLevel = settings.perfDistantCompressionLevel,
+        perfCompressionPercent = settings.perfCompressionPercent,
+        perfImageAntialiasing = settings.perfImageAntialiasing,
+        perfMaxTexturePx = settings.perfMaxTexturePx,
+        perfPauseAnimatedBoardItems = settings.perfPauseAnimatedBoardItems,
+        perfForceRgb565 = settings.perfForceRgb565,
+        perfDeferDecodeWhileMoving = settings.perfDeferDecodeWhileMoving,
+        perfDisableCanvasEffects = settings.perfDisableCanvasEffects,
+        onToggleBlur = { id -> viewModel.toggleBoardItemBlur(id, settings.blurIntensity.toFloat()) },
+        onSendBoardToCards = {
+            val filePaths = activeBoard.items
+                .filterNot { it.isYouTubeCard }
+                .map { it.filePath }
+                .filter { it.isNotBlank() && com.example.data.FileMetaCache.exists(it) }
+            if (filePaths.isNotEmpty()) {
+                viewModel.importImagesToReferenceStack(filePaths)
+            }
+            activeBoard.items
+                .filter { it.isYouTubeCard }
+                .forEach { ytItem ->
+                    ytItem.youtubeVideoId?.let { vid ->
+                        viewModel.addReferenceYouTubeCard(vid, ytItem.youtubeTitle)
+                    }
+                }
+        },
+        getSavedViewport = viewModel::getBoardViewport,
+        onSaveViewport = viewModel::saveBoardViewport,
+        isPinterestImporting = isPinterestImporting,
+        pinterestImportProgress = pinterestImportProgress,
+        onImportPinterestBoard = { url, cx, cy, onDone ->
+            viewModel.importPinterestBoardToBoard(url, context.cacheDir, cx, cy, onDone)
+        },
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun TextoTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings
+) {
+    val context = LocalContext.current
+    val textCards by viewModel.textCards.collectAsStateWithLifecycle()
+    val presentationSlides by viewModel.presentationSlides.collectAsStateWithLifecycle()
+    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
+    val collageCardIds by viewModel.collageCardIds.collectAsStateWithLifecycle()
+    val textLibraries by viewModel.textLibraries.collectAsStateWithLifecycle()
+    val activeTextLibrary by viewModel.activeTextLibrary.collectAsStateWithLifecycle()
+    val referenceStacks by viewModel.referenceStacks.collectAsStateWithLifecycle()
+    val boards by viewModel.boards.collectAsStateWithLifecycle()
+
+    TextoScreen(
+        cards = textCards,
+        presentationSlides = presentationSlides,
+        importedFonts = importedFonts,
+        collageCardIds = collageCardIds,
+        libraries = textLibraries,
+        activeLibrary = activeTextLibrary,
+        referenceStacks = referenceStacks,
+        boards = boards,
+        enabledPixelDims = settings.enabledPixelDims,
+        onSelectLibrary = viewModel::selectTextLibrary,
+        onCreateLibrary = viewModel::createTextLibrary,
+        onRenameLibrary = viewModel::renameTextLibrary,
+        onDuplicateLibrary = viewModel::duplicateTextLibrary,
+        onDeleteLibrary = viewModel::deleteTextLibrary,
+        onAddCard = viewModel::addTextCard,
+        onUpdateCard = viewModel::updateTextCard,
+        onDuplicateCard = viewModel::duplicateTextCard,
+        onDeleteCard = viewModel::deleteTextCard,
+        onReorderCards = viewModel::reorderTextCards,
+        onAddSlide = viewModel::addPresentationSlide,
+        onUpdateSlide = viewModel::updatePresentationSlide,
+        onDuplicateSlide = viewModel::duplicatePresentationSlide,
+        onDeleteSlide = viewModel::deletePresentationSlide,
+        onMoveSlide = viewModel::movePresentationSlide,
+        onApplySharedText = viewModel::applySharedTextToCards,
+        onAdjustCollageTextSizes = viewModel::adjustCollageTextSizes,
+        onAdjustCollageShapeScales = viewModel::adjustCollageShapeScales,
+        onToggleCardInCollage = viewModel::toggleCardInCollage,
+        onSetCollageSlotCard = viewModel::setCollageSlotCard,
+        onImportCustomFont = viewModel::importCustomFont,
+        onImportGoogleFont = viewModel::importGoogleFont,
+        onDeleteCustomFont = viewModel::deleteCustomFont,
+        onImportBackgroundImage = viewModel::importTextCardBackgroundImage,
+        onImportBackgroundFromFile = viewModel::importFileAsTextCardBackground,
+        onImportTextCardsToBoard = { cardsToSend ->
+            viewModel.importTextCardsToBoard(context, cardsToSend)
+        },
+        onImportTextCardsToReferenceStack = { cardsToSend ->
+            viewModel.importTextCardsToReferenceStack(context, cardsToSend)
+        },
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun CharactersTabHost(
+    viewModel: ArtSpinViewModel,
+    charactersViewModel: CharactersViewModel,
+    settings: StudioSettings,
+    onUpdateCharacterPaletteRatio: (Float) -> Unit,
+    onUpdateCharacterPanelRatio: (Float) -> Unit
+) {
+    val strings = LocalStudioStrings.current
+    val charactersState by charactersViewModel.state.collectAsStateWithLifecycle()
+    val characterRefLibraries by viewModel.characterRefLibraries.collectAsStateWithLifecycle()
+    val organizerFolders by viewModel.organizerFolders.collectAsStateWithLifecycle()
+    val organizerItems by viewModel.organizerItems.collectAsStateWithLifecycle()
+
+    CharactersScreen(
+        state = charactersState,
+        onSelectCard = charactersViewModel::selectCard,
+        onReorderCardsById = charactersViewModel::reorderCardsById,
+        onNextCard = charactersViewModel::nextCard,
+        onPreviousCard = charactersViewModel::previousCard,
+        onCreateCard = charactersViewModel::createNewCard,
+        onSaveToLibrary = charactersViewModel::saveSnapshotToLibrary,
+        onDeleteCard = charactersViewModel::deleteCard,
+        onRandomizePalette = charactersViewModel::randomizePalette,
+        onApplyExtractedPalette = charactersViewModel::applyExtractedPalette,
+        onAddColor = charactersViewModel::addColorSwatch,
+        onRemoveColor = charactersViewModel::removeColorSwatch,
+        onToggleLockColor = charactersViewModel::toggleLockSwatch,
+        onUpdateColorHex = charactersViewModel::updateSwatchHex,
+        onMoveColor = charactersViewModel::moveSwatch,
+        onUpdateName = charactersViewModel::updateName,
+        onUpdateDescription = charactersViewModel::updateDescription,
+        onAddImageUris = { uris ->
+            charactersViewModel.addImagesFromUris(
+                uris = uris,
+                onLimitReached = { viewModel.showStudioMessage(strings.charactersMaxImagesMsg) },
+                onError = { err -> viewModel.showStudioMessage(err) }
+            )
+        },
+        onReplaceImageAtIndex = { idx, uri ->
+            charactersViewModel.replaceImageAtIndex(idx, uri) { err ->
+                viewModel.showStudioMessage(err)
+            }
+        },
+        onSelectActiveImage = charactersViewModel::selectActiveImage,
+        onStepActiveImage = charactersViewModel::stepActiveImage,
+        onRemoveImageAtIndex = charactersViewModel::removeImageAtIndex,
+        onSelectLibrary = charactersViewModel::selectLibrary,
+        onCreateLibrary = charactersViewModel::createLibrary,
+        onRenameLibrary = charactersViewModel::renameLibrary,
+        onDuplicateLibrary = charactersViewModel::duplicateLibrary,
+        onDeleteLibrary = charactersViewModel::deleteLibrary,
+        onShowMessage = viewModel::showStudioMessage,
+        characterRefLibraries = characterRefLibraries,
+        organizerFolders = organizerFolders,
+        organizerItems = organizerItems,
+        onCreateCharRefTag = viewModel::createCharacterRefTag,
+        onDeleteCharRefTag = viewModel::deleteCharacterRefTag,
+        onAddCharRefPhotos = viewModel::addCharacterRefPhotos,
+        onAddCharRefFromOrganizer = viewModel::addCharacterRefFromOrganizerItems,
+        onToggleCharRefTag = viewModel::toggleCharacterRefTag,
+        onDeleteCharRefItem = viewModel::deleteCharacterRefItem,
+        onSaveImageFraming = charactersViewModel::updateImageFraming,
+        paletteRatio = settings.characterPaletteRatio,
+        onPaletteRatioChange = onUpdateCharacterPaletteRatio,
+        panelRatio = settings.characterPanelRatio,
+        onPanelRatioChange = onUpdateCharacterPanelRatio
+    )
+}
+
+@Composable
+private fun ColorTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings
+) {
+    val savedPalettes by viewModel.savedPalettes.collectAsStateWithLifecycle()
+    val colorLibraries by viewModel.colorLibraries.collectAsStateWithLifecycle()
+    val activeColorLibrary by viewModel.activeColorLibrary.collectAsStateWithLifecycle()
+    val colorPickerMode by viewModel.colorPickerMode.collectAsStateWithLifecycle()
+    val colorSphereState by viewModel.colorSphereState.collectAsStateWithLifecycle()
+
+    ColorScreen(
+        savedPalettes = savedPalettes,
+        colorLibraries = colorLibraries,
+        activeColorLibrary = activeColorLibrary,
+        enabledPixelDims = settings.enabledPixelDims,
+        colorPickerMode = colorPickerMode,
+        onColorPickerModeChange = viewModel::setColorPickerMode,
+        sphereState = colorSphereState,
+        onSphereStateChange = viewModel::updateColorSphereState,
+        onSelectColorLibrary = viewModel::selectColorLibrary,
+        onCreateColorLibrary = viewModel::createColorLibrary,
+        onRenameColorLibrary = viewModel::renameColorLibrary,
+        onDuplicateColorLibrary = viewModel::duplicateColorLibrary,
+        onDeleteColorLibrary = viewModel::deleteColorLibrary,
+        onSavePalette = viewModel::saveColorPalette,
+        onDeletePalette = viewModel::deleteColorPalette,
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun SketchbookTabHost(
+    viewModel: ArtSpinViewModel,
+    settings: StudioSettings,
+    onImportCustomFont: () -> Unit
+) {
+    val sketchbooks by viewModel.sketchbooks.collectAsStateWithLifecycle()
+    val activeSketchbookId by viewModel.activeSketchbookId.collectAsStateWithLifecycle()
+    val sketchbookViewState by viewModel.sketchbookViewState.collectAsStateWithLifecycle()
+    val textCards by viewModel.textCards.collectAsStateWithLifecycle()
+    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
+    val referenceStacks by viewModel.referenceStacks.collectAsStateWithLifecycle()
+    val boards by viewModel.boards.collectAsStateWithLifecycle()
+
+    SketchbookScreen(
+        sketchbooks = sketchbooks,
+        activeSketchbookId = activeSketchbookId,
+        viewState = sketchbookViewState,
+        onOpenBookView = viewModel::openSketchbook,
+        onCloseBookView = viewModel::closeSketchbook,
+        onSetGridView = viewModel::setSketchbookGridView,
+        onSetShelfGridView = viewModel::setSketchbookShelfGridView,
+        onSetSpreadIndex = viewModel::setSketchbookSpreadIndex,
+        getSavedBookZoom = viewModel::getSketchbookZoom,
+        onSaveBookZoom = viewModel::saveSketchbookZoom,
+        getSavedShelfScroll = viewModel::getSketchbookShelfScroll,
+        onSaveShelfScroll = viewModel::saveSketchbookShelfScroll,
+        textCards = textCards,
+        importedFonts = importedFonts,
+        enabledPixelDims = settings.enabledPixelDims,
+        referenceStacks = referenceStacks,
+        boards = boards,
+        onSelectSketchbook = viewModel::selectSketchbook,
+        onCreateSketchbook = viewModel::createSketchbook,
+        onRenameSketchbook = viewModel::renameSketchbook,
+        onUpdateCoverColor = viewModel::updateSketchbookCoverColor,
+        onUpdateBookSettings = viewModel::updateSketchbookSettings,
+        onSetCoverImageFromUri = viewModel::setSketchbookCoverImageFromUri,
+        onSetBackCoverImageFromUri = viewModel::setSketchbookBackCoverImageFromUri,
+        onSetCoverPage = viewModel::setSketchbookCoverPage,
+        onSetBackCoverPage = viewModel::setSketchbookBackCoverPage,
+        onSetCoverTextCard = viewModel::setSketchbookCoverTextCard,
+        onSetBackCoverTextCard = viewModel::setSketchbookBackCoverTextCard,
+        onUpdateCoverFitMode = viewModel::updateSketchbookCoverFitMode,
+        onSwapCovers = viewModel::swapSketchbookCovers,
+        onDuplicateSketchbook = viewModel::duplicateSketchbook,
+        onDeleteSketchbook = viewModel::deleteSketchbook,
+        onAddPagesFromUris = viewModel::addSketchbookPagesFromUris,
+        onAddBlankPage = viewModel::addSketchbookBlankPage,
+        onClearPageToBlank = viewModel::clearSketchbookPageToBlank,
+        onSetPageImageFromUri = viewModel::setSketchbookPageImageFromUri,
+        onAddTextCardPage = viewModel::addSketchbookTextCardPage,
+        onUpdateTextCardPage = viewModel::updateSketchbookTextCardPage,
+        onUpdatePageOptions = viewModel::updateSketchbookPageOptions,
+        onDeletePage = viewModel::deleteSketchbookPage,
+        onReorderPages = viewModel::reorderSketchbookPages,
+        onReorderPagesById = viewModel::reorderSketchbookPagesById,
+        onReorderSketchbooks = viewModel::reorderSketchbooks,
+        onStackSketchbooks = viewModel::stackSketchbooks,
+        onUnstackSketchbook = viewModel::unstackSketchbook,
+        onRenameSketchbookStack = viewModel::renameSketchbookStack,
+        onDisbandSketchbookStack = viewModel::disbandSketchbookStack,
+        onSendPagesToCards = viewModel::importImagesToReferenceStack,
+        onSendPagesToBoard = { paths -> viewModel.importImagesToBoard(paths) },
+        onImportCustomFont = onImportCustomFont,
+        onImportGoogleFont = viewModel::importGoogleFont,
+        onDeleteImportedFont = viewModel::deleteCustomFont,
+        onImportTextBgImage = viewModel::importTextCardBackgroundImage,
+        onImportTextBgFromFile = viewModel::importFileAsTextCardBackground,
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun OrganizerTabHost(
+    viewModel: ArtSpinViewModel,
+    charactersViewModel: CharactersViewModel,
+    settings: StudioSettings,
+    visibleTabs: List<StudioTab>,
+    onSelectOrganizerViewMode: (com.example.model.OrganizerViewMode) -> Unit,
+    onToggleOrganizerRealAspectRatio: (Boolean) -> Unit,
+    onUpdateOrganizerGridCellDp: (Float) -> Unit,
+    onToggleTabEnabled: (StudioTab, Boolean) -> Unit,
+    onNavigateToTab: (StudioTab) -> Unit
+) {
+    val context = LocalContext.current
+    val organizerFolders by viewModel.organizerFolders.collectAsStateWithLifecycle()
+    val organizerTags by viewModel.organizerTags.collectAsStateWithLifecycle()
+    val organizerItems by viewModel.organizerItems.collectAsStateWithLifecycle()
+    val sketchbooks by viewModel.sketchbooks.collectAsStateWithLifecycle()
+    val characterRefLibraries by viewModel.characterRefLibraries.collectAsStateWithLifecycle()
+    val isPinterestImporting by viewModel.isPinterestImporting.collectAsStateWithLifecycle()
+    val pinterestImportProgress by viewModel.pinterestImportProgress.collectAsStateWithLifecycle()
+    val referenceStacks by viewModel.referenceStacks.collectAsStateWithLifecycle()
+    val boards by viewModel.boards.collectAsStateWithLifecycle()
+    val charactersState by charactersViewModel.state.collectAsStateWithLifecycle()
+    val textLibraries by viewModel.textLibraries.collectAsStateWithLifecycle()
+    val colorLibraries by viewModel.colorLibraries.collectAsStateWithLifecycle()
+    val wheelsState by viewModel.wheelsState.collectAsStateWithLifecycle()
+
+    OrganizerScreen(
+        folders = organizerFolders,
+        tags = organizerTags,
+        items = organizerItems,
+        sketchbooks = sketchbooks,
+        characterLibraries = characterRefLibraries,
+        persistedViewMode = runCatching {
+            com.example.model.OrganizerViewMode.valueOf(settings.organizerViewModeName)
+        }.getOrDefault(com.example.model.OrganizerViewMode.GRID_COMPACT),
+        onViewModeChange = onSelectOrganizerViewMode,
+        realAspectRatio = settings.organizerRealAspectRatio,
+        onToggleRealAspectRatio = onToggleOrganizerRealAspectRatio,
+        gridCellDp = settings.organizerGridCellDp,
+        onGridCellDpChange = onUpdateOrganizerGridCellDp,
+        onLinkSafFolder = viewModel::linkOrganizerSafFolder,
+        onCreateInternalFolder = viewModel::createOrganizerInternalFolder,
+        onRenameFolder = viewModel::renameOrganizerFolder,
+        onDuplicateFolder = viewModel::duplicateOrganizerFolder,
+        onMoveFolder = viewModel::moveOrganizerFolder,
+        onTrashFolder = viewModel::trashOrganizerFolder,
+        onRestoreFolder = viewModel::restoreOrganizerFolder,
+        onDeleteFolder = viewModel::deleteOrganizerFolder,
+        onImportPhotosToInternalFolder = viewModel::importOrganizerPhotos,
+        onRefreshSafFolders = viewModel::refreshOrganizerSafFolders,
+        onRenameImage = viewModel::renameOrganizerImage,
+        onMoveImages = viewModel::moveOrganizerImages,
+        onCopyImages = viewModel::copyOrganizerImages,
+        onTrashImages = viewModel::trashOrganizerImages,
+        onRestoreImages = viewModel::restoreOrganizerImages,
+        onEmptyTrash = viewModel::emptyOrganizerTrash,
+        onDeleteImages = viewModel::deleteOrganizerImages,
+        onCreateTag = viewModel::createOrganizerTag,
+        onCreateTagWithGroup = { name, colorHex, parentTagName, groupName ->
+            viewModel.createOrganizerTag(name, colorHex, parentTagName, groupName)
+        },
+        onRenameTag = viewModel::renameOrganizerTag,
+        onSetTagParent = viewModel::setOrganizerTagParent,
+        onSetTagGroup = viewModel::setOrganizerTagGroup,
+        onRenameTagGroup = viewModel::renameOrganizerTagGroup,
+        onDeleteTag = viewModel::deleteOrganizerTag,
+        onToggleTagOnImages = viewModel::toggleOrganizerTagOnImages,
+        onSendToCards = viewModel::sendOrganizerUrisToReferenceStack,
+        onSendToBoard = viewModel::sendOrganizerUrisToBoard,
+        onSendToSketchbook = viewModel::sendOrganizerUrisToSketchbook,
+        onSetFolderCover = viewModel::setOrganizerFolderCover,
+        onCreateCharRefTag = viewModel::createCharacterRefTag,
+        onDeleteCharRefTag = viewModel::deleteCharacterRefTag,
+        onAddCharRefPhotos = viewModel::addCharacterRefPhotos,
+        onAddCharRefFromOrganizer = viewModel::addCharacterRefFromOrganizerItems,
+        onToggleCharRefTag = viewModel::toggleCharacterRefTag,
+        onDeleteCharRefItem = viewModel::deleteCharacterRefItem,
+        onUpdateCharRefMeta = viewModel::updateCharacterRefLibraryMeta,
+        isPinterestImporting = isPinterestImporting,
+        pinterestImportProgress = pinterestImportProgress,
+        onImportPinterestBoard = { url, folderId, onDone ->
+            viewModel.importPinterestBoardToOrganizer(url, folderId, context.cacheDir, onDone)
+        },
+        referenceStacks = referenceStacks,
+        boards = boards,
+        characterWorkspaces = charactersState.libraries,
+        textLibraries = textLibraries,
+        colorLibraries = colorLibraries,
+        rouletteWheels = (wheelsState as? UiState.Success)?.data.orEmpty(),
+        onOpenAppLibrary = { cat, id ->
+            val targetTab = when (cat) {
+                AppLibraryCategory.REFERENCES -> {
+                    if (id != null) viewModel.selectReferenceStack(id)
+                    StudioTab.REFERENCES
+                }
+                AppLibraryCategory.BOARDS -> {
+                    if (id != null) viewModel.selectBoard(id)
+                    StudioTab.BOARD
+                }
+                AppLibraryCategory.SKETCHBOOKS -> {
+                    if (id != null) {
+                        viewModel.selectSketchbook(id)
+                        viewModel.openSketchbook(id, isGridView = false)
+                    }
+                    StudioTab.SKETCHBOOK
+                }
+                AppLibraryCategory.CHARACTERS -> {
+                    if (id != null) charactersViewModel.selectLibrary(id)
+                    StudioTab.CHARACTERS
+                }
+                AppLibraryCategory.TEXTS -> {
+                    if (id != null) viewModel.selectTextLibrary(id)
+                    StudioTab.TEXTO
+                }
+                AppLibraryCategory.PALETTES -> {
+                    if (id != null) viewModel.selectColorLibrary(id)
+                    StudioTab.COLOR
+                }
+                AppLibraryCategory.ROULETTES -> {
+                    if (id != null) viewModel.selectWheel(id)
+                    StudioTab.ROULETTE
+                }
+            }
+            if (targetTab !in visibleTabs) {
+                onToggleTabEnabled(targetTab, true)
+            }
+            onNavigateToTab(targetTab)
+        },
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun SettingsTabHost(
+    viewModel: ArtSpinViewModel,
+    charactersViewModel: CharactersViewModel,
+    settings: StudioSettings,
+    isGuestMode: Boolean,
+    isSigningIn: Boolean,
+    userEmail: String?,
+    userDisplayName: String?,
+    hasActiveAdaptivePalette: Boolean,
+    onSelectTheme: (AppThemeMode) -> Unit,
+    onSaveCurrentAdaptiveTheme: () -> Unit,
+    onSelectPrimaryFont: (String) -> Unit,
+    onSelectSecondaryFont: (String) -> Unit,
+    onSelectTimerFont: (String) -> Unit,
+    onSelectLanguage: (AppLanguage?) -> Unit,
+    onToggleAppFullscreen: (Boolean) -> Unit,
+    onSelectUiWidthDpOverride: (Int) -> Unit,
+    onToggleHideTabLabels: (Boolean) -> Unit,
+    onToggleAsteriskTabIcons: (Boolean) -> Unit,
+    onToggleAsteriskRoulettePointer: (Boolean) -> Unit,
+    onToggleHeaderAsteriskWatermark: (Boolean) -> Unit,
+    onToggleAnimateHeaderAsterisk: (Boolean) -> Unit,
+    onToggleShowCardPixelation: (Boolean) -> Unit,
+    onTogglePixelDimPreset: (Int) -> Unit,
+    onAddCustomPixelPreset: (Int) -> Unit,
+    onToggleShowCardBlur: (Boolean) -> Unit,
+    onUpdateBlurIntensity: (Int) -> Unit,
+    onSelectBoardZoomIndicatorMode: (BoardZoomIndicatorMode) -> Unit = {},
+    onToggleHideFilterSavePngButtons: (Boolean) -> Unit = {},
+    onToggleDoubleReferenceCards: (Boolean) -> Unit,
+    onToggleReferenceBlackMargin: (Boolean) -> Unit,
+    onToggleHideReferenceTimer: (Boolean) -> Unit,
+    onUpdateRefCustomTimerSeconds: (Int) -> Unit,
+    onToggleEnableFbx3dImport: (Boolean) -> Unit,
+    onToggleUltraPerformanceMode: (Boolean) -> Unit = {},
+    onTogglePerfStrictCulling: (Boolean) -> Unit = {},
+    onSelectPerfDistantCompression: (Int) -> Unit = {},
+    onUpdatePerfCompressionPercent: (Int) -> Unit = {},
+    onTogglePerfImageAntialiasing: (Boolean) -> Unit = {},
+    onSelectPerfMaxTexturePx: (Int) -> Unit = {},
+    onTogglePerfPauseAnimated: (Boolean) -> Unit = {},
+    onTogglePerfForceRgb565: (Boolean) -> Unit = {},
+    onTogglePerfDeferDecode: (Boolean) -> Unit = {},
+    onTogglePerfDisableEffects: (Boolean) -> Unit = {},
+    onTogglePerfReduceAnims: (Boolean) -> Unit = {},
+    onToggleRouletteShowDividers: (Boolean) -> Unit,
+    onSelectRouletteShape: (RouletteShapeMode) -> Unit,
+    onToggleRouletteSyncCardColors: (Boolean) -> Unit,
+    onToggleTabEnabled: (StudioTab, Boolean) -> Unit,
+    onMoveTabOrder: (StudioTab, Int) -> Unit,
+    onRenameTab: (StudioTab, String) -> Unit,
+    onToggleSoundEnabled: (Boolean) -> Unit,
+    onResetPreferences: () -> Unit,
+    onSignOut: () -> Unit,
+    onRequestSignIn: () -> Unit
+) {
+    val context = LocalContext.current
+    val strings = LocalStudioStrings.current
+    val importedFonts by viewModel.importedFonts.collectAsStateWithLifecycle()
+    val autoLockAfterSpin by viewModel.autoLockAfterSpin.collectAsStateWithLifecycle()
+    val isCheckingUpdate by viewModel.isCheckingUpdate.collectAsStateWithLifecycle()
+    val updateCheckResult by viewModel.updateCheckResult.collectAsStateWithLifecycle()
+
+    SettingsScreen(
+        settings = settings,
+        importedFonts = importedFonts,
+        autoLockAfterSpin = autoLockAfterSpin,
+        isGuestMode = isGuestMode,
+        isSigningIn = isSigningIn,
+        userEmail = userEmail,
+        userDisplayName = userDisplayName,
+        hasActiveAdaptivePalette = hasActiveAdaptivePalette,
+        onSelectTheme = onSelectTheme,
+        onSaveCurrentAdaptiveTheme = {
+            onSaveCurrentAdaptiveTheme()
+            viewModel.showStudioMessage(strings.adaptiveThemeSavedMsg)
+        },
+        onSelectPrimaryFont = onSelectPrimaryFont,
+        onSelectSecondaryFont = onSelectSecondaryFont,
+        onSelectTimerFont = onSelectTimerFont,
+        onImportCustomFont = viewModel::importCustomFont,
+        onImportGoogleFont = viewModel::importGoogleFont,
+        onSelectLanguage = onSelectLanguage,
+        onToggleAppFullscreen = onToggleAppFullscreen,
+        onSelectUiWidthDpOverride = onSelectUiWidthDpOverride,
+        onToggleHideTabLabels = onToggleHideTabLabels,
+        onToggleAsteriskTabIcons = onToggleAsteriskTabIcons,
+        onToggleAsteriskRoulettePointer = onToggleAsteriskRoulettePointer,
+        onToggleHeaderAsteriskWatermark = onToggleHeaderAsteriskWatermark,
+        onToggleAnimateHeaderAsterisk = onToggleAnimateHeaderAsterisk,
+        onToggleShowCardPixelation = onToggleShowCardPixelation,
+        onTogglePixelDimPreset = onTogglePixelDimPreset,
+        onAddCustomPixelPreset = onAddCustomPixelPreset,
+        onToggleShowCardBlur = onToggleShowCardBlur,
+        onUpdateBlurIntensity = onUpdateBlurIntensity,
+        onSelectBoardZoomIndicatorMode = onSelectBoardZoomIndicatorMode,
+        onToggleHideFilterSavePngButtons = onToggleHideFilterSavePngButtons,
+        onToggleDoubleReferenceCards = onToggleDoubleReferenceCards,
+        onToggleReferenceBlackMargin = onToggleReferenceBlackMargin,
+        onToggleHideReferenceTimer = onToggleHideReferenceTimer,
+        onUpdateRefCustomTimerSeconds = onUpdateRefCustomTimerSeconds,
+        onToggleEnableFbx3dImport = onToggleEnableFbx3dImport,
+        onToggleUltraPerformanceMode = onToggleUltraPerformanceMode,
+        onTogglePerfStrictCulling = onTogglePerfStrictCulling,
+        onSelectPerfDistantCompression = onSelectPerfDistantCompression,
+        onUpdatePerfCompressionPercent = onUpdatePerfCompressionPercent,
+        onTogglePerfImageAntialiasing = onTogglePerfImageAntialiasing,
+        onSelectPerfMaxTexturePx = onSelectPerfMaxTexturePx,
+        onTogglePerfPauseAnimated = onTogglePerfPauseAnimated,
+        onTogglePerfForceRgb565 = onTogglePerfForceRgb565,
+        onTogglePerfDeferDecode = onTogglePerfDeferDecode,
+        onTogglePerfDisableEffects = onTogglePerfDisableEffects,
+        onTogglePerfReduceAnims = onTogglePerfReduceAnims,
+        onToggleRouletteShowDividers = onToggleRouletteShowDividers,
+        onSelectRouletteShape = onSelectRouletteShape,
+        onToggleRouletteSyncCardColors = onToggleRouletteSyncCardColors,
+        onToggleTabEnabled = onToggleTabEnabled,
+        onMoveTabOrder = onMoveTabOrder,
+        onRenameTab = onRenameTab,
+        onToggleSoundEnabled = onToggleSoundEnabled,
+        onToggleAutoLockAfterSpin = viewModel::toggleAutoLockAfterSpin,
+        onRestoreStarterDecks = viewModel::restoreStarterDecks,
+        onResetPreferences = {
+            onResetPreferences()
+            viewModel.showStudioMessage(strings.appearanceResetMsg)
+        },
+        onSignOut = onSignOut,
+        onSignInClick = onRequestSignIn,
+        currentVersionName = BuildConfig.VERSION_NAME,
+        isCheckingUpdate = isCheckingUpdate,
+        updateCheckResult = updateCheckResult,
+        onCheckForUpdates = {
+            viewModel.checkForAppUpdates(BuildConfig.VERSION_NAME)
+        },
+        onOpenUpdateUrl = { rawUrl ->
+            val safeUrl = com.example.data.GitHubReleaseValidator
+                .sanitizeOfficialReleaseUrl(rawUrl)
+            runCatching {
+                val intent = Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse(safeUrl)
+                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(intent)
+            }.onFailure {
+                viewModel.showStudioMessage(strings.updateErrorMsg)
+            }
+        },
+        onBackupRestored = {
+            viewModel.reloadAllAfterBackupRestore {
+                charactersViewModel.reloadFromDisk()
+                generateSequence(context) {
+                    (it as? android.content.ContextWrapper)?.baseContext
+                }.filterIsInstance<android.app.Activity>()
+                    .firstOrNull()
+                    ?.recreate()
+            }
+        },
+        onShowMessage = viewModel::showStudioMessage
+    )
 }
 
 @Composable
@@ -1484,26 +2648,32 @@ private fun WiggleStudioBottomBar(
             tabs.forEach { tab ->
                 val isSelected = currentTab == tab
                 val labelText = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() } ?: tab.labelFor(strings)
-                val pillHeight by animateDpAsState(
-                    targetValue = if (isSelected) 76.dp else 62.dp,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "tabPillHeight"
+                val reduceAnims = settings.ultraPerformanceMode && settings.perfReduceAppAnimations
+                val pillProgressState = animateFloatAsState(
+                    targetValue = if (isSelected) 1f else 0f,
+                    animationSpec = if (reduceAnims) snap() else tween(durationMillis = 130),
+                    label = "tabPillProgress"
                 )
 
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(pillHeight)
+                        .height(76.dp)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 20.dp,
-                                topEnd = 20.dp,
-                                bottomStart = 0.dp,
-                                bottomEnd = 0.dp
-                            )
-                        )
-                        .background(if (isSelected) pillBg else Color.Transparent)
+                        .clipToBounds()
+                        .drawBehind {
+                            val p = pillProgressState.value
+                            if (p > 0.005f) {
+                                val h = (62f + 14f * p).dp.toPx()
+                                val r = 20.dp.toPx()
+                                drawRoundRect(
+                                    color = pillBg.copy(alpha = pillBg.alpha * p),
+                                    topLeft = Offset(0f, size.height - h),
+                                    size = Size(size.width, h + r),
+                                    cornerRadius = CornerRadius(r, r)
+                                )
+                            }
+                        }
                         .semantics {
                             this.contentDescription = labelText
                             this.selected = isSelected
@@ -1513,8 +2683,14 @@ private fun WiggleStudioBottomBar(
                             indication = null
                         ) { onSelectTab(tab) }
                         .testTag(tab.testTag),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.BottomCenter
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (isSelected) 76.dp else 62.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -1568,6 +2744,7 @@ private fun WiggleStudioBottomBar(
                             )
                         }
                     }
+                    }
                 }
             }
         }
@@ -1612,25 +2789,31 @@ private fun WiggleStudioSideRail(
             tabs.forEach { tab ->
                 val isSelected = currentTab == tab
                 val labelText = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() } ?: tab.labelFor(strings)
-                val pillWidth by animateDpAsState(
-                    targetValue = if (isSelected) 76.dp else 64.dp,
-                    animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                    label = "sideTabPillWidth"
+                val reduceAnims = settings.ultraPerformanceMode && settings.perfReduceAppAnimations
+                val pillProgressState = animateFloatAsState(
+                    targetValue = if (isSelected) 1f else 0f,
+                    animationSpec = if (reduceAnims) snap() else tween(durationMillis = 130),
+                    label = "sideTabPillProgress"
                 )
 
                 Box(
                     modifier = Modifier
-                        .width(pillWidth)
+                        .width(78.dp)
                         .defaultMinSize(minWidth = 48.dp, minHeight = 52.dp)
-                        .clip(
-                            RoundedCornerShape(
-                                topStart = 0.dp,
-                                bottomStart = 0.dp,
-                                topEnd = 20.dp,
-                                bottomEnd = 20.dp
-                            )
-                        )
-                        .background(if (isSelected) pillBg else Color.Transparent)
+                        .clipToBounds()
+                        .drawBehind {
+                            val p = pillProgressState.value
+                            if (p > 0.005f) {
+                                val w = (64f + 12f * p).dp.toPx()
+                                val r = 20.dp.toPx()
+                                drawRoundRect(
+                                    color = pillBg.copy(alpha = pillBg.alpha * p),
+                                    topLeft = Offset(-r, 0f),
+                                    size = Size(w + r, size.height),
+                                    cornerRadius = CornerRadius(r, r)
+                                )
+                            }
+                        }
                         .semantics {
                             this.contentDescription = labelText
                             this.selected = isSelected
@@ -1641,8 +2824,12 @@ private fun WiggleStudioSideRail(
                         ) { onSelectTab(tab) }
                         .padding(vertical = 6.dp, horizontal = 4.dp)
                         .testTag(tab.testTag),
-                    contentAlignment = Alignment.Center
+                    contentAlignment = Alignment.CenterStart
                 ) {
+                    Box(
+                        modifier = Modifier.width(if (isSelected) 70.dp else 56.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center,
@@ -1695,6 +2882,7 @@ private fun WiggleStudioSideRail(
                                 color = if (isSelected) selectedTint else unselectedTint
                             )
                         }
+                    }
                     }
                 }
             }

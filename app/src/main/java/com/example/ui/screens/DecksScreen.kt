@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
@@ -70,6 +71,7 @@ fun DecksManagerSheet(
     onSelectWheel: (String) -> Unit,
     onCreateWheel: () -> Unit,
     onEditWheel: (ArtistWheel) -> Unit,
+    onDuplicateWheel: (String) -> Unit = {},
     onDeleteWheel: (String) -> Unit,
     onRestoreStarters: () -> Unit,
     onDismiss: () -> Unit
@@ -202,6 +204,17 @@ fun DecksManagerSheet(
                                     }
 
                                     Row {
+                                        IconButton(
+                                            onClick = {
+                                                onDuplicateWheel(wheel.id)
+                                                onDismiss()
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.ContentCopy,
+                                                contentDescription = "${strings.duplicateLabel}: ${wheel.title}"
+                                            )
+                                        }
                                         IconButton(
                                             onClick = {
                                                 onDismiss()

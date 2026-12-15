@@ -87,6 +87,25 @@ fun WheelEditorDialog(
     var wordInput by remember { mutableStateOf("") }
     var validationError by remember { mutableStateOf<String?>(null) }
     var editingColorIndex by remember { mutableIntStateOf(-1) }
+    var pendingDeleteWordIdx by remember { mutableStateOf<Int?>(null) }
+
+    pendingDeleteWordIdx?.let { idx ->
+        if (idx in wordPairs.indices) {
+            val targetWord = wordPairs[idx].first
+            ConfirmDeleteDialog(
+                title = "${strings.deleteBtn}: $targetWord",
+                onConfirm = {
+                    if (idx in wordPairs.indices) {
+                        wordPairs.removeAt(idx)
+                    }
+                    pendingDeleteWordIdx = null
+                },
+                onDismiss = { pendingDeleteWordIdx = null }
+            )
+        } else {
+            pendingDeleteWordIdx = null
+        }
+    }
 
     if (editingColorIndex in wordPairs.indices) {
         val (targetWord, targetHex) = wordPairs[editingColorIndex]
@@ -283,7 +302,7 @@ fun WheelEditorDialog(
                                 label = { Text(w) },
                                 trailingIcon = {
                                     IconButton(
-                                        onClick = { wordPairs.removeAt(idx) },
+                                        onClick = { pendingDeleteWordIdx = idx },
                                         modifier = Modifier.size(18.dp)
                                     ) {
                                         Icon(

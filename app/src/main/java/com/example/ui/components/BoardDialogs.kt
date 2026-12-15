@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -44,6 +45,7 @@ import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
@@ -54,6 +56,8 @@ import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.FormatItalic
 import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -74,8 +78,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -93,6 +100,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -101,13 +110,18 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
+import com.example.data.ImageFormatUtils
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
 import com.example.model.BoardGroupFrame
 import com.example.model.BoardGroupSwatches
 import com.example.model.BoardImageItem
 import com.example.model.BoardNoteItem
 import com.example.model.BoardNoteSwatches
 import com.example.model.BoardWorkspace
+import com.example.model.YouTubeUrlParser
 import com.example.model.contrastingTextColor
 import com.example.model.formatPixelGridLabel
 import com.example.model.isValidPixelGridCode
@@ -123,6 +137,7 @@ fun BoardLibrarySheet(
     onSelectBoard: (String) -> Unit,
     onCreateBoard: (String) -> Unit,
     onRenameBoard: (String, String) -> Unit,
+    onDuplicateBoard: (String) -> Unit = {},
     onDeleteBoard: (String) -> Unit,
     onSendBoardToCards: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -131,7 +146,19 @@ fun BoardLibrarySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewBoardDialog by remember { mutableStateOf(false) }
     var renamingBoard by remember { mutableStateOf<BoardWorkspace?>(null) }
+    var pendingDeleteBoard by remember { mutableStateOf<BoardWorkspace?>(null) }
     var nameInput by remember { mutableStateOf("") }
+
+    pendingDeleteBoard?.let { target ->
+        ConfirmDeleteDialog(
+            title = "${strings.deleteBtn}: ${target.localizedName(strings)}",
+            onConfirm = {
+                onDeleteBoard(target.id)
+                pendingDeleteBoard = null
+            },
+            onDismiss = { pendingDeleteBoard = null }
+        )
+    }
 
     if (showNewBoardDialog) {
         AlertDialog(
@@ -258,12 +285,50 @@ fun BoardLibrarySheet(
                             ) {
                                 val thumb = board.items.firstOrNull()
                                 if (thumb != null) {
-                                    AsyncImage(
-                                        model = File(thumb.filePath),
-                                        contentDescription = null,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
+                                    when {
+                                        thumb.isYouTubeCard -> {
+                                            Box(modifier = Modifier.fillMaxSize()) {
+                                                AsyncImage(
+                                                    model = YouTubeUrlParser.thumbnailUrl(thumb.youtubeVideoId.orEmpty()),
+                                                    contentDescription = thumb.youtubeTitle ?: strings.youtubeVideoBadge,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                Icon(
+                                                    imageVector = Icons.Rounded.SmartDisplay,
+                                                    contentDescription = null,
+                                                    tint = Color(0xFFFF1A1A),
+                                                    modifier = Modifier
+                                                        .align(Alignment.Center)
+                                                        .size(20.dp)
+                                                )
+                                            }
+                                        }
+                                        thumb.isFbxModel -> {
+                                            FbxStaticThumbnail(
+                                                filePath = thumb.filePath,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                        else -> {
+                                            val ctx = LocalContext.current
+                                            val thumbReq = remember(thumb.filePath) {
+                                                ImageRequest.Builder(ctx)
+                                                    .data(File(thumb.filePath))
+                                                    .size(180)
+                                                    .precision(Precision.INEXACT)
+                                                    .memoryCacheKey("board_thumb_${thumb.filePath}_180")
+                                                    .crossfade(false)
+                                                    .build()
+                                            }
+                                            AsyncImage(
+                                                model = thumbReq,
+                                                contentDescription = null,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
                                 } else {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
@@ -280,7 +345,7 @@ fun BoardLibrarySheet(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = board.name,
+                                    text = board.localizedName(strings),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -295,15 +360,22 @@ fun BoardLibrarySheet(
 
                             IconButton(
                                 onClick = {
-                                    nameInput = board.name
+                                    nameInput = board.localizedName(strings)
                                     renamingBoard = board
                                 }
                             ) {
                                 Icon(Icons.Rounded.Edit, contentDescription = strings.boardRenameTitle)
                             }
 
+                            IconButton(
+                                onClick = { onDuplicateBoard(board.id) },
+                                modifier = Modifier.testTag("board_duplicate_${board.id}")
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = strings.duplicateLabel)
+                            }
+
                             if (boards.size > 1) {
-                                IconButton(onClick = { onDeleteBoard(board.id) }) {
+                                IconButton(onClick = { pendingDeleteBoard = board }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
                                 }
                             }
@@ -613,7 +685,7 @@ fun BoardNoteEditorDialog(
                             IconButtonDefaults.iconButtonColors()
                         }
                     ) {
-                        Icon(Icons.Rounded.FormatBold, contentDescription = "Negrita")
+                        Icon(Icons.Rounded.FormatBold, contentDescription = strings.boldLabel)
                     }
                     IconButton(
                         onClick = { isItalic = !isItalic },
@@ -626,7 +698,7 @@ fun BoardNoteEditorDialog(
                             IconButtonDefaults.iconButtonColors()
                         }
                     ) {
-                        Icon(Icons.Rounded.FormatItalic, contentDescription = "Cursiva")
+                        Icon(Icons.Rounded.FormatItalic, contentDescription = strings.italicLabel)
                     }
                     Spacer(Modifier.width(4.dp))
                     IconButton(
@@ -640,7 +712,7 @@ fun BoardNoteEditorDialog(
                             IconButtonDefaults.iconButtonColors()
                         }
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.FormatAlignLeft, contentDescription = "Alinear izquierda")
+                        Icon(Icons.AutoMirrored.Rounded.FormatAlignLeft, contentDescription = strings.alignLeftDesc)
                     }
                     IconButton(
                         onClick = { textAlign = "CENTER" },
@@ -653,7 +725,7 @@ fun BoardNoteEditorDialog(
                             IconButtonDefaults.iconButtonColors()
                         }
                     ) {
-                        Icon(Icons.Rounded.FormatAlignCenter, contentDescription = "Centrar")
+                        Icon(Icons.Rounded.FormatAlignCenter, contentDescription = strings.alignCenterDesc)
                     }
                     IconButton(
                         onClick = { textAlign = "END" },
@@ -666,7 +738,7 @@ fun BoardNoteEditorDialog(
                             IconButtonDefaults.iconButtonColors()
                         }
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.FormatAlignRight, contentDescription = "Alinear derecha")
+                        Icon(Icons.AutoMirrored.Rounded.FormatAlignRight, contentDescription = strings.alignRightDesc)
                     }
                 }
 
@@ -865,6 +937,7 @@ fun BoardFullscreenDialog(
     item: BoardImageItem?,
     grayscaleFilter: ColorFilter?,
     showBlurToggle: Boolean = true,
+    hideFilterSavePngButtons: Boolean = false,
     onDismiss: () -> Unit,
     onToggleMirror: () -> Unit,
     onRotate: () -> Unit,
@@ -889,10 +962,12 @@ fun BoardFullscreenDialog(
         val currentItem = item ?: return@StudioOverlayPortal
         BackHandler { onDismiss() }
 
-        val isPix = isValidPixelGridCode(currentItem.pixelDim)
-        val isBlurred = showBlurToggle && currentItem.blurRadius > 0.5f
+        val isFsYouTube = currentItem.isYouTubeCard
+        val isFsFbx = currentItem.isFbxModel
+        val isPix = !isFsYouTube && !isFsFbx && isValidPixelGridCode(currentItem.pixelDim)
+        val isBlurred = !isFsYouTube && !isFsFbx && showBlurToggle && currentItem.blurRadius > 0.5f
 
-        val initialPixel = remember(currentItem.filePath, currentItem.pixelDim) {
+        val initialPixel = remember(currentItem.filePath, currentItem.pixelDim, isPix) {
             if (isPix) {
                 PixelatedImageHelper.getCachedPixelatedFromFile(currentItem.filePath, currentItem.pixelDim)
                     ?.let { it.bitmap.asImageBitmap() to it.aspectRatio }
@@ -903,9 +978,10 @@ fun BoardFullscreenDialog(
         val pixelBitmap by produceState<Pair<ImageBitmap, Float>?>(
             initialValue = initialPixel,
             currentItem.filePath,
-            currentItem.pixelDim
+            currentItem.pixelDim,
+            isPix
         ) {
-            value = if (isValidPixelGridCode(currentItem.pixelDim)) {
+            value = if (isPix) {
                 PixelatedImageHelper.loadPixelatedFromFile(currentItem.filePath, currentItem.pixelDim)
                     ?.let { it.bitmap.asImageBitmap() to it.aspectRatio }
             } else {
@@ -935,11 +1011,53 @@ fun BoardFullscreenDialog(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF070709))
-                .onSizeChanged { containerSize = it }
+        val isGifCandidate = !isFsYouTube &&
+            !isFsFbx &&
+            !isPix &&
+            !isBlurred &&
+            currentItem.filePath.isNotBlank() &&
+            ImageFormatUtils.isAnimatedFile(currentItem.filePath)
+
+        var decodedGif by remember(currentItem.id, currentItem.filePath, isGifCandidate) {
+            mutableStateOf<DecodedGifFrames?>(null)
+        }
+        var gifIsPlaying by remember(currentItem.id, currentItem.filePath) { mutableStateOf(true) }
+        var gifFrameIndex by remember(currentItem.id, currentItem.filePath) { mutableIntStateOf(0) }
+
+        LaunchedEffect(currentItem.filePath, isGifCandidate) {
+            if (!isGifCandidate) {
+                decodedGif?.recycle()
+                decodedGif = null
+                return@LaunchedEffect
+            }
+            val result = decodeAnimatedGifFrames(currentItem.filePath)
+            decodedGif?.recycle()
+            decodedGif = result
+            gifFrameIndex = 0
+        }
+
+        DisposableEffect(decodedGif) {
+            val active = decodedGif
+            onDispose { active?.recycle() }
+        }
+
+        LaunchedEffect(decodedGif, gifIsPlaying) {
+            val gif = decodedGif ?: return@LaunchedEffect
+            if (!gifIsPlaying || gif.count < 2) return@LaunchedEffect
+            while (true) {
+                val safeIdx = GifFrameMath.clampFrameIndex(gifFrameIndex, gif.count)
+                val waitMs = gif.delaysMs.getOrElse(safeIdx) { GifFrameMath.DEFAULT_FRAME_DELAY_MS }
+                    .coerceAtLeast(GifFrameMath.MIN_FRAME_DELAY_MS)
+                    .toLong()
+                kotlinx.coroutines.delay(waitMs)
+                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, 1, gif.count)
+            }
+        }
+
+        val canvasGestureMod = if (isFsYouTube || isFsFbx) {
+            Modifier
+        } else {
+            Modifier
                 .pointerInput(currentItem.id) {
                     detectTapGestures(
                         onDoubleTap = {
@@ -967,8 +1085,17 @@ fun BoardFullscreenDialog(
                         zoom = nextZoom
                     }
                 }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF070709))
+                .onSizeChanged { containerSize = it }
+                .then(canvasGestureMod)
         ) {
-            val isSwapped = (currentItem.rotationDeg.roundToInt() / 90) % 2 != 0
+            val normAngle = ((currentItem.rotationDeg % 180f) + 180f) % 180f
+            val isSwapped = kotlin.math.abs(normAngle - 90f) < 35f
             BoxWithConstraints(
                 modifier = Modifier.fillMaxSize(),
                 contentAlignment = Alignment.Center
@@ -978,7 +1105,35 @@ fun BoardFullscreenDialog(
 
                 val pxData = pixelBitmap
                 val blData = blurBitmap
-                if (isPix) {
+                if (isFsYouTube) {
+                    var fsYtPlaying by remember(currentItem.id) { mutableStateOf(true) }
+                    YouTubeCardPlayer(
+                        videoId = currentItem.youtubeVideoId.orEmpty(),
+                        label = currentItem.youtubeTitle.orEmpty(),
+                        isPlaying = fsYtPlaying,
+                        isInteractive = true,
+                        onPlayRequest = { fsYtPlaying = true },
+                        onStopRequest = { fsYtPlaying = false },
+                        showControlsOverlay = false,
+                        colorFilter = null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 16.dp)
+                            .aspectRatio(16f / 9f)
+                    )
+                } else if (isFsFbx) {
+                    FbxModelViewer(
+                        filePath = currentItem.filePath,
+                        interactive = true,
+                        showControls = true,
+                        resolutionPx = 420,
+                        resetOrbitLabel = strings.fbxResetOrbitLabel,
+                        wireframeLabel = strings.fbxWireframeLabel,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp, vertical = 56.dp)
+                    )
+                } else if (isPix) {
                     if (pxData != null) {
                         val (bmp, aspect) = pxData
                         val containerRatio = if (targetH.value > 0f) targetW.value / targetH.value else 1f
@@ -1024,21 +1179,77 @@ fun BoardFullscreenDialog(
                         Box(modifier = Modifier.requiredSize(width = targetW, height = targetH).background(Color(0xFF070709)))
                     }
                 } else {
-                    AsyncImage(
-                        model = File(currentItem.filePath),
-                        contentDescription = strings.cardsFullscreenDesc,
-                        contentScale = ContentScale.Fit,
-                        colorFilter = grayscaleFilter,
-                        modifier = Modifier
-                            .requiredSize(width = targetW, height = targetH)
-                            .graphicsLayer {
-                                translationX = panX
-                                translationY = panY
-                                scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
-                                scaleY = zoom
-                                rotationZ = currentItem.rotationDeg
-                            }
-                    )
+                    val activeGif = decodedGif?.takeIf { it.count >= 2 }
+                    if (activeGif != null) {
+                        val safeIdx = GifFrameMath.clampFrameIndex(gifFrameIndex, activeGif.count)
+                        Image(
+                            bitmap = activeGif.imageBitmaps[safeIdx],
+                            contentDescription = strings.cardsFullscreenDesc,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = grayscaleFilter,
+                            modifier = Modifier
+                                .requiredSize(width = targetW, height = targetH)
+                                .graphicsLayer {
+                                    translationX = panX
+                                    translationY = panY
+                                    scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                    scaleY = zoom
+                                    rotationZ = currentItem.rotationDeg
+                                }
+                        )
+                    } else if (currentItem.hasCrop) {
+                        val ratio = currentItem.aspectRatio.coerceIn(0.20f, 5.0f)
+                        val containerRatio = if (targetH.value > 0f) targetW.value / targetH.value else 1f
+                        val drawW = if (containerRatio > ratio) targetH * ratio else targetW
+                        val drawH = if (containerRatio > ratio) targetH else targetW / ratio
+                        CroppedBoardImage(
+                            filePath = currentItem.filePath,
+                            cropLeft = currentItem.cropLeft,
+                            cropTop = currentItem.cropTop,
+                            cropRight = currentItem.cropRight,
+                            cropBottom = currentItem.cropBottom,
+                            contentDescription = strings.cardsFullscreenDesc,
+                            colorFilter = grayscaleFilter,
+                            filterQuality = FilterQuality.Medium,
+                            maxDecodePx = 2048,
+                            modifier = Modifier
+                                .requiredSize(width = drawW, height = drawH)
+                                .graphicsLayer {
+                                    translationX = panX
+                                    translationY = panY
+                                    scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                    scaleY = zoom
+                                    rotationZ = currentItem.rotationDeg
+                                }
+                        )
+                    } else {
+                        val ctx = LocalContext.current
+                        val fsReq = remember(currentItem.filePath) {
+                            ImageRequest.Builder(ctx)
+                                .data(File(currentItem.filePath))
+                                .size(1800)
+                                .precision(Precision.INEXACT)
+                                .memoryCacheKey("board_fs_${currentItem.filePath}_1800")
+                                .placeholderMemoryCacheKey("${currentItem.filePath}_high")
+                                .crossfade(false)
+                                .build()
+                        }
+                        AsyncImage(
+                            model = fsReq,
+                            contentDescription = strings.cardsFullscreenDesc,
+                            contentScale = ContentScale.Fit,
+                            colorFilter = grayscaleFilter,
+                            modifier = Modifier
+                                .requiredSize(width = targetW, height = targetH)
+                                .graphicsLayer {
+                                    translationX = panX
+                                    translationY = panY
+                                    scaleX = zoom * (if (currentItem.isMirrored) -1f else 1f)
+                                    scaleY = zoom
+                                    rotationZ = currentItem.rotationDeg
+                                }
+                        )
+                    }
                 }
             }
 
@@ -1059,12 +1270,42 @@ fun BoardFullscreenDialog(
                     }
                 }
 
-                Surface(
+                Column(
                     modifier = Modifier.align(Alignment.BottomCenter),
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.Black.copy(alpha = 0.72f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    val activeGif = decodedGif?.takeIf { it.count >= 2 }
+                    if (activeGif != null) {
+                        GifScrubberControlBar(
+                            frameCount = activeGif.count,
+                            currentFrameIndex = gifFrameIndex,
+                            isPlaying = gifIsPlaying,
+                            onTogglePlay = { gifIsPlaying = !gifIsPlaying },
+                            onStepPrev = {
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, -1, activeGif.count)
+                            },
+                            onStepNext = {
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.stepFrameIndex(gifFrameIndex, 1, activeGif.count)
+                            },
+                            onSeekFrame = { target ->
+                                gifIsPlaying = false
+                                gifFrameIndex = GifFrameMath.clampFrameIndex(target, activeGif.count)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .widthIn(max = 520.dp)
+                        )
+                    }
+
+                    if (!isFsYouTube && !isFsFbx) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = Color.Black.copy(alpha = 0.72f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
                     Row(
                         modifier = Modifier
                             .horizontalScroll(rememberScrollState())
@@ -1116,7 +1357,7 @@ fun BoardFullscreenDialog(
                                 }
                             }
                         }
-                        if (isPix) {
+                        if (isPix && !hideFilterSavePngButtons) {
                             IconButton(onClick = onExportPixelPng) {
                                 Icon(
                                     imageVector = Icons.Rounded.Download,
@@ -1133,7 +1374,7 @@ fun BoardFullscreenDialog(
                                     tint = if (isBlurred) MaterialTheme.colorScheme.primary else Color.White
                                 )
                             }
-                            if (isBlurred) {
+                            if (isBlurred && !hideFilterSavePngButtons) {
                                 IconButton(onClick = onExportBlurPng) {
                                     Icon(
                                         imageVector = Icons.Rounded.Download,
@@ -1143,6 +1384,8 @@ fun BoardFullscreenDialog(
                                 }
                             }
                         }
+                    }
+                    }
                     }
                 }
             }

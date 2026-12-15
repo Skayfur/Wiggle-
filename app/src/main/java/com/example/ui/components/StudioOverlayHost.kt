@@ -10,13 +10,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 
 @Stable
+class StudioOverlayEntry(
+    val key: String,
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    var onDismiss by mutableStateOf(onDismiss)
+    var content by mutableStateOf(content)
+}
+
+@Stable
 class StudioOverlayHostState {
-    var activeKey by mutableStateOf<String?>(null)
+    var entries by mutableStateOf<List<StudioOverlayEntry>>(emptyList())
         private set
-    var activeContent by mutableStateOf<(@Composable () -> Unit)?>(null)
-        private set
-    var activeOnDismiss by mutableStateOf<(() -> Unit)?>(null)
-        private set
+
+    val activeKey: String?
+        get() = entries.lastOrNull()?.key
+
+    val activeContent: (@Composable () -> Unit)?
+        get() = entries.lastOrNull()?.content
+
+    val activeOnDismiss: (() -> Unit)?
+        get() = entries.lastOrNull()?.onDismiss
 
     fun update(
         key: String,
@@ -24,27 +39,32 @@ class StudioOverlayHostState {
         onDismiss: () -> Unit,
         content: @Composable () -> Unit
     ) {
+        val existingIdx = entries.indexOfFirst { it.key == key }
         if (visible) {
-            activeKey = key
-            activeOnDismiss = onDismiss
-            activeContent = content
-        } else if (activeKey == key) {
-            activeKey = null
-            activeOnDismiss = null
-            activeContent = null
+            if (existingIdx >= 0) {
+                val entry = entries[existingIdx]
+                entry.onDismiss = onDismiss
+                entry.content = content
+            } else {
+                entries = entries + StudioOverlayEntry(
+                    key = key,
+                    onDismiss = onDismiss,
+                    content = content
+                )
+            }
+        } else if (existingIdx >= 0) {
+            entries = entries.filterNot { it.key == key }
         }
     }
 
     fun clearIfKey(key: String) {
-        if (activeKey == key) {
-            activeKey = null
-            activeOnDismiss = null
-            activeContent = null
+        if (entries.any { it.key == key }) {
+            entries = entries.filterNot { it.key == key }
         }
     }
 
     fun dismissActive(): Boolean {
-        val cb = activeOnDismiss ?: return false
+        val cb = entries.lastOrNull()?.onDismiss ?: return false
         cb()
         return true
     }
@@ -55,6 +75,7 @@ val LocalStudioOverlayHost = staticCompositionLocalOf<StudioOverlayHostState?> {
 /**
  * Renders full-screen modals/overlays inside MainActivity's edge-to-edge root Box
  * so OEM Dialog window inset bugs (status bar push / clipped bottom bars) never occur.
+ * Supports stacked overlays (e.g. Editor -> Font Picker -> Google Fonts browser).
  */
 @Composable
 fun StudioOverlayPortal(

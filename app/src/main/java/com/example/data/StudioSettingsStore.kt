@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.graphics.Typeface
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -17,6 +18,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.Locale
 
 import com.example.model.isValidPixelGridCode
 
@@ -26,16 +28,18 @@ enum class AppThemeMode(val labelEs: String, val subtitleEs: String) {
     DARK_GRAY("Gris oscuro", "Grafito mate"),
     SLATE("Pizarra", "Gris neutro"),
     PAPER("Papel", "Claro de estudio"),
+    ADAPTIVE_CARD_AUTO("Adaptativo Auto", "Según modo del sistema"),
     ADAPTIVE_CARD("Adaptativo Oscuro", "Colores de tarjeta"),
     ADAPTIVE_CARD_LIGHT("Adaptativo Claro", "Tarjeta en modo claro"),
     SAVED_ADAPTIVE("Adaptativo Guardado", "Tema fijado");
 
     companion object {
         fun fromKey(raw: String): AppThemeMode =
-            entries.firstOrNull { it.name == raw } ?: OBSIDIAN
+            entries.firstOrNull { it.name == raw } ?: ADAPTIVE_CARD_AUTO
     }
 }
 
+@Immutable
 data class SavedAdaptivePaletteData(
     val primaryHex: String,
     val primaryContainerHex: String,
@@ -185,7 +189,7 @@ val ALL_DEFAULT_TABS: Set<String> = setOf(
     "REFERENCES",
     "BOARD",
     "TEXTO",
-    "COLOR",
+    "CHARACTERS",
     "SKETCHBOOK",
     "ORGANIZER",
     "SETTINGS"
@@ -195,6 +199,7 @@ val DEFAULT_TAB_ORDER: List<String> = listOf(
     "REFERENCES",
     "BOARD",
     "TEXTO",
+    "CHARACTERS",
     "COLOR",
     "SKETCHBOOK",
     "ORGANIZER",
@@ -209,30 +214,51 @@ fun normalizeTabOrder(
     val allowed = defaultOrder.toSet()
     val filtered = rawOrder.asSequence().filter { it in allowed }.distinct().toList()
     val missing = defaultOrder.filter { it !in filtered }
+    if (missing.isEmpty()) return filtered
+    if (filtered.lastOrNull() == "SETTINGS" && "SETTINGS" !in missing) {
+        return filtered.dropLast(1) + missing + "SETTINGS"
+    }
     return filtered + missing
 }
 
 val DEFAULT_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5)
 val ALL_AVAILABLE_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5, 6, 8, 12, 16, 24)
 
+enum class BoardZoomIndicatorMode {
+    OFF,
+    ON_GESTURE_END,
+    REALTIME;
+
+    companion object {
+        fun fromKey(key: String?): BoardZoomIndicatorMode =
+            entries.firstOrNull { it.name == key } ?: OFF
+    }
+}
+
+@Immutable
 data class StudioSettings(
-    val themeMode: AppThemeMode = AppThemeMode.OBSIDIAN,
+    val themeMode: AppThemeMode = AppThemeMode.ADAPTIVE_CARD_AUTO,
     val primaryFontKey: String = AppFontChoice.RAPIDARROWS.name,
     val secondaryFontKey: String = AppFontChoice.RAPIDARROWS.name,
     val timerFontKey: String = AppFontChoice.RAPIDARROWS.name,
-    val language: AppLanguage = AppLanguage.ES,
+    val language: AppLanguage = AppLanguage.fromLocale(),
+    val followSystemLanguage: Boolean = true,
     val hideTabLabels: Boolean = true,
     val asteriskTabIcons: Boolean = true,
+    val hasChosenTabIconStyle: Boolean = false,
     val asteriskRoulettePointer: Boolean = true,
     val showHeaderAsteriskWatermark: Boolean = true,
+    val animateHeaderAsteriskWatermark: Boolean = false,
     val soundEnabled: Boolean = true,
     val showCardPixelation: Boolean = true,
     val enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
     val showCardBlur: Boolean = false,
     val blurIntensity: Int = 18,
+    val hideFilterSavePngButtons: Boolean = false,
     val isAppFullscreen: Boolean = false,
     val enabledTabs: Set<String> = ALL_DEFAULT_TABS,
     val tabOrder: List<String> = DEFAULT_TAB_ORDER,
+    val lastSelectedTabName: String = "REFERENCES",
     val enableDoubleReferenceCards: Boolean = true,
     val showReferenceBlackMargin: Boolean = false,
     val savedAdaptivePalette: SavedAdaptivePaletteData? = null,
@@ -240,9 +266,31 @@ data class StudioSettings(
     val rouletteShowDividers: Boolean = true,
     val rouletteShape: RouletteShapeMode = RouletteShapeMode.WAVY,
     val rouletteSyncCardColors: Boolean = false,
+    val hideReferenceTimer: Boolean = false,
     val refCustomTimerSeconds: Int = 0,
-    val uiWidthDpOverride: Int = 0
-)
+    val uiWidthDpOverride: Int = 0,
+    val enableFbx3dImport: Boolean = false,
+    val organizerViewModeName: String = "GRID_COMPACT",
+    val characterPaletteRatio: Float = 0.50f,
+    val characterPanelRatio: Float = 0.58f,
+    val organizerRealAspectRatio: Boolean = false,
+    val organizerGridCellDp: Float = 124f,
+    val boardZoomIndicatorMode: BoardZoomIndicatorMode = BoardZoomIndicatorMode.OFF,
+    val ultraPerformanceMode: Boolean = false,
+    val perfStrictViewportCulling: Boolean = true,
+    val perfDistantCompressionLevel: Int = 2,
+    val perfCompressionPercent: Int = 80,
+    val perfImageAntialiasing: Boolean = true,
+    val perfMaxTexturePx: Int = 1024,
+    val perfPauseAnimatedBoardItems: Boolean = true,
+    val perfForceRgb565: Boolean = true,
+    val perfDeferDecodeWhileMoving: Boolean = true,
+    val perfDisableCanvasEffects: Boolean = true,
+    val perfReduceAppAnimations: Boolean = true
+) {
+    fun effectiveLanguage(locale: Locale = Locale.getDefault()): AppLanguage =
+        if (followSystemLanguage) AppLanguage.fromLocale(locale) else language
+}
 
 class StudioSettingsStore(context: Context) {
     private val file = File(context.applicationContext.filesDir, "wiggle_settings.json")
@@ -272,6 +320,12 @@ class StudioSettingsStore(context: Context) {
                         add("SKETCHBOOK")
                         add("ORGANIZER")
                     }
+                    if (schemaVersion < 3) {
+                        remove("COLOR")
+                    }
+                    if (schemaVersion < 4) {
+                        add("CHARACTERS")
+                    }
                     add("SETTINGS")
                 }
             } else {
@@ -284,7 +338,17 @@ class StudioSettingsStore(context: Context) {
                         add(orderArr.optString(i))
                     }
                 }
-                normalizeTabOrder(raw)
+                val normalized = normalizeTabOrder(raw)
+                if (schemaVersion < 5 &&
+                    normalized.size >= 2 &&
+                    normalized[normalized.lastIndex - 1] == "SETTINGS" &&
+                    normalized.last() == "CHARACTERS"
+                ) {
+                    val withoutSettings = normalized.filterNot { it == "SETTINGS" }
+                    withoutSettings + "SETTINGS"
+                } else {
+                    normalized
+                }
             } else {
                 DEFAULT_TAB_ORDER
             }
@@ -357,24 +421,49 @@ class StudioSettingsStore(context: Context) {
             } else {
                 obj.optBoolean("showCardBlur", false)
             }
+            val themeSchemaVersion = obj.optInt("themeSchemaVersion", 1)
+            val rawThemeMode = obj.optString("themeMode", AppThemeMode.ADAPTIVE_CARD_AUTO.name)
+            val parsedThemeMode = if (themeSchemaVersion < 2 && rawThemeMode == AppThemeMode.OBSIDIAN.name) {
+                AppThemeMode.ADAPTIVE_CARD_AUTO
+            } else {
+                AppThemeMode.fromKey(rawThemeMode)
+            }
+            val languageSchemaVersion = obj.optInt("languageSchemaVersion", 1)
+            val hasStoredLanguage = obj.has("language") && obj.optString("language", "").isNotBlank()
+            val rawLanguage = obj.optString("language", "")
+            val parsedFollowSystemLanguage = if (languageSchemaVersion < 2) {
+                !hasStoredLanguage || rawLanguage == AppLanguage.ES.name
+            } else {
+                obj.optBoolean("followSystemLanguage", true)
+            }
+            val parsedLanguage = if (parsedFollowSystemLanguage) {
+                AppLanguage.fromLocale()
+            } else {
+                AppLanguage.fromKey(rawLanguage)
+            }
             StudioSettings(
-                themeMode = AppThemeMode.fromKey(obj.optString("themeMode", AppThemeMode.OBSIDIAN.name)),
+                themeMode = parsedThemeMode,
                 primaryFontKey = primaryKey,
                 secondaryFontKey = secondaryKey,
                 timerFontKey = timerKey,
-                language = AppLanguage.fromKey(obj.optString("language", AppLanguage.ES.name)),
+                language = parsedLanguage,
+                followSystemLanguage = parsedFollowSystemLanguage,
                 hideTabLabels = obj.optBoolean("hideTabLabels", true),
                 asteriskTabIcons = obj.optBoolean("asteriskTabIcons", true),
+                hasChosenTabIconStyle = obj.optBoolean("hasChosenTabIconStyle", false),
                 asteriskRoulettePointer = obj.optBoolean("asteriskRoulettePointer", true),
                 showHeaderAsteriskWatermark = obj.optBoolean("showHeaderAsteriskWatermark", true),
+                animateHeaderAsteriskWatermark = obj.optBoolean("animateHeaderAsteriskWatermark", false),
                 soundEnabled = obj.optBoolean("soundEnabled", true),
                 showCardPixelation = obj.optBoolean("showCardPixelation", true),
                 enabledPixelDims = parsedDims,
                 showCardBlur = parsedShowCardBlur,
                 blurIntensity = obj.optInt("blurIntensity", 18).coerceIn(6, 40),
+                hideFilterSavePngButtons = obj.optBoolean("hideFilterSavePngButtons", false),
                 isAppFullscreen = obj.optBoolean("isAppFullscreen", false),
                 enabledTabs = parsedTabs,
                 tabOrder = parsedTabOrder,
+                lastSelectedTabName = obj.optString("lastSelectedTabName", "REFERENCES").ifBlank { "REFERENCES" },
                 enableDoubleReferenceCards = obj.optBoolean("enableDoubleReferenceCards", true),
                 showReferenceBlackMargin = obj.optBoolean("showReferenceBlackMargin", false),
                 savedAdaptivePalette = parsedSavedPalette,
@@ -382,8 +471,35 @@ class StudioSettingsStore(context: Context) {
                 rouletteShowDividers = obj.optBoolean("rouletteShowDividers", true),
                 rouletteShape = RouletteShapeMode.fromKey(obj.optString("rouletteShape", RouletteShapeMode.WAVY.name)),
                 rouletteSyncCardColors = obj.optBoolean("rouletteSyncCardColors", false),
+                hideReferenceTimer = obj.optBoolean("hideReferenceTimer", false),
                 refCustomTimerSeconds = obj.optInt("refCustomTimerSeconds", 0).coerceIn(0, 10800),
-                uiWidthDpOverride = obj.optInt("uiWidthDpOverride", 0).let { if (it == 0) 0 else it.coerceIn(360, 600) }
+                uiWidthDpOverride = obj.optInt("uiWidthDpOverride", 0).let { if (it == 0) 0 else it.coerceIn(360, 600) },
+                enableFbx3dImport = obj.optBoolean("enableFbx3dImport", false),
+                organizerViewModeName = obj.optString("organizerViewModeName", "GRID_COMPACT").ifBlank { "GRID_COMPACT" },
+                characterPaletteRatio = obj.optDouble("characterPaletteRatio", 0.50).toFloat().coerceIn(0.18f, 0.52f),
+                characterPanelRatio = obj.optDouble("characterPanelRatio", 0.58).toFloat().coerceIn(0.30f, 0.74f),
+                organizerRealAspectRatio = obj.optBoolean("organizerRealAspectRatio", false),
+                organizerGridCellDp = obj.optDouble("organizerGridCellDp", 124.0).toFloat().coerceIn(72f, 260f),
+                boardZoomIndicatorMode = BoardZoomIndicatorMode.fromKey(obj.optString("boardZoomIndicatorMode", BoardZoomIndicatorMode.OFF.name)),
+                ultraPerformanceMode = obj.optBoolean("ultraPerformanceMode", false),
+                perfStrictViewportCulling = obj.optBoolean("perfStrictViewportCulling", true),
+                perfDistantCompressionLevel = obj.optInt("perfDistantCompressionLevel", 2).coerceIn(0, 2),
+                perfCompressionPercent = if (obj.has("perfCompressionPercent")) {
+                    obj.optInt("perfCompressionPercent", 80).coerceIn(0, 100)
+                } else {
+                    when (obj.optInt("perfDistantCompressionLevel", 2).coerceIn(0, 2)) {
+                        0 -> 0
+                        1 -> 50
+                        else -> 80
+                    }
+                },
+                perfImageAntialiasing = obj.optBoolean("perfImageAntialiasing", true),
+                perfMaxTexturePx = obj.optInt("perfMaxTexturePx", 1024).coerceIn(512, 2048),
+                perfPauseAnimatedBoardItems = obj.optBoolean("perfPauseAnimatedBoardItems", true),
+                perfForceRgb565 = obj.optBoolean("perfForceRgb565", true),
+                perfDeferDecodeWhileMoving = obj.optBoolean("perfDeferDecodeWhileMoving", true),
+                perfDisableCanvasEffects = obj.optBoolean("perfDisableCanvasEffects", true),
+                perfReduceAppAnimations = obj.optBoolean("perfReduceAppAnimations", true)
             )
         }.getOrElse { StudioSettings() }
     }
@@ -397,18 +513,23 @@ class StudioSettingsStore(context: Context) {
                 put("secondaryFontKey", settings.secondaryFontKey)
                 put("timerFontKey", settings.timerFontKey)
                 put("language", settings.language.name)
+                put("followSystemLanguage", settings.followSystemLanguage)
                 put("hideTabLabels", settings.hideTabLabels)
                 put("asteriskTabIcons", settings.asteriskTabIcons)
+                put("hasChosenTabIconStyle", settings.hasChosenTabIconStyle)
                 put("asteriskRoulettePointer", settings.asteriskRoulettePointer)
                 put("showHeaderAsteriskWatermark", settings.showHeaderAsteriskWatermark)
+                put("animateHeaderAsteriskWatermark", settings.animateHeaderAsteriskWatermark)
                 put("soundEnabled", settings.soundEnabled)
                 put("showCardPixelation", settings.showCardPixelation)
                 put("enabledPixelDims", JSONArray(settings.enabledPixelDims))
                 put("showCardBlur", settings.showCardBlur)
                 put("blurIntensity", settings.blurIntensity)
+                put("hideFilterSavePngButtons", settings.hideFilterSavePngButtons)
                 put("isAppFullscreen", settings.isAppFullscreen)
                 put("enabledTabs", JSONArray(settings.enabledTabs.toList()))
                 put("tabOrder", JSONArray(normalizeTabOrder(settings.tabOrder)))
+                put("lastSelectedTabName", settings.lastSelectedTabName)
                 put("enableDoubleReferenceCards", settings.enableDoubleReferenceCards)
                 put("showReferenceBlackMargin", settings.showReferenceBlackMargin)
                 settings.savedAdaptivePalette?.let { sp ->
@@ -430,9 +551,30 @@ class StudioSettingsStore(context: Context) {
                 put("rouletteShowDividers", settings.rouletteShowDividers)
                 put("rouletteShape", settings.rouletteShape.name)
                 put("rouletteSyncCardColors", settings.rouletteSyncCardColors)
+                put("hideReferenceTimer", settings.hideReferenceTimer)
                 put("refCustomTimerSeconds", settings.refCustomTimerSeconds)
                 put("uiWidthDpOverride", settings.uiWidthDpOverride)
-                put("tabsSchemaVersion", 2)
+                put("enableFbx3dImport", settings.enableFbx3dImport)
+                put("organizerViewModeName", settings.organizerViewModeName)
+                put("characterPaletteRatio", settings.characterPaletteRatio.toDouble())
+                put("characterPanelRatio", settings.characterPanelRatio.toDouble())
+                put("organizerRealAspectRatio", settings.organizerRealAspectRatio)
+                put("organizerGridCellDp", settings.organizerGridCellDp.toDouble())
+                put("boardZoomIndicatorMode", settings.boardZoomIndicatorMode.name)
+                put("ultraPerformanceMode", settings.ultraPerformanceMode)
+                put("perfStrictViewportCulling", settings.perfStrictViewportCulling)
+                put("perfDistantCompressionLevel", settings.perfDistantCompressionLevel.coerceIn(0, 2))
+                put("perfCompressionPercent", settings.perfCompressionPercent.coerceIn(0, 100))
+                put("perfImageAntialiasing", settings.perfImageAntialiasing)
+                put("perfMaxTexturePx", settings.perfMaxTexturePx.coerceIn(512, 2048))
+                put("perfPauseAnimatedBoardItems", settings.perfPauseAnimatedBoardItems)
+                put("perfForceRgb565", settings.perfForceRgb565)
+                put("perfDeferDecodeWhileMoving", settings.perfDeferDecodeWhileMoving)
+                put("perfDisableCanvasEffects", settings.perfDisableCanvasEffects)
+                put("perfReduceAppAnimations", settings.perfReduceAppAnimations)
+                put("tabsSchemaVersion", 5)
+                put("themeSchemaVersion", 2)
+                put("languageSchemaVersion", 2)
                 put("fontSchemaVersion", 3)
                 put("blurSchemaVersion", 2)
             }

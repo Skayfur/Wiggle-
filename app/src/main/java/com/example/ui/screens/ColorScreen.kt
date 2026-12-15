@@ -120,8 +120,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
 import com.example.data.localizedLabel
 import com.example.model.BuiltInStudioPalettes
 import com.example.model.ColorHarmonyEngine
@@ -134,6 +137,7 @@ import com.example.model.formatPixelGridLabel
 import com.example.model.isValidPixelGridCode
 import com.example.model.toComposeColorOrNull
 import com.example.ui.components.ColorPalettePngExporter
+import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.components.CustomHexColorPickerDialog
 import com.example.ui.components.PixelatedImageHelper
 import kotlinx.coroutines.launch
@@ -152,9 +156,14 @@ fun ColorScreen(
     colorLibraries: List<ColorPaletteLibrary> = emptyList(),
     activeColorLibrary: ColorPaletteLibrary = ColorPaletteLibrary(id = "collib_default", name = "Principal", updatedAtMillis = 0L),
     enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
+    colorPickerMode: Int = 0,
+    onColorPickerModeChange: ((Int) -> Unit)? = null,
+    sphereState: com.example.ui.components.ColorSphereState = com.example.ui.components.ColorSphereState(),
+    onSphereStateChange: ((com.example.ui.components.ColorSphereState) -> Unit)? = null,
     onSelectColorLibrary: (String) -> Unit = {},
     onCreateColorLibrary: (String) -> Unit = {},
     onRenameColorLibrary: (String, String) -> Unit = { _, _ -> },
+    onDuplicateColorLibrary: (String) -> Unit = {},
     onDeleteColorLibrary: (String) -> Unit = {},
     onSavePalette: (String, String, List<String>) -> Unit,
     onDeletePalette: (String) -> Unit,
@@ -169,11 +178,89 @@ fun ColorScreen(
     var baseHue by remember { mutableFloatStateOf(28f) }
     var baseSat by remember { mutableFloatStateOf(0.72f) }
     var baseVal by remember { mutableFloatStateOf(0.88f) }
+    var localPickerMode by remember { mutableIntStateOf(colorPickerMode) }
+    val activePickerMode = if (onColorPickerModeChange != null) colorPickerMode else localPickerMode
+    val setPickerMode: (Int) -> Unit = { next ->
+        localPickerMode = next
+        onColorPickerModeChange?.invoke(next)
+    }
+    var localSphereState by remember { mutableStateOf(sphereState) }
+    val activeSphereState = if (onSphereStateChange != null) sphereState else localSphereState
+    val setSphereState: (com.example.ui.components.ColorSphereState) -> Unit = { next ->
+        localSphereState = next
+        onSphereStateChange?.invoke(next)
+    }
+    fun encodeActiveSphereMode(): String {
+        val effShadow = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+            activeSphereState.shadowHex,
+            activeSphereState.hueShiftDeg
+        )
+        val effBase = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+            activeSphereState.baseHex,
+            activeSphereState.hueShiftDeg
+        )
+        val effLight = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+            activeSphereState.lightHex,
+            activeSphereState.hueShiftDeg
+        )
+        val effBounce = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+            activeSphereState.bounceHex,
+            activeSphereState.hueShiftDeg
+        )
+        return com.example.ui.components.ColorSphere3DEngine.encodeSpherePaletteMode(
+            shadowHex = effShadow,
+            baseHex = effBase,
+            lightHex = effLight,
+            bounceHex = effBounce,
+            lightBalance = activeSphereState.lightBalance
+        )
+    }
+
+    var spherePaletteColors by remember(
+        activeSphereState.shadowHex,
+        activeSphereState.baseHex,
+        activeSphereState.lightHex,
+        activeSphereState.bounceHex,
+        activeSphereState.lightBalance,
+        activeSphereState.hueShiftDeg
+    ) {
+        val s = com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(
+            (activeSphereState.shadowHex.toComposeColorOrNull() ?: Color(0xFF4E0538)).toArgb(),
+            activeSphereState.hueShiftDeg
+        )
+        val b = com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(
+            (activeSphereState.baseHex.toComposeColorOrNull() ?: Color(0xFFAF0624)).toArgb(),
+            activeSphereState.hueShiftDeg
+        )
+        val l = com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(
+            (activeSphereState.lightHex.toComposeColorOrNull() ?: Color(0xFFF44D31)).toArgb(),
+            activeSphereState.hueShiftDeg
+        )
+        val bc = com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(
+            (activeSphereState.bounceHex.toComposeColorOrNull() ?: Color(0xFF7D2C5C)).toArgb(),
+            activeSphereState.hueShiftDeg
+        )
+        mutableStateOf(
+            com.example.ui.components.ColorSphere3DEngine.buildSpherePalette(
+                shadowArgb = s,
+                baseArgb = b,
+                lightArgb = l,
+                bounceArgb = bc,
+                lightBalance = activeSphereState.lightBalance
+            )
+        )
+    }
+    var sphereSampledHex by remember { mutableStateOf<String?>(null) }
     var harmonyMode by remember { mutableStateOf(ColorHarmonyMode.ANALOGOUS) }
     var paletteColors by remember {
         mutableStateOf(
             ColorHarmonyEngine.generatePalette(28f, 0.72f, 0.88f, ColorHarmonyMode.ANALOGOUS)
         )
+    }
+    val displayPaletteColors = if (activePickerMode == 1 && spherePaletteColors.isNotEmpty()) {
+        spherePaletteColors
+    } else {
+        paletteColors
     }
     var selectedSlotIndex by remember { mutableIntStateOf(15) }
     var lockedSlots by remember { mutableStateOf<Set<Int>>(emptySet()) }
@@ -188,7 +275,14 @@ fun ColorScreen(
     var showLibrarySheet by remember { mutableStateOf(false) }
     var showSavedPalettesSubView by remember { mutableStateOf(false) }
     var paletteNameInput by remember { mutableStateOf("") }
-    var pendingExportPayload by remember { mutableStateOf<Triple<String, String, List<String>>?>(null) }
+    var pendingDeletePaletteId by remember { mutableStateOf<String?>(null) }
+    data class ColorExportPayload(
+        val title: String,
+        val harmonyLabel: String,
+        val colors: List<String>,
+        val sphereSpec: com.example.ui.components.ColorSpherePreviewSpec? = null
+    )
+    var pendingExportPayload by remember { mutableStateOf<ColorExportPayload?>(null) }
 
     BackHandler(enabled = showSavedPalettesSubView) {
         showSavedPalettesSubView = false
@@ -244,11 +338,12 @@ fun ColorScreen(
                 scope.launch {
                     ColorPalettePngExporter.saveToGalleryOrUri(
                         context = context,
-                        title = payload.first,
-                        harmonyLabel = payload.second,
-                        hexColors = payload.third,
+                        title = payload.title,
+                        harmonyLabel = payload.harmonyLabel,
+                        hexColors = payload.colors,
                         targetUri = uri,
-                        successMessage = strings.pngExportSuccessMsg
+                        successMessage = strings.pngExportSuccessMsg,
+                        sphereSpec = payload.sphereSpec
                     )
                         .onSuccess { onShowMessage(it) }
                         .onFailure { onShowMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
@@ -257,7 +352,12 @@ fun ColorScreen(
         }
     )
 
-    fun exportPalettePng(title: String, harmonyLabel: String, colors: List<String>) {
+    fun exportPalettePng(
+        title: String,
+        harmonyLabel: String,
+        colors: List<String>,
+        sphereSpec: com.example.ui.components.ColorSpherePreviewSpec? = null
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             scope.launch {
                 ColorPalettePngExporter.saveToGalleryOrUri(
@@ -266,15 +366,26 @@ fun ColorScreen(
                     harmonyLabel = harmonyLabel,
                     hexColors = colors,
                     targetUri = null,
-                    successMessage = strings.pngExportSuccessMsg
+                    successMessage = strings.pngExportSuccessMsg,
+                    sphereSpec = sphereSpec
                 )
                     .onSuccess { onShowMessage(it) }
                     .onFailure { onShowMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
             }
         } else {
-            pendingExportPayload = Triple(title, harmonyLabel, colors)
+            pendingExportPayload = ColorExportPayload(title, harmonyLabel, colors, sphereSpec)
             pngCreateDocLauncher.launch("wiggle_palette_${System.currentTimeMillis()}.png")
         }
+    }
+
+    pendingDeletePaletteId?.let { palId ->
+        ConfirmDeleteDialog(
+            onConfirm = {
+                onDeletePalette(palId)
+                pendingDeletePaletteId = null
+            },
+            onDismiss = { pendingDeletePaletteId = null }
+        )
     }
 
     if (editingSlotIndex != null) {
@@ -285,8 +396,15 @@ fun ColorScreen(
             initialHex = currentHex,
             onDismiss = { editingSlotIndex = null },
             onSelectHex = { chosen ->
-                paletteColors = paletteColors.toMutableList().apply {
-                    if (idx in indices) set(idx, chosen)
+                if (activePickerMode == 1) {
+                    spherePaletteColors = spherePaletteColors.toMutableList().apply {
+                        if (idx in indices) set(idx, chosen)
+                    }
+                    sphereSampledHex = chosen
+                } else {
+                    paletteColors = paletteColors.toMutableList().apply {
+                        if (idx in indices) set(idx, chosen)
+                    }
                 }
                 lockedSlots = lockedSlots + idx
                 selectedSlotIndex = idx
@@ -312,13 +430,16 @@ fun ColorScreen(
             },
             onCreateLibrary = onCreateColorLibrary,
             onRenameLibrary = onRenameColorLibrary,
+            onDuplicateLibrary = onDuplicateColorLibrary,
             onDeleteLibrary = onDeleteColorLibrary,
             onDismiss = { showLibrarySheet = false }
         )
     }
 
     if (showSaveDialog) {
-        val localizedHarmony = harmonyMode.localizedLabel(strings)
+        val isSphere = activePickerMode == 1
+        val localizedHarmony = if (isSphere) strings.colorSphere3dTab else harmonyMode.localizedLabel(strings)
+        val saveModeKey = if (isSphere) encodeActiveSphereMode() else harmonyMode.name
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
             title = { Text(strings.savePalette) },
@@ -338,8 +459,8 @@ fun ColorScreen(
                     onClick = {
                         onSavePalette(
                             paletteNameInput.ifBlank { localizedHarmony },
-                            harmonyMode.name,
-                            paletteColors
+                            saveModeKey,
+                            displayPaletteColors
                         )
                         paletteNameInput = ""
                         showSaveDialog = false
@@ -357,20 +478,37 @@ fun ColorScreen(
     }
 
     val panelBg = MaterialTheme.colorScheme.surfaceContainerLow
-    val safeSelectedIdx = selectedSlotIndex.coerceIn(0, (paletteColors.size - 1).coerceAtLeast(0))
-    val activeHex = paletteColors.getOrElse(safeSelectedIdx) { "#888888" }
+    val safeSelectedIdx = selectedSlotIndex.coerceIn(0, (displayPaletteColors.size - 1).coerceAtLeast(0))
+    val activeHex = if (activePickerMode == 1) {
+        sphereSampledHex ?: displayPaletteColors.getOrElse(safeSelectedIdx) { "#888888" }
+    } else {
+        displayPaletteColors.getOrElse(safeSelectedIdx) { "#888888" }
+    }
     val activeComposeColor = activeHex.toComposeColorOrNull() ?: Color.Gray
     val isActiveSlotLocked = safeSelectedIdx in lockedSlots
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val isLandscape = maxWidth > maxHeight && maxWidth >= 600.dp
+        val isLandscape = maxWidth > maxHeight && maxWidth >= 560.dp
         val isCompactSquare = kotlin.math.abs(maxWidth.value - maxHeight.value) < 160f || maxHeight < 620.dp
-        val portraitWheelSize = if (isCompactSquare) {
-            minOf(maxWidth * 0.44f, maxHeight * 0.34f, 184.dp).coerceAtLeast(148.dp)
-        } else {
-            204.dp
+        val isCompactViewport = maxHeight < 760.dp || isCompactSquare
+
+        val hPad = if (isCompactViewport) 12.dp else 16.dp
+        val vPad = if (isCompactViewport) 6.dp else 10.dp
+        val vGap = if (isCompactViewport) 6.dp else 10.dp
+
+        val swatchRowCount = if (displayPaletteColors.size <= 12) 2 else 5
+        val portraitSwatchHeight = when {
+            swatchRowCount <= 2 -> if (isCompactViewport) 26.dp else 30.dp
+            maxHeight < 650.dp -> 18.dp
+            maxHeight < 780.dp -> 21.dp
+            else -> 26.dp
         }
-        val landscapeWheelSize = minOf(maxHeight * 0.44f, 180.dp).coerceAtLeast(140.dp)
+        val portraitSwatchCardHeightEst = portraitSwatchHeight * swatchRowCount + 56.dp
+        val remainingForPicker = (maxHeight - 44.dp - portraitSwatchCardHeightEst - vPad * 2 - vGap * 2)
+            .coerceAtLeast(220.dp)
+        val portraitWheelSize = (remainingForPicker - 196.dp).coerceIn(112.dp, 206.dp)
+        val portraitSphereSize = (remainingForPicker - 172.dp).coerceIn(128.dp, 244.dp)
+        val landscapeCanvasSize = (maxHeight - 178.dp).coerceIn(112.dp, 240.dp)
 
         @Composable
         fun HeaderSection() {
@@ -388,7 +526,7 @@ fun ColorScreen(
                         FilledTonalIconButton(
                             onClick = { showSavedPalettesSubView = false },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .testTag("close_saved_palettes_view_button")
                         ) {
                             Icon(
@@ -405,14 +543,14 @@ fun ColorScreen(
                     )
                 }
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (showSavedPalettesSubView) {
                         FilledIconButton(
                             onClick = { showSavedPalettesSubView = false },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .testTag("toggle_saved_palettes_view_button")
                         ) {
                             Icon(
@@ -424,7 +562,7 @@ fun ColorScreen(
                         FilledTonalIconButton(
                             onClick = { showSavedPalettesSubView = true },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .testTag("toggle_saved_palettes_view_button")
                         ) {
                             Icon(
@@ -436,7 +574,7 @@ fun ColorScreen(
                     FilledTonalIconButton(
                         onClick = { showLibrarySheet = true },
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(40.dp)
                             .testTag("open_color_library_button")
                     ) {
                         Icon(
@@ -452,7 +590,7 @@ fun ColorScreen(
                                 )
                             },
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(40.dp)
                                 .testTag("extract_palette_image_button")
                         ) {
                             Icon(
@@ -466,275 +604,507 @@ fun ColorScreen(
         }
 
         @Composable
-        fun WheelAndInspectorCard(wheelSize: androidx.compose.ui.unit.Dp) {
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = panelBg),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        fun ActiveHexSummaryBar(compactBar: Boolean) {
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(horizontal = 10.dp, vertical = if (compactBar) 5.dp else 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ColorHarmonyMode.entries.forEach { mode ->
-                            val selected = harmonyMode == mode
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    harmonyMode = mode
-                                    regenerateHarmony(mode = mode)
-                                },
-                                label = {
-                                    Text(
-                                        text = mode.localizedLabel(strings),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                },
-                                modifier = Modifier.testTag("harmony_chip_${mode.name.lowercase()}")
-                            )
-                        }
-                    }
-
-                    InteractiveColorWheel(
-                        baseHue = baseHue,
-                        baseSat = baseSat,
-                        baseVal = baseVal,
-                        harmonyMode = harmonyMode,
-                        onHueSatChanged = { newHue, newSat ->
-                            baseHue = newHue
-                            baseSat = newSat
-                            regenerateHarmony(hue = newHue, sat = newSat)
-                        },
-                        modifier = Modifier
-                            .size(wheelSize)
-                            .testTag("color_wheel_canvas")
+                            .size(if (compactBar) 28.dp else 32.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(activeComposeColor)
+                            .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
                     )
-
-                    var sliderMode by remember { mutableIntStateOf(0) } // 0 = HSB, 1 = RGB
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        FilterChip(
-                            selected = sliderMode == 0,
-                            onClick = { sliderMode = 0 },
-                            label = { Text(strings.colorHsbTab) }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${strings.activeColorLabel} · #${safeSelectedIdx + 1}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
                         )
-                        FilterChip(
-                            selected = sliderMode == 1,
-                            onClick = { sliderMode = 1 },
-                            label = { Text(strings.colorRgbTab) }
+                        Text(
+                            text = activeHex.uppercase(),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
                         )
                     }
-
-                    if (sliderMode == 0) {
-                        val hueTrackColors = remember {
-                            listOf(
-                                Color(0xFFFF0000),
-                                Color(0xFFFFFF00),
-                                Color(0xFF00FF00),
-                                Color(0xFF00FFFF),
-                                Color(0xFF0000FF),
-                                Color(0xFFFF00FF),
-                                Color(0xFFFF0000)
-                            )
-                        }
-                        val satStartColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 0f, baseVal)))
-                        val satEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, baseVal)))
-                        val valEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, 1f)))
-                        val currentHsbThumb = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal)))
-                        ColorChannelSliderRow(
-                            label = "H",
-                            valueText = "${baseHue.roundToInt()}°",
-                            value = baseHue,
-                            valueRange = 0f..360f,
-                            gradientColors = hueTrackColors,
-                            thumbColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, 1f))),
-                            onValueChange = { nextHue ->
-                                baseHue = nextHue
-                                regenerateHarmony(hue = nextHue)
-                            }
-                        )
-                        ColorChannelSliderRow(
-                            label = "S",
-                            valueText = "${(baseSat * 100).roundToInt()}%",
-                            value = baseSat,
-                            valueRange = 0.02f..1f,
-                            gradientColors = listOf(satStartColor, satEndColor),
-                            thumbColor = currentHsbThumb,
-                            onValueChange = { nextSat ->
-                                baseSat = nextSat
-                                regenerateHarmony(sat = nextSat)
-                            }
-                        )
-                        ColorChannelSliderRow(
-                            label = strings.brightnessLabel,
-                            valueText = "${(baseVal * 100).roundToInt()}%",
-                            value = baseVal,
-                            valueRange = 0f..1f,
-                            gradientColors = listOf(Color.Black, valEndColor),
-                            thumbColor = currentHsbThumb,
-                            onValueChange = { nextVal ->
-                                baseVal = nextVal
-                                regenerateHarmony(valB = nextVal)
-                            }
-                        )
-                    } else {
-                        val rgbInt = android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal))
-                        val rVal = android.graphics.Color.red(rgbInt)
-                        val gVal = android.graphics.Color.green(rgbInt)
-                        val bVal = android.graphics.Color.blue(rgbInt)
-                        val currentRgbColor = Color(rVal, gVal, bVal)
-                        fun applyRgb(r: Int, g: Int, b: Int) {
-                            val hsv = FloatArray(3)
-                            android.graphics.Color.RGBToHSV(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255), hsv)
-                            baseHue = hsv[0]
-                            baseSat = hsv[1].coerceAtLeast(0.02f)
-                            baseVal = hsv[2]
-                            regenerateHarmony(hue = baseHue, sat = baseSat, valB = baseVal)
-                        }
-                        ColorChannelSliderRow(
-                            label = strings.colorRedLabel,
-                            valueText = rVal.toString(),
-                            value = rVal.toFloat(),
-                            valueRange = 0f..255f,
-                            gradientColors = listOf(Color(0, gVal, bVal), Color(255, gVal, bVal)),
-                            thumbColor = currentRgbColor,
-                            onValueChange = { applyRgb(it.roundToInt(), gVal, bVal) }
-                        )
-                        ColorChannelSliderRow(
-                            label = strings.colorGreenLabel,
-                            valueText = gVal.toString(),
-                            value = gVal.toFloat(),
-                            valueRange = 0f..255f,
-                            gradientColors = listOf(Color(rVal, 0, bVal), Color(rVal, 255, bVal)),
-                            thumbColor = currentRgbColor,
-                            onValueChange = { applyRgb(rVal, it.roundToInt(), bVal) }
-                        )
-                        ColorChannelSliderRow(
-                            label = strings.colorBlueLabel,
-                            valueText = bVal.toString(),
-                            value = bVal.toFloat(),
-                            valueRange = 0f..255f,
-                            gradientColors = listOf(Color(rVal, gVal, 0), Color(rVal, gVal, 255)),
-                            thumbColor = currentRgbColor,
-                            onValueChange = { applyRgb(rVal, gVal, it.roundToInt()) }
+                    IconButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(activeHex))
+                            onShowMessage("${strings.copiedHex}: $activeHex")
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.ContentCopy,
+                            contentDescription = strings.copiedHex,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
-
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.fillMaxWidth()
+                    IconButton(
+                        onClick = {
+                            lockedSlots = if (isActiveSlotLocked) {
+                                lockedSlots - safeSelectedIdx
+                            } else {
+                                lockedSlots + safeSelectedIdx
+                            }
+                        },
+                        modifier = Modifier.size(34.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(activeComposeColor)
-                                    .border(1.5.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp))
-                            )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${strings.activeColorLabel} · #${safeSelectedIdx + 1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = activeHex.uppercase(),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    clipboard.setText(AnnotatedString(activeHex))
-                                    onShowMessage("${strings.copiedHex}: $activeHex")
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.ContentCopy,
-                                    contentDescription = strings.copiedHex,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = {
-                                    lockedSlots = if (isActiveSlotLocked) {
-                                        lockedSlots - safeSelectedIdx
-                                    } else {
-                                        lockedSlots + safeSelectedIdx
-                                    }
-                                },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (isActiveSlotLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                    contentDescription = null,
-                                    tint = if (isActiveSlotLocked) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            IconButton(
-                                onClick = { editingSlotIndex = safeSelectedIdx },
-                                modifier = Modifier.size(36.dp)
-                            ) {
-                                Icon(
-                                    Icons.Rounded.Edit,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = if (isActiveSlotLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                            contentDescription = null,
+                            tint = if (isActiveSlotLocked) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { editingSlotIndex = safeSelectedIdx },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                 }
             }
         }
 
         @Composable
-        fun SwatchGridAndActionsCard(swatchHeight: Dp = 36.dp) {
+        fun WheelHarmonyAndSliders(compactControls: Boolean) {
+            var sliderMode by remember { mutableIntStateOf(0) } // 0 = HSB, 1 = RGB
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(if (compactControls) 4.dp else 6.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ColorHarmonyMode.entries.forEach { mode ->
+                        val selected = harmonyMode == mode
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                harmonyMode = mode
+                                regenerateHarmony(mode = mode)
+                            },
+                            label = {
+                                Text(
+                                    text = mode.localizedLabel(strings),
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            },
+                            modifier = Modifier.testTag("harmony_chip_${mode.name.lowercase()}")
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = sliderMode == 0,
+                        onClick = { sliderMode = 0 },
+                        label = { Text(strings.colorHsbTab) }
+                    )
+                    FilterChip(
+                        selected = sliderMode == 1,
+                        onClick = { sliderMode = 1 },
+                        label = { Text(strings.colorRgbTab) }
+                    )
+                }
+
+                if (sliderMode == 0) {
+                    val hueTrackColors = remember {
+                        listOf(
+                            Color(0xFFFF0000),
+                            Color(0xFFFFFF00),
+                            Color(0xFF00FF00),
+                            Color(0xFF00FFFF),
+                            Color(0xFF0000FF),
+                            Color(0xFFFF00FF),
+                            Color(0xFFFF0000)
+                        )
+                    }
+                    val satStartColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 0f, baseVal)))
+                    val satEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, baseVal)))
+                    val valEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, 1f)))
+                    val currentHsbThumb = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal)))
+                    ColorChannelSliderRow(
+                        label = "H",
+                        valueText = "${baseHue.roundToInt()}°",
+                        value = baseHue,
+                        valueRange = 0f..360f,
+                        gradientColors = hueTrackColors,
+                        thumbColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, 1f))),
+                        compact = compactControls,
+                        onValueChange = { nextHue ->
+                            baseHue = nextHue
+                            regenerateHarmony(hue = nextHue)
+                        }
+                    )
+                    ColorChannelSliderRow(
+                        label = "S",
+                        valueText = "${(baseSat * 100).roundToInt()}%",
+                        value = baseSat,
+                        valueRange = 0.02f..1f,
+                        gradientColors = listOf(satStartColor, satEndColor),
+                        thumbColor = currentHsbThumb,
+                        compact = compactControls,
+                        onValueChange = { nextSat ->
+                            baseSat = nextSat
+                            regenerateHarmony(sat = nextSat)
+                        }
+                    )
+                    ColorChannelSliderRow(
+                        label = strings.brightnessLabel,
+                        valueText = "${(baseVal * 100).roundToInt()}%",
+                        value = baseVal,
+                        valueRange = 0f..1f,
+                        gradientColors = listOf(Color.Black, valEndColor),
+                        thumbColor = currentHsbThumb,
+                        compact = compactControls,
+                        onValueChange = { nextVal ->
+                            baseVal = nextVal
+                            regenerateHarmony(valB = nextVal)
+                        }
+                    )
+                } else {
+                    val rgbInt = android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal))
+                    val rVal = android.graphics.Color.red(rgbInt)
+                    val gVal = android.graphics.Color.green(rgbInt)
+                    val bVal = android.graphics.Color.blue(rgbInt)
+                    val currentRgbColor = Color(rVal, gVal, bVal)
+                    fun applyRgb(r: Int, g: Int, b: Int) {
+                        val hsv = FloatArray(3)
+                        android.graphics.Color.RGBToHSV(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255), hsv)
+                        baseHue = hsv[0]
+                        baseSat = hsv[1].coerceAtLeast(0.02f)
+                        baseVal = hsv[2]
+                        regenerateHarmony(hue = baseHue, sat = baseSat, valB = baseVal)
+                    }
+                    ColorChannelSliderRow(
+                        label = strings.colorRedLabel,
+                        valueText = rVal.toString(),
+                        value = rVal.toFloat(),
+                        valueRange = 0f..255f,
+                        gradientColors = listOf(Color(0, gVal, bVal), Color(255, gVal, bVal)),
+                        thumbColor = currentRgbColor,
+                        compact = compactControls,
+                        onValueChange = { applyRgb(it.roundToInt(), gVal, bVal) }
+                    )
+                    ColorChannelSliderRow(
+                        label = strings.colorGreenLabel,
+                        valueText = gVal.toString(),
+                        value = gVal.toFloat(),
+                        valueRange = 0f..255f,
+                        gradientColors = listOf(Color(rVal, 0, bVal), Color(rVal, 255, bVal)),
+                        thumbColor = currentRgbColor,
+                        compact = compactControls,
+                        onValueChange = { applyRgb(rVal, it.roundToInt(), bVal) }
+                    )
+                    ColorChannelSliderRow(
+                        label = strings.colorBlueLabel,
+                        valueText = bVal.toString(),
+                        value = bVal.toFloat(),
+                        valueRange = 0f..255f,
+                        gradientColors = listOf(Color(rVal, gVal, 0), Color(rVal, gVal, 255)),
+                        thumbColor = currentRgbColor,
+                        compact = compactControls,
+                        onValueChange = { applyRgb(rVal, gVal, it.roundToInt()) }
+                    )
+                }
+            }
+        }
+
+        @Composable
+        fun PickerModeChips() {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilterChip(
+                    selected = activePickerMode == 0,
+                    onClick = { setPickerMode(0) },
+                    label = { Text(strings.colorWheelTab, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("color_mode_wheel_chip")
+                )
+                FilterChip(
+                    selected = activePickerMode == 1,
+                    onClick = { setPickerMode(1) },
+                    label = { Text(strings.colorSphere3dTab, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.testTag("color_mode_sphere_3d_chip")
+                )
+            }
+        }
+
+        @Composable
+        fun WheelAndInspectorCard(
+            wheelSize: Dp,
+            sphereSize: Dp,
+            compactCard: Boolean,
+            canvasOnly: Boolean = false
+        ) {
             Card(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(20.dp),
                 colors = CardDefaults.cardColors(containerColor = panelBg),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(if (swatchHeight < 34.dp) 10.dp else 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (swatchHeight < 34.dp) 8.dp else 10.dp)
+                        .padding(if (compactCard) 10.dp else 12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(if (compactCard) 6.dp else 8.dp)
+                ) {
+                    PickerModeChips()
+
+                    if (activePickerMode == 1) {
+                        com.example.ui.components.ColorSphere3DPicker(
+                            state = activeSphereState,
+                            onStateChange = setSphereState,
+                            sphereSize = sphereSize,
+                            compact = compactCard,
+                            showSphereCanvas = true,
+                            showControls = !canvasOnly,
+                            onSampledColorChanged = { hex -> sphereSampledHex = hex },
+                            onSpherePaletteChanged = { fresh ->
+                                if (fresh.isNotEmpty()) spherePaletteColors = fresh
+                            },
+                            onSaveSpherePalette = {
+                                onSavePalette(
+                                    strings.colorSphere3dTab,
+                                    encodeActiveSphereMode(),
+                                    displayPaletteColors
+                                )
+                            }
+                        )
+                    } else if (canvasOnly) {
+                        InteractiveColorWheel(
+                            baseHue = baseHue,
+                            baseSat = baseSat,
+                            baseVal = baseVal,
+                            harmonyMode = harmonyMode,
+                            onHueSatChanged = { newHue, newSat ->
+                                baseHue = newHue
+                                baseSat = newSat
+                                regenerateHarmony(hue = newHue, sat = newSat)
+                            },
+                            modifier = Modifier
+                                .size(wheelSize)
+                                .testTag("color_wheel_canvas")
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            ColorHarmonyMode.entries.forEach { mode ->
+                                val selected = harmonyMode == mode
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = {
+                                        harmonyMode = mode
+                                        regenerateHarmony(mode = mode)
+                                    },
+                                    label = {
+                                        Text(
+                                            text = mode.localizedLabel(strings),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("harmony_chip_${mode.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        InteractiveColorWheel(
+                            baseHue = baseHue,
+                            baseSat = baseSat,
+                            baseVal = baseVal,
+                            harmonyMode = harmonyMode,
+                            onHueSatChanged = { newHue, newSat ->
+                                baseHue = newHue
+                                baseSat = newSat
+                                regenerateHarmony(hue = newHue, sat = newSat)
+                            },
+                            modifier = Modifier
+                                .size(wheelSize)
+                                .testTag("color_wheel_canvas")
+                        )
+
+                        var sliderMode by remember { mutableIntStateOf(0) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterChip(
+                                selected = sliderMode == 0,
+                                onClick = { sliderMode = 0 },
+                                label = { Text(strings.colorHsbTab) }
+                            )
+                            FilterChip(
+                                selected = sliderMode == 1,
+                                onClick = { sliderMode = 1 },
+                                label = { Text(strings.colorRgbTab) }
+                            )
+                        }
+
+                        if (sliderMode == 0) {
+                            val hueTrackColors = remember {
+                                listOf(
+                                    Color(0xFFFF0000),
+                                    Color(0xFFFFFF00),
+                                    Color(0xFF00FF00),
+                                    Color(0xFF00FFFF),
+                                    Color(0xFF0000FF),
+                                    Color(0xFFFF00FF),
+                                    Color(0xFFFF0000)
+                                )
+                            }
+                            val satStartColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 0f, baseVal)))
+                            val satEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, baseVal)))
+                            val valEndColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, 1f)))
+                            val currentHsbThumb = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal)))
+                            ColorChannelSliderRow(
+                                label = "H",
+                                valueText = "${baseHue.roundToInt()}°",
+                                value = baseHue,
+                                valueRange = 0f..360f,
+                                gradientColors = hueTrackColors,
+                                thumbColor = Color(android.graphics.Color.HSVToColor(floatArrayOf(baseHue, 1f, 1f))),
+                                compact = compactCard,
+                                onValueChange = { nextHue ->
+                                    baseHue = nextHue
+                                    regenerateHarmony(hue = nextHue)
+                                }
+                            )
+                            ColorChannelSliderRow(
+                                label = "S",
+                                valueText = "${(baseSat * 100).roundToInt()}%",
+                                value = baseSat,
+                                valueRange = 0.02f..1f,
+                                gradientColors = listOf(satStartColor, satEndColor),
+                                thumbColor = currentHsbThumb,
+                                compact = compactCard,
+                                onValueChange = { nextSat ->
+                                    baseSat = nextSat
+                                    regenerateHarmony(sat = nextSat)
+                                }
+                            )
+                            ColorChannelSliderRow(
+                                label = strings.brightnessLabel,
+                                valueText = "${(baseVal * 100).roundToInt()}%",
+                                value = baseVal,
+                                valueRange = 0f..1f,
+                                gradientColors = listOf(Color.Black, valEndColor),
+                                thumbColor = currentHsbThumb,
+                                compact = compactCard,
+                                onValueChange = { nextVal ->
+                                    baseVal = nextVal
+                                    regenerateHarmony(valB = nextVal)
+                                }
+                            )
+                        } else {
+                            val rgbInt = android.graphics.Color.HSVToColor(floatArrayOf(baseHue, baseSat, baseVal))
+                            val rVal = android.graphics.Color.red(rgbInt)
+                            val gVal = android.graphics.Color.green(rgbInt)
+                            val bVal = android.graphics.Color.blue(rgbInt)
+                            val currentRgbColor = Color(rVal, gVal, bVal)
+                            fun applyRgb(r: Int, g: Int, b: Int) {
+                                val hsv = FloatArray(3)
+                                android.graphics.Color.RGBToHSV(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255), hsv)
+                                baseHue = hsv[0]
+                                baseSat = hsv[1].coerceAtLeast(0.02f)
+                                baseVal = hsv[2]
+                                regenerateHarmony(hue = baseHue, sat = baseSat, valB = baseVal)
+                            }
+                            ColorChannelSliderRow(
+                                label = strings.colorRedLabel,
+                                valueText = rVal.toString(),
+                                value = rVal.toFloat(),
+                                valueRange = 0f..255f,
+                                gradientColors = listOf(Color(0, gVal, bVal), Color(255, gVal, bVal)),
+                                thumbColor = currentRgbColor,
+                                compact = compactCard,
+                                onValueChange = { applyRgb(it.roundToInt(), gVal, bVal) }
+                            )
+                            ColorChannelSliderRow(
+                                label = strings.colorGreenLabel,
+                                valueText = gVal.toString(),
+                                value = gVal.toFloat(),
+                                valueRange = 0f..255f,
+                                gradientColors = listOf(Color(rVal, 0, bVal), Color(rVal, 255, bVal)),
+                                thumbColor = currentRgbColor,
+                                compact = compactCard,
+                                onValueChange = { applyRgb(rVal, it.roundToInt(), bVal) }
+                            )
+                            ColorChannelSliderRow(
+                                label = strings.colorBlueLabel,
+                                valueText = bVal.toString(),
+                                value = bVal.toFloat(),
+                                valueRange = 0f..255f,
+                                gradientColors = listOf(Color(rVal, gVal, 0), Color(rVal, gVal, 255)),
+                                thumbColor = currentRgbColor,
+                                compact = compactCard,
+                                onValueChange = { applyRgb(rVal, gVal, it.roundToInt()) }
+                            )
+                        }
+                    }
+
+                    ActiveHexSummaryBar(compactBar = compactCard)
+                }
+            }
+        }
+
+        @Composable
+        fun SwatchGridAndActionsCard(swatchHeight: Dp = 30.dp, compactCard: Boolean = false) {
+            Card(
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(containerColor = panelBg),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(if (compactCard || swatchHeight < 28.dp) 8.dp else 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (compactCard || swatchHeight < 28.dp) 6.dp else 8.dp)
                 ) {
                     ProcreateSwatchGrid(
-                        hexColors = paletteColors,
+                        hexColors = displayPaletteColors,
                         selectedIndex = safeSelectedIdx,
                         lockedSlots = lockedSlots,
                         swatchHeight = swatchHeight,
                         onSelectSwatch = { idx, hex ->
                             selectedSlotIndex = idx
-                            if (idx !in lockedSlots) {
+                            if (activePickerMode == 1) {
+                                sphereSampledHex = hex
+                            } else if (idx !in lockedSlots) {
                                 hex.toComposeColorOrNull()?.let { c ->
                                     val hsv = FloatArray(3)
                                     android.graphics.Color.colorToHSV(c.toArgb(), hsv)
@@ -745,51 +1115,96 @@ fun ColorScreen(
                         }
                     )
 
+                    val btnPad = PaddingValues(
+                        horizontal = 8.dp,
+                        vertical = if (compactCard || swatchHeight < 28.dp) 6.dp else 8.dp
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
-                                val nextHue = Random.nextFloat() * 360f
-                                val nextSat = 0.48f + Random.nextFloat() * 0.45f
-                                val nextVal = 0.65f + Random.nextFloat() * 0.30f
-                                baseHue = nextHue
-                                baseSat = nextSat
-                                baseVal = nextVal
-                                regenerateHarmony(nextHue, nextSat, nextVal)
+                                if (activePickerMode == 1) {
+                                    val nextShift = (Random.nextFloat() * 360f - 180f)
+                                    val nextBalance = 0.36f + Random.nextFloat() * 0.34f
+                                    setSphereState(
+                                        activeSphereState.copy(
+                                            hueShiftDeg = nextShift,
+                                            lightBalance = nextBalance
+                                        )
+                                    )
+                                } else {
+                                    val nextHue = Random.nextFloat() * 360f
+                                    val nextSat = 0.48f + Random.nextFloat() * 0.45f
+                                    val nextVal = 0.65f + Random.nextFloat() * 0.30f
+                                    baseHue = nextHue
+                                    baseSat = nextSat
+                                    baseVal = nextVal
+                                    regenerateHarmony(nextHue, nextSat, nextVal)
+                                }
                             },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            contentPadding = btnPad,
                             modifier = Modifier.weight(1f)
                         ) {
                             Icon(Icons.Rounded.Casino, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(strings.randomHarmony, maxLines = 1, softWrap = false)
+                            Text(strings.randomHarmony, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
                         OutlinedButton(
                             onClick = { showSaveDialog = true },
                             shape = RoundedCornerShape(12.dp),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            contentPadding = btnPad,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("save_color_palette_button")
                         ) {
                             Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text(strings.saveBtn, maxLines = 1, softWrap = false)
+                            Text(strings.saveBtn, maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
                         }
 
                         Button(
                             onClick = {
-                                val modeName = harmonyMode.localizedLabel(strings)
-                                exportPalettePng("Wiggle · $modeName", modeName, paletteColors)
+                                val modeName = if (activePickerMode == 1) {
+                                    strings.colorSphere3dTab
+                                } else {
+                                    harmonyMode.localizedLabel(strings)
+                                }
+                                val liveSphereSpec = if (activePickerMode == 1) {
+                                    com.example.ui.components.ColorSpherePreviewSpec(
+                                        shadowHex = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+                                            activeSphereState.shadowHex,
+                                            activeSphereState.hueShiftDeg
+                                        ),
+                                        baseHex = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+                                            activeSphereState.baseHex,
+                                            activeSphereState.hueShiftDeg
+                                        ),
+                                        lightHex = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+                                            activeSphereState.lightHex,
+                                            activeSphereState.hueShiftDeg
+                                        ),
+                                        bounceHex = com.example.ui.components.ColorSphere3DEngine.shiftHueHex(
+                                            activeSphereState.bounceHex,
+                                            activeSphereState.hueShiftDeg
+                                        ),
+                                        lightBalance = activeSphereState.lightBalance
+                                    )
+                                } else null
+                                exportPalettePng(
+                                    title = "Wiggle · $modeName",
+                                    harmonyLabel = modeName,
+                                    colors = displayPaletteColors,
+                                    sphereSpec = liveSphereSpec
+                                )
                             },
                             shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                            contentPadding = btnPad,
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("export_color_png_button")
@@ -835,8 +1250,17 @@ fun ColorScreen(
                                         .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
                                 )
                             } else {
+                                val ctx = LocalContext.current
+                                val thumbReq = remember(extractedImageUri) {
+                                    ImageRequest.Builder(ctx)
+                                        .data(extractedImageUri)
+                                        .size(220)
+                                        .precision(Precision.INEXACT)
+                                        .crossfade(false)
+                                        .build()
+                                }
                                 AsyncImage(
-                                    model = extractedImageUri,
+                                    model = thumbReq,
                                     contentDescription = strings.extractedTitle,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -965,7 +1389,7 @@ fun ColorScreen(
                         style = MaterialTheme.typography.titleMedium
                     )
                     Text(
-                        text = activeColorLibrary.name,
+                        text = activeColorLibrary.localizedName(strings),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -1001,8 +1425,26 @@ fun ColorScreen(
                         palettes = savedPalettes,
                         panelBg = panelBg,
                         onApplyPalette = { pal ->
-                            paletteColors = pal.hexColors
-                            harmonyMode = ColorHarmonyMode.fromKey(pal.harmonyMode)
+                            val sphereSpec = com.example.ui.components.ColorSphere3DEngine
+                                .decodeSpherePaletteMode(pal.harmonyMode, pal.hexColors)
+                            if (sphereSpec != null) {
+                                setSphereState(
+                                    com.example.ui.components.ColorSphereState(
+                                        shadowHex = sphereSpec.shadowHex,
+                                        baseHex = sphereSpec.baseHex,
+                                        lightHex = sphereSpec.lightHex,
+                                        bounceHex = sphereSpec.bounceHex,
+                                        lightBalance = sphereSpec.lightBalance,
+                                        hueShiftDeg = 0f
+                                    )
+                                )
+                                spherePaletteColors = pal.hexColors
+                                setPickerMode(1)
+                            } else {
+                                paletteColors = pal.hexColors
+                                harmonyMode = ColorHarmonyMode.fromKey(pal.harmonyMode)
+                                setPickerMode(0)
+                            }
                             lockedSlots = emptySet()
                             selectedSlotIndex = 0
                             showSavedPalettesSubView = false
@@ -1012,10 +1454,16 @@ fun ColorScreen(
                             onShowMessage("${strings.copiedHex}: ${pal.hexColors.firstOrNull().orEmpty()}")
                         },
                         onExportPalette = { pal ->
-                            val mode = ColorHarmonyMode.fromKey(pal.harmonyMode)
-                            exportPalettePng(pal.name, mode.localizedLabel(strings), pal.hexColors)
+                            val sphereSpec = com.example.ui.components.ColorSphere3DEngine
+                                .decodeSpherePaletteMode(pal.harmonyMode, pal.hexColors)
+                            val subtitle = if (sphereSpec != null) {
+                                strings.colorSphere3dTab
+                            } else {
+                                ColorHarmonyMode.fromKey(pal.harmonyMode).localizedLabel(strings)
+                            }
+                            exportPalettePng(pal.name, subtitle, pal.hexColors, sphereSpec = sphereSpec)
                         },
-                        onDeletePalette = onDeletePalette
+                        onDeletePalette = { palId -> pendingDeletePaletteId = palId }
                     )
                 }
                 Spacer(Modifier.height(14.dp))
@@ -1023,15 +1471,13 @@ fun ColorScreen(
         }
 
         if (showSavedPalettesSubView) {
-            val hPad = if (isCompactSquare) 12.dp else 16.dp
-            val vPad = if (isCompactSquare) 8.dp else 10.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 820.dp)
                     .align(Alignment.TopCenter)
                     .padding(horizontal = hPad, vertical = vPad),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 HeaderSection()
                 Box(modifier = Modifier.weight(1f)) {
@@ -1039,67 +1485,101 @@ fun ColorScreen(
                 }
             }
         } else if (isLandscape) {
+            val landscapeSwatchHeight = when {
+                swatchRowCount <= 2 -> if (maxHeight < 460.dp) 22.dp else 28.dp
+                maxHeight < 460.dp -> 17.dp
+                else -> 22.dp
+            }
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Column(
                     modifier = Modifier
-                        .weight(0.45f)
+                        .weight(0.43f)
                         .fillMaxHeight()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     HeaderSection()
-                    WheelAndInspectorCard(wheelSize = landscapeWheelSize)
+                    WheelAndInspectorCard(
+                        wheelSize = landscapeCanvasSize,
+                        sphereSize = landscapeCanvasSize,
+                        compactCard = true,
+                        canvasOnly = true
+                    )
                 }
 
                 Column(
                     modifier = Modifier
-                        .weight(0.55f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .weight(0.57f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    SwatchGridAndActionsCard(swatchHeight = 30.dp)
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    SwatchGridAndActionsCard(
+                        swatchHeight = landscapeSwatchHeight,
+                        compactCard = true
+                    )
+                    Card(
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(containerColor = panelBg),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                     ) {
-                        ExtractedSection()
-                        Spacer(Modifier.height(10.dp))
+                        Box(modifier = Modifier.padding(10.dp)) {
+                            if (activePickerMode == 1) {
+                                com.example.ui.components.ColorSphere3DPicker(
+                                    state = activeSphereState,
+                                    onStateChange = setSphereState,
+                                    sphereSize = landscapeCanvasSize,
+                                    compact = true,
+                                    showSphereCanvas = false,
+                                    showControls = true,
+                                    onSampledColorChanged = { hex -> sphereSampledHex = hex },
+                                    onSpherePaletteChanged = { fresh ->
+                                        if (fresh.isNotEmpty()) spherePaletteColors = fresh
+                                    },
+                                    onSaveSpherePalette = {
+                                        onSavePalette(
+                                            strings.colorSphere3dTab,
+                                            encodeActiveSphereMode(),
+                                            displayPaletteColors
+                                        )
+                                    }
+                                )
+                            } else {
+                                WheelHarmonyAndSliders(compactControls = true)
+                            }
+                        }
                     }
+                    ExtractedSection()
                 }
             }
         } else {
-            val hPad = if (isCompactSquare) 12.dp else 16.dp
-            val vPad = if (isCompactSquare) 8.dp else 10.dp
-            val spacing = if (isCompactSquare) 8.dp else 10.dp
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = 760.dp)
                     .align(Alignment.TopCenter)
-                    .padding(horizontal = hPad, vertical = vPad),
-                verticalArrangement = Arrangement.spacedBy(spacing)
+                    .padding(horizontal = hPad, vertical = vPad)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(vGap)
             ) {
                 HeaderSection()
-                SwatchGridAndActionsCard(swatchHeight = if (isCompactSquare) 28.dp else 32.dp)
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(spacing)
-                ) {
-                    WheelAndInspectorCard(wheelSize = portraitWheelSize)
-                    ExtractedSection()
-                    Spacer(Modifier.height(14.dp))
-                }
+                SwatchGridAndActionsCard(
+                    swatchHeight = portraitSwatchHeight,
+                    compactCard = isCompactViewport
+                )
+                WheelAndInspectorCard(
+                    wheelSize = portraitWheelSize,
+                    sphereSize = portraitSphereSize,
+                    compactCard = isCompactViewport,
+                    canvasOnly = false
+                )
+                ExtractedSection()
+                Spacer(Modifier.height(10.dp))
             }
         }
     }
@@ -1406,7 +1886,34 @@ private fun SavedPalettesStack(
                                     }
                                 }
                             }
-                            CompactSwatchPreviewGrid(hexColors = pal.hexColors, swatchHeight = 34.dp)
+                            val sphereSpec = remember(pal.id, pal.harmonyMode, pal.hexColors) {
+                                com.example.ui.components.ColorSphere3DEngine.decodeSpherePaletteMode(
+                                    pal.harmonyMode,
+                                    pal.hexColors
+                                )
+                            }
+                            if (sphereSpec != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    com.example.ui.components.MiniColorSphereThumbnail(
+                                        spec = sphereSpec,
+                                        contentDescription = strings.colorSphere3dTab,
+                                        size = if (pal.hexColors.size <= 12) 68.dp else 78.dp,
+                                        modifier = Modifier.testTag("saved_palette_sphere_thumb_${pal.id}")
+                                    )
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        CompactSwatchPreviewGrid(
+                                            hexColors = pal.hexColors,
+                                            swatchHeight = if (pal.hexColors.size <= 12) 34.dp else 30.dp
+                                        )
+                                    }
+                                }
+                            } else {
+                                CompactSwatchPreviewGrid(hexColors = pal.hexColors, swatchHeight = 34.dp)
+                            }
                         }
                     }
                 }
@@ -1428,6 +1935,7 @@ private fun ColorLibrarySheet(
     onSelectLibrary: (String) -> Unit,
     onCreateLibrary: (String) -> Unit,
     onRenameLibrary: (String, String) -> Unit,
+    onDuplicateLibrary: (String) -> Unit = {},
     onDeleteLibrary: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -1435,7 +1943,19 @@ private fun ColorLibrarySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewDialog by remember { mutableStateOf(false) }
     var renamingTarget by remember { mutableStateOf<ColorPaletteLibrary?>(null) }
+    var pendingDeleteLibrary by remember { mutableStateOf<ColorPaletteLibrary?>(null) }
     var nameInput by remember { mutableStateOf("") }
+
+    pendingDeleteLibrary?.let { lib ->
+        ConfirmDeleteDialog(
+            title = "${strings.deleteBtn}: ${lib.localizedName(strings)}",
+            onConfirm = {
+                onDeleteLibrary(lib.id)
+                pendingDeleteLibrary = null
+            },
+            onDismiss = { pendingDeleteLibrary = null }
+        )
+    }
 
     if (showNewDialog) {
         AlertDialog(
@@ -1587,7 +2107,7 @@ private fun ColorLibrarySheet(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = lib.name,
+                                    text = lib.localizedName(strings),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -1602,7 +2122,16 @@ private fun ColorLibrarySheet(
 
                             IconButton(
                                 onClick = {
-                                    nameInput = lib.name
+                                    onDuplicateLibrary(lib.id)
+                                    onDismiss()
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = strings.duplicateLabel)
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    nameInput = lib.localizedName(strings)
                                     renamingTarget = lib
                                 }
                             ) {
@@ -1610,7 +2139,7 @@ private fun ColorLibrarySheet(
                             }
 
                             if (libraries.size > 1) {
-                                IconButton(onClick = { onDeleteLibrary(lib.id) }) {
+                                IconButton(onClick = { pendingDeleteLibrary = lib }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
                                 }
                             }
@@ -1760,6 +2289,7 @@ private fun ColorChannelSliderRow(
     valueRange: ClosedFloatingPointRange<Float>,
     gradientColors: List<Color>,
     thumbColor: Color,
+    compact: Boolean = false,
     onValueChange: (Float) -> Unit
 ) {
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
@@ -1776,15 +2306,15 @@ private fun ColorChannelSliderRow(
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
-            modifier = Modifier.widthIn(min = 52.dp)
+            modifier = Modifier.widthIn(min = if (compact) 40.dp else 52.dp)
         )
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
-                .height(34.dp),
+                .height(if (compact) 26.dp else 32.dp),
             contentAlignment = Alignment.CenterStart
         ) {
-            val thumbDiameter = 22.dp
+            val thumbDiameter = if (compact) 19.dp else 22.dp
             val thumbRadiusPx = with(density) { (thumbDiameter / 2).toPx() }
             val totalWidthPx = with(density) { maxWidth.toPx() }
             val usableWidthPx = (totalWidthPx - thumbRadiusPx * 2f).coerceAtLeast(1f)

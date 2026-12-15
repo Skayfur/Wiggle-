@@ -1,16 +1,20 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -22,14 +26,21 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.LocalStudioStrings
+import com.example.data.PinterestImportPhase
+import com.example.data.PinterestImportProgress
 import com.example.data.PinterestUrlValidator
+import kotlin.math.roundToInt
 
 @Composable
 fun PinterestImportDialog(
     isImporting: Boolean,
+    progress: PinterestImportProgress? = null,
     onDismiss: () -> Unit,
     onConfirmImport: (String) -> Unit
 ) {
@@ -70,16 +81,76 @@ fun PinterestImportDialog(
                         .testTag("pinterest_url_input")
                 )
                 if (isImporting) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    val activeFraction = progress?.fraction
+                    val animatedFraction by animateFloatAsState(
+                        targetValue = activeFraction ?: 0f,
+                        animationSpec = tween(durationMillis = 120),
+                        label = "pinterestProgressAnim"
+                    )
+                    val statusLabel = when (progress?.phase) {
+                        PinterestImportPhase.DOWNLOADING ->
+                            "${strings.downloadingLabel} ${progress.completed} / ${progress.total}"
+                        PinterestImportPhase.SAVING ->
+                            "${strings.saveBtn}… (${progress.total})"
+                        PinterestImportPhase.SCANNING ->
+                            if (progress.total > 0) {
+                                "${strings.pinterestImportingLabel} (${progress.total})"
+                            } else {
+                                strings.pinterestImportingLabel
+                            }
+                        null -> strings.pinterestImportingLabel
+                    }
+                    val pctText = if (activeFraction != null) {
+                        "${(activeFraction * 100f).roundToInt()}%"
+                    } else {
+                        null
+                    }
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pinterest_progress_section")
                     ) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                        Text(
-                            text = strings.pinterestImportingLabel,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (pctText != null) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = pctText,
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        if (activeFraction != null) {
+                            LinearProgressIndicator(
+                                progress = { animatedFraction },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .testTag("pinterest_progress_bar")
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .testTag("pinterest_progress_bar")
+                            )
+                        }
                     }
                 }
             }

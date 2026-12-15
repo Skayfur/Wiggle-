@@ -1,6 +1,8 @@
 package com.example.model
 
 import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.Font
@@ -174,6 +176,7 @@ fun Color.contrastingTextColor(): Color {
     return if (lum > 0.62f) Color(0xFF121216) else Color(0xFFF6F7FA)
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class ArtistWheel(
@@ -202,6 +205,7 @@ data class ArtistWheel(
     fun hexForIndex(index: Int): String = colorForIndex(index).toHexRgb()
 }
 
+@Immutable
 @Keep
 @IgnoreExtraProperties
 data class PracticeEntry(
@@ -217,18 +221,110 @@ data class PracticeEntry(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
+@Immutable
 data class ReferenceCard(
     val id: String,
     val filePath: String,
     val label: String,
     val createdAtMillis: Long,
     val secondaryFilePath: String? = null,
-    val textCard: TextCardItem? = null
-)
+    val textCard: TextCardItem? = null,
+    val youtubeVideoId: String? = null,
+    val dualViewMode: Int = 2,
+    val primaryZoom: Float = 1f,
+    val primaryPanFracX: Float = 0f,
+    val primaryPanFracY: Float = 0f,
+    val primaryCropFill: Boolean = false,
+    val secondaryZoom: Float = 1f,
+    val secondaryPanFracX: Float = 0f,
+    val secondaryPanFracY: Float = 0f,
+    val secondaryCropFill: Boolean = false,
+    val blurRadius: Float = 0f
+) {
+    val isYouTubeCard: Boolean get() = !youtubeVideoId.isNullOrBlank()
+    val isFbxModel: Boolean
+        get() = !isYouTubeCard && textCard == null && filePath.substringBefore('?').trim().lowercase().endsWith(".fbx")
+}
+
+/**
+ * Pure-JVM YouTube URL parser & strict 11-character video ID validator.
+ * Accepts standard youtube.com (`watch?v=`, `shorts/`, `embed/`, `live/`),
+ * m.youtube.com, music.youtube.com, youtu.be, and youtube-nocookie.com links.
+ */
+object YouTubeUrlParser {
+    private val VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
+    private val ALLOWED_HOSTS = setOf(
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+        "www.youtu.be",
+        "youtube-nocookie.com",
+        "www.youtube-nocookie.com"
+    )
+
+    fun isValidVideoId(id: String?): Boolean =
+        id != null && VIDEO_ID_REGEX.matches(id)
+
+    fun extractVideoId(rawInput: String): String? {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return null
+        if (VIDEO_ID_REGEX.matches(trimmed)) return trimmed
+
+        val normalized = if (trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
+            trimmed
+        } else {
+            "https://$trimmed"
+        }
+
+        val uri = runCatching { java.net.URI(normalized) }.getOrNull() ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme != "http" && scheme != "https") return null
+        val host = uri.host?.lowercase() ?: return null
+        if (host !in ALLOWED_HOSTS) return null
+
+        val pathSegments = (uri.rawPath ?: "")
+            .split('/')
+            .filter { it.isNotBlank() }
+
+        val candidate = when {
+            host == "youtu.be" || host == "www.youtu.be" -> pathSegments.firstOrNull()
+            pathSegments.firstOrNull()?.lowercase() in setOf("embed", "shorts", "live", "v") ->
+                pathSegments.getOrNull(1)
+            else -> {
+                val query = uri.rawQuery.orEmpty()
+                query.split('&')
+                    .mapNotNull { part ->
+                        val eq = part.indexOf('=')
+                        if (eq > 0 && part.substring(0, eq) == "v") {
+                            part.substring(eq + 1)
+                        } else null
+                    }
+                    .firstOrNull()
+            }
+        }?.trim()
+
+        return candidate?.takeIf { VIDEO_ID_REGEX.matches(it) }
+    }
+
+    fun thumbnailUrl(videoId: String): String =
+        "https://img.youtube.com/vi/$videoId/hqdefault.jpg"
+
+    fun embedUrl(videoId: String, autoplay: Boolean = true): String =
+        "https://www.youtube-nocookie.com/embed/$videoId?playsinline=1&rel=0&modestbranding=1" +
+            if (autoplay) "&autoplay=1" else ""
+
+    fun watchUrl(videoId: String): String =
+        "https://www.youtube.com/watch?v=$videoId"
+}
 
 const val POMODORO_STACK_ID = "stack_pomodoro"
 const val FAN_STACK_ID = "stack_fan"
 
+@Immutable
 data class ReferenceStackWorkspace(
     val id: String,
     val name: String,
@@ -236,6 +332,7 @@ data class ReferenceStackWorkspace(
     val cards: List<ReferenceCard> = emptyList()
 )
 
+@Immutable
 data class ColorPaletteLibrary(
     val id: String,
     val name: String,
@@ -243,6 +340,7 @@ data class ColorPaletteLibrary(
     val palettes: List<SavedColorPalette> = emptyList()
 )
 
+@Immutable
 data class PixelGridSpec(
     val cols: Int,
     val rows: Int
@@ -315,6 +413,7 @@ fun nextPixelDimInList(currentDim: Int, enabledDims: List<Int>): Int {
     return nextLower?.first ?: 0
 }
 
+@Immutable
 data class BoardImageItem(
     val id: String,
     val filePath: String,
@@ -328,12 +427,42 @@ data class BoardImageItem(
     val isLocked: Boolean = false,
     val zIndex: Int = 0,
     val pixelDim: Int = 0,
-    val blurRadius: Float = 0f
+    val blurRadius: Float = 0f,
+    val youtubeVideoId: String? = null,
+    val youtubeTitle: String? = null,
+    val cropLeft: Float = 0f,
+    val cropTop: Float = 0f,
+    val cropRight: Float = 1f,
+    val cropBottom: Float = 1f,
+    val opacity: Float = 1f
 ) {
+    val isYouTubeCard: Boolean
+        get() = !youtubeVideoId.isNullOrBlank()
+
+    val isFbxModel: Boolean
+        get() = !isYouTubeCard && filePath.substringBefore('?').trim().lowercase().endsWith(".fbx")
+
+    val hasCrop: Boolean
+        get() = cropLeft > 0.002f || cropTop > 0.002f || cropRight < 0.998f || cropBottom < 0.998f
+
+    val normalizedCropWidth: Float
+        get() = (cropRight - cropLeft).coerceIn(0.05f, 1f)
+
+    val normalizedCropHeight: Float
+        get() = (cropBottom - cropTop).coerceIn(0.05f, 1f)
+
     fun nextPixelDim(enabledDims: List<Int> = listOf(2, 3, 4, 5)): Int =
         nextPixelDimInList(pixelDim, enabledDims)
 }
 
+fun rotatedBoundsExtents(width: Float, height: Float, rotationDeg: Float): Pair<Float, Float> {
+    val rad = Math.toRadians(rotationDeg.toDouble())
+    val absCos = kotlin.math.abs(kotlin.math.cos(rad)).toFloat()
+    val absSin = kotlin.math.abs(kotlin.math.sin(rad)).toFloat()
+    return (width * absCos + height * absSin) to (width * absSin + height * absCos)
+}
+
+@Immutable
 data class BoardNoteItem(
     val id: String,
     val text: String,
@@ -350,6 +479,7 @@ data class BoardNoteItem(
     val zIndex: Int = 0
 )
 
+@Immutable
 data class BoardGroupFrame(
     val id: String,
     val title: String,
@@ -363,6 +493,7 @@ data class BoardGroupFrame(
     val zIndex: Int = 0
 )
 
+@Immutable
 data class BoardWorkspace(
     val id: String,
     val name: String,
@@ -515,6 +646,7 @@ enum class PatternStyleMode {
     }
 }
 
+@Immutable
 data class TextCardShapeLayer(
     val id: String = "shape_0",
     val shapeType: String = TextCardShapeType.NONE.name,
@@ -522,7 +654,7 @@ data class TextCardShapeLayer(
     val colorHex: String = "#D99B38",
     val gradientHex: String? = null,
     val gradientAngleDeg: Float = 45f,
-    val alpha: Float = 0.85f,
+    val alpha: Float = 1f,
     val scale: Float = 0.68f,
     val scaleX: Float = 1f,
     val scaleY: Float = 1f,
@@ -564,6 +696,7 @@ data class TextCardShapeLayer(
     }
 }
 
+@Immutable
 data class TextCardTextLayer(
     val id: String,
     val text: String,
@@ -669,6 +802,7 @@ fun adjustPerCharStylesForTextEdit(
     )
 }
 
+@Immutable
 data class TextCardItem(
     val id: String,
     val text: String,
@@ -706,7 +840,7 @@ data class TextCardItem(
     val shapeGradientHex: String? = null,
     val shapeGradientAngleDeg: Float? = null,
     val gradientAngleDeg: Float = 45f,
-    val shapeAlpha: Float = 0.85f,
+    val shapeAlpha: Float = 1f,
     val shapeScale: Float = 0.68f,
     val shapeScaleX: Float = 1f,
     val shapeScaleY: Float = 1f,
@@ -783,6 +917,7 @@ data class TextCardItem(
     }
 }
 
+@Immutable
 data class TextLibraryWorkspace(
     val id: String,
     val name: String,
@@ -831,6 +966,7 @@ object SketchbookPaperPresets {
     )
 }
 
+@Immutable
 data class SketchbookPage(
     val id: String,
     val filePath: String,
@@ -847,6 +983,7 @@ data class SketchbookPage(
         get() = filePath.isBlank() && textCard == null
 }
 
+@Immutable
 data class SketchbookWorkspace(
     val id: String,
     val title: String,
@@ -879,7 +1016,8 @@ enum class OrganizerViewMode {
     GRID_COMPACT,
     GRID_LARGE,
     LIST,
-    FOLDERS_AND_IMAGES
+    FOLDERS_AND_IMAGES,
+    EXPLORER
 }
 
 enum class OrganizerSortMode {
@@ -890,29 +1028,102 @@ enum class OrganizerSortMode {
     MOST_TAGS
 }
 
+@Immutable
 data class OrganizerTag(
     val id: String,
     val name: String,
-    val colorHex: String = "#38A3D1"
+    val colorHex: String = "#38A3D1",
+    val parentTagName: String? = null,
+    val groupName: String? = null
 )
 
+@Immutable
 data class OrganizerFolder(
     val id: String,
     val name: String,
     val treeUri: String? = null,
     val isInternal: Boolean = false,
     val addedAtMillis: Long = 0L,
-    val coverUriString: String? = null
+    val coverUriString: String? = null,
+    val parentFolderId: String? = null,
+    val isTrashed: Boolean = false,
+    val trashedAtMillis: Long? = null
 )
 
+@Immutable
 data class OrganizedImageItem(
     val id: String,
     val folderId: String,
     val uriString: String,
     val displayName: String,
     val tags: List<String> = emptyList(),
+    val addedAtMillis: Long = 0L,
+    val isTrashed: Boolean = false,
+    val trashedAtMillis: Long? = null
+)
+
+@Immutable
+data class CharacterRefTag(
+    val id: String,
+    val name: String,
+    val colorHex: String = "#E85D4A"
+)
+
+@Immutable
+data class CharacterRefItem(
+    val id: String,
+    val uriString: String,
+    val displayName: String,
+    val tagIds: List<String> = emptyList(),
     val addedAtMillis: Long = 0L
 )
+
+@Immutable
+data class CharacterRefLibrary(
+    val characterId: String,
+    val characterName: String,
+    val tags: List<CharacterRefTag> = emptyList(),
+    val items: List<CharacterRefItem> = emptyList(),
+    val customAccentHex: String? = null,
+    val note: String = ""
+)
+
+fun wouldFolderCreateCycle(
+    folders: List<OrganizerFolder>,
+    folderId: String,
+    candidateParentId: String?
+): Boolean {
+    if (candidateParentId.isNullOrBlank()) return false
+    if (candidateParentId == folderId) return true
+    val byId = folders.associateBy { it.id }
+    val visited = HashSet<String>()
+    var cur: String? = candidateParentId
+    while (cur != null) {
+        if (cur == folderId) return true
+        if (!visited.add(cur)) return true
+        cur = byId[cur]?.parentFolderId
+    }
+    return false
+}
+
+fun wouldTagCreateCycle(
+    tags: List<OrganizerTag>,
+    tagName: String,
+    candidateParentName: String?
+): Boolean {
+    if (candidateParentName.isNullOrBlank()) return false
+    if (candidateParentName.equals(tagName, ignoreCase = true)) return true
+    val byLower = tags.associateBy { it.name.lowercase() }
+    val visited = HashSet<String>()
+    var cur: String? = candidateParentName.lowercase()
+    val targetLower = tagName.lowercase()
+    while (cur != null) {
+        if (cur == targetLower) return true
+        if (!visited.add(cur)) return true
+        cur = byLower[cur]?.parentTagName?.lowercase()
+    }
+    return false
+}
 
 private fun foldNonDigitsForNaturalSort(input: String): String {
     if (input.isEmpty()) return input
@@ -1102,3 +1313,35 @@ object StarterArtistDecks {
         "Nubes tormentosas"
     )
 }
+
+fun computeBoardItemCenterLocalPx(
+    itemX: Float,
+    itemY: Float,
+    itemWidthDp: Float,
+    itemAspectRatio: Float,
+    zoom: Float,
+    panXPx: Float,
+    panYPx: Float,
+    densityPx: Float
+): Offset {
+    val safeRatio = itemAspectRatio.coerceIn(0.20f, 5.0f)
+    val itemHeightDp = itemWidthDp / safeRatio
+    val scale = zoom * densityPx
+    return Offset(
+        x = (itemX + itemWidthDp * 0.5f) * scale + panXPx,
+        y = (itemY + itemHeightDp * 0.5f) * scale + panYPx
+    )
+}
+
+fun advanceBoardRotationDeg(
+    prevPointerDeg: Float,
+    curPointerDeg: Float,
+    currentAccumDeg: Float
+): Pair<Float, Float> {
+    var step = curPointerDeg - prevPointerDeg
+    while (step > 180f) step -= 360f
+    while (step <= -180f) step += 360f
+    val nextAccum = (((currentAccumDeg + step) % 360f) + 360f) % 360f
+    return nextAccum to curPointerDeg
+}
+

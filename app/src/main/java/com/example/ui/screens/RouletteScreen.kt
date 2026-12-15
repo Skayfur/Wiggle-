@@ -124,6 +124,7 @@ fun RouletteScreen(
     onStartPracticeTimer: (ArtistWheel, String) -> Unit,
     onOpenNewWheel: () -> Unit,
     onEditWheel: (ArtistWheel) -> Unit,
+    onDuplicateWheel: (String) -> Unit = {},
     onDeleteWheel: (String) -> Unit,
     onRestoreStarters: () -> Unit,
     modifier: Modifier = Modifier
@@ -133,7 +134,19 @@ fun RouletteScreen(
     var newWordInput by remember { mutableStateOf("") }
     var colorPickerTarget by remember { mutableStateOf<Pair<ArtistWheel, Int>?>(null) }
     var showDecksSheet by remember { mutableStateOf(false) }
+    var pendingDeleteWord by remember { mutableStateOf<Pair<ArtistWheel, String>?>(null) }
     val keyboardController = LocalSoftwareKeyboardController.current
+
+    pendingDeleteWord?.let { (wheel, word) ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            title = "${strings.deleteBtn}: $word",
+            onConfirm = {
+                onRemoveWord(wheel, word)
+                pendingDeleteWord = null
+            },
+            onDismiss = { pendingDeleteWord = null }
+        )
+    }
 
     if (colorPickerTarget != null) {
         val (wheel, wordIdx) = colorPickerTarget!!
@@ -209,6 +222,7 @@ fun RouletteScreen(
                     onSelectWheel = onSelectWheel,
                     onCreateWheel = onOpenNewWheel,
                     onEditWheel = onEditWheel,
+                    onDuplicateWheel = onDuplicateWheel,
                     onDeleteWheel = onDeleteWheel,
                     onRestoreStarters = onRestoreStarters,
                     onDismiss = { showDecksSheet = false }
@@ -792,7 +806,7 @@ fun RouletteScreen(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { if (!isSpinning) onRemoveWord(activeWheel, word) },
+                                            onClick = { if (!isSpinning) pendingDeleteWord = activeWheel to word },
                                             modifier = Modifier.size(26.dp)
                                         ) {
                                             Icon(

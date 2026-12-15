@@ -6,13 +6,18 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.zip.ZipInputStream
 
 data class GoogleFontCatalogEntry(
     val family: String,
@@ -88,6 +93,236 @@ object GoogleFontsImporter {
             }
         }
         return null
+    }
+
+    private val NON_FONT_PAGE_TITLES = setOf(
+        "google fonts",
+        "browse fonts",
+        "fonts",
+        "icons",
+        "material symbols",
+        "material symbols and icons",
+        "material icons",
+        "knowledge",
+        "faq",
+        "about",
+        "featured",
+        "specimen",
+        "selection",
+        "embed",
+        "get font",
+        "noto",
+        "home"
+    )
+
+    private val ALLOWED_FONT_DOWNLOAD_HOSTS = setOf(
+        "fonts.google.com",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com"
+    )
+
+    private val LEGACY_TTF_USER_AGENTS = listOf(
+        "Dalvik/2.1.0 (Linux; U; Android 10; Pixel 4)",
+        "Mozilla/5.0 (Linux; U; Android 2.2; en-us; Nexus One Build/FRF91) AppleWebKit/533.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/533.1"
+    )
+
+    private val BROWSER_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+    private const val MAX_CSS_BYTES = 1_000_000
+    private const val MAX_FONT_BYTES = 12 * 1024 * 1024
+    private const val MAX_ZIP_BYTES = 24 * 1024 * 1024
+
+    fun extractFamilyFromPageTitle(title: String?): String? {
+        val raw = title?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 140) return null
+        val cleaned = raw
+            .replace(Regex("""\s*[-–—|]\s*Google\s+Fonts\s*$""", RegexOption.IGNORE_CASE), "")
+            .trim()
+        if (cleaned.isEmpty() || cleaned.equals(raw, ignoreCase = true) && !raw.contains("google fonts", ignoreCase = true)) {
+            return null
+        }
+        val lower = cleaned.lowercase(Locale.US)
+        if (lower in NON_FONT_PAGE_TITLES) return null
+        if (lower.startsWith("browse fonts") || lower.startsWith("search")) return null
+        return sanitizeFamilyCandidate(cleaned)
+    }
+
+    fun isValidSfntHeader(bytes: ByteArray): Boolean {
+        if (bytes.size < 12) return false
+        val isTrueType = bytes[0].toInt() == 0 && bytes[1].toInt() == 1 && bytes[2].toInt() == 0 && bytes[3].toInt() == 0
+        if (isTrueType) return true
+        val tag = String(bytes, 0, 4, Charsets.US_ASCII)
+        return tag == "OTTO" || tag == "true" || tag == "ttcf"
+    }
+
+    fun parseFontUrlsFromCss(css: String): List<String> {
+        if (css.isBlank()) return emptyList()
+        val rawRegex = Regex("""url\(\s*['"]?(https://fonts\.gstatic\.com/[^'")\s]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
+        val candidates = LinkedHashSet<String>()
+        rawRegex.findAll(css).forEach { m ->
+            val u = m.groupValues[1].trim()
+            val pathLower = u.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+            if (pathLower.endsWith(".woff2") || pathLower.endsWith(".woff") || pathLower.endsWith(".eot")) {
+                return@forEach
+            }
+            if (pathLower.endsWith(".ttf") || pathLower.endsWith(".otf")) {
+                candidates.add(u)
+            }
+        }
+        // In Google Fonts CSS2, the last @font-face block for a range is typically Latin.
+        return candidates.toList().reversed()
+    }
+
+    fun parseDownloadListManifestUrls(rawJson: String): List<String> {
+        if (rawJson.isBlank()) return emptyList()
+        val body = rawJson.substringAfter(")]}'", rawJson).trimStart()
+        val root = runCatching { JSONObject(body) }.getOrNull() ?: return emptyList()
+        val manifest = root.optJSONObject("manifest") ?: return emptyList()
+        val fileRefs = manifest.optJSONArray("fileRefs") ?: return emptyList()
+        val scored = ArrayList<Pair<Int, String>>()
+        for (i in 0 until fileRefs.length()) {
+            val ref = fileRefs.optJSONObject(i) ?: continue
+            val filename = ref.optString("filename", "").trim()
+            val url = ref.optString("url", "").trim()
+            val uri = parseNormalizedUri(url) ?: continue
+            if (!uri.scheme.equals("https", ignoreCase = true)) continue
+            val host = uri.host?.lowercase(Locale.US) ?: continue
+            if (host != "fonts.gstatic.com") continue
+            val lowerName = filename.ifEmpty { uri.path.orEmpty() }.lowercase(Locale.US)
+            if (!lowerName.endsWith(".ttf") && !lowerName.endsWith(".otf")) continue
+            scored.add(scoreFontFilename(lowerName) to url)
+        }
+        return scored
+            .sortedByDescending { it.first }
+            .map { it.second }
+            .distinct()
+    }
+
+    fun extractBestFontFromZipBytes(zipBytes: ByteArray): ByteArray? {
+        if (zipBytes.size < 32) return null
+        var bestScore = Int.MIN_VALUE
+        var bestBytes: ByteArray? = null
+        runCatching {
+            ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+                var entriesSeen = 0
+                while (entriesSeen < 128) {
+                    val entry = zis.nextEntry ?: break
+                    entriesSeen++
+                    val rawName = entry.name.orEmpty().replace('\\', '/')
+                    if (entry.isDirectory || rawName.contains("..") || rawName.startsWith("/")) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val base = rawName.substringAfterLast('/')
+                    val lowerPath = rawName.lowercase(Locale.US)
+                    if (lowerPath.contains("__macosx/") || base.startsWith(".")) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    if (!lowerPath.endsWith(".ttf") && !lowerPath.endsWith(".otf")) {
+                        zis.closeEntry()
+                        continue
+                    }
+                    val bytes = readBoundedStream(zis, MAX_FONT_BYTES, closeStream = false)
+                    zis.closeEntry()
+                    if (bytes.size >= 256 && isValidSfntHeader(bytes)) {
+                        val score = scoreFontFilename(lowerPath)
+                        if (score > bestScore) {
+                            bestScore = score
+                            bestBytes = bytes
+                        }
+                    }
+                }
+            }
+        }
+        return bestBytes
+    }
+
+    private fun scoreFontFilename(lowerPath: String): Int {
+        val base = lowerPath.substringAfterLast('/')
+        val isStatic = lowerPath.contains("static/")
+        val isVariable = base.contains("[") || base.contains("variablefont")
+        val isItalic = base.contains("italic") || base.contains("-oblique")
+        val isTtf = base.endsWith(".ttf")
+        var score = 0
+        if (isTtf) score += 20
+        if (!isItalic) score += 200
+        if (isStatic) score += 40
+        if (!isVariable) score += 30
+        when {
+            base.contains("-regular.") || base.contains("_regular.") || base == "regular.ttf" || base == "regular.otf" -> score += 150
+            base.contains("400") -> score += 110
+            base.contains("-medium.") || base.contains("-book.") -> score += 90
+            base.contains("-semibold.") || base.contains("-bold.") -> score += 60
+            base.contains("-light.") -> score += 50
+            base.contains("-thin.") || base.contains("-extralight.") || base.contains("-hairline.") -> score += 10
+            base.contains("-black.") || base.contains("-extrabold.") -> score += 25
+            !isVariable -> score += 80
+            else -> score += 70
+        }
+        return score
+    }
+
+    private fun fetchAllowedBytes(
+        startUrl: String,
+        userAgent: String,
+        accept: String,
+        connectTimeoutMs: Int,
+        readTimeoutMs: Int,
+        maxBytes: Int
+    ): ByteArray? {
+        var current = startUrl
+        for (hop in 0..4) {
+            val uri = parseNormalizedUri(current) ?: return null
+            if (!uri.scheme.equals("https", ignoreCase = true)) return null
+            val host = uri.host?.lowercase(Locale.US) ?: return null
+            if (host !in ALLOWED_FONT_DOWNLOAD_HOSTS) return null
+            val conn = (uri.toURL().openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = connectTimeoutMs
+                readTimeout = readTimeoutMs
+                requestMethod = "GET"
+                setRequestProperty("User-Agent", userAgent)
+                setRequestProperty("Accept", accept)
+            }
+            try {
+                val code = conn.responseCode
+                if (code in 300..399) {
+                    val location = conn.getHeaderField("Location")?.trim().orEmpty()
+                    if (location.isEmpty()) return null
+                    current = runCatching { uri.resolve(location).toString() }.getOrNull() ?: return null
+                    continue
+                }
+                if (code !in 200..299) return null
+                return readBoundedStream(conn.inputStream, maxBytes, closeStream = true)
+            } catch (_: Exception) {
+                return null
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
+    }
+
+    private fun readBoundedStream(input: InputStream, maxBytes: Int, closeStream: Boolean): ByteArray {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(8192)
+        var total = 0
+        try {
+            while (true) {
+                val read = input.read(buf)
+                if (read <= 0) break
+                val remaining = maxBytes - total
+                if (remaining <= 0) break
+                val toWrite = read.coerceAtMost(remaining)
+                out.write(buf, 0, toWrite)
+                total += toWrite
+            }
+        } finally {
+            if (closeStream) runCatching { input.close() }
+        }
+        return out.toByteArray()
     }
 
     private fun sanitizeFamilyCandidate(raw: String): String? {
@@ -359,68 +594,106 @@ object GoogleFontsImporter {
             require(cleanFamily.isNotEmpty()) { "Empty font family" }
 
             val encoded = URLEncoder.encode(cleanFamily, "UTF-8")
-            val cssUrls = listOf(
-                "https://fonts.googleapis.com/css2?family=$encoded:wght@400&display=swap",
-                "https://fonts.googleapis.com/css2?family=$encoded&display=swap",
-                "https://fonts.googleapis.com/css2?family=$encoded:wght@700&display=swap"
-            )
+            outFile.parentFile?.mkdirs()
 
-            var cssContent: String? = null
-            for (cssUrl in cssUrls) {
-                val candidate = runCatching {
-                    val conn = (URL(cssUrl).openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 8000
-                        readTimeout = 8000
-                        // Legacy Android Dalvik UA triggers direct .ttf links in Google Fonts CSS2
-                        setRequestProperty("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 10; Pixel 4)")
-                    }
-                    if (conn.responseCode in 200..299) {
-                        conn.inputStream.bufferedReader().use { it.readText() }
+            fun tryCommitBytes(bytes: ByteArray?): File? {
+                if (bytes == null || bytes.size < 256 || !isValidSfntHeader(bytes)) return null
+                return runCatching {
+                    outFile.writeBytes(bytes)
+                    val tf = Typeface.createFromFile(outFile)
+                    if (tf != null) {
+                        outFile
                     } else {
+                        outFile.delete()
                         null
                     }
-                }.getOrNull()
-                if (!candidate.isNullOrBlank() && candidate.contains("http")) {
-                    cssContent = candidate
-                    break
+                }.getOrElse {
+                    outFile.delete()
+                    null
                 }
             }
 
-            val css = cssContent ?: error("No se encontró '$cleanFamily' en Google Fonts.")
-            val urlRegex = Regex("""url\((https://fonts\.gstatic\.com/[^)]+\.(?:ttf|otf))\)""")
-            val fontUrl = urlRegex.findAll(css).lastOrNull()?.groupValues?.getOrNull(1)
-                ?: Regex("""url\((https://[^)]+)\)""").findAll(css).lastOrNull()?.groupValues?.getOrNull(1)
-                ?: error("No se encontró archivo .ttf compatible para '$cleanFamily'.")
+            // Tier 1: Google Fonts CSS2 & CSS1 using legacy Android UAs (returns direct .ttf/.otf links)
+            val cssUrls = listOf(
+                "https://fonts.googleapis.com/css2?family=$encoded&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:wght@400&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:wght@500&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:wght@700&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:wght@300&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:wght@600&display=swap",
+                "https://fonts.googleapis.com/css2?family=$encoded:ital,wght@0,400&display=swap",
+                "https://fonts.googleapis.com/css?family=$encoded"
+            )
+            val seenFontUrls = HashSet<String>()
+            for (ua in LEGACY_TTF_USER_AGENTS) {
+                for (cssUrl in cssUrls) {
+                    val cssBytes = fetchAllowedBytes(
+                        startUrl = cssUrl,
+                        userAgent = ua,
+                        accept = "text/css,*/*;q=0.1",
+                        connectTimeoutMs = 7000,
+                        readTimeoutMs = 8000,
+                        maxBytes = MAX_CSS_BYTES
+                    ) ?: continue
+                    val css = cssBytes.toString(Charsets.UTF_8)
+                    val urls = parseFontUrlsFromCss(css)
+                    for (fontUrl in urls) {
+                        if (!seenFontUrls.add(fontUrl)) continue
+                        val fontBytes = fetchAllowedBytes(
+                            startUrl = fontUrl,
+                            userAgent = ua,
+                            accept = "*/*",
+                            connectTimeoutMs = 9000,
+                            readTimeoutMs = 12000,
+                            maxBytes = MAX_FONT_BYTES
+                        )
+                        tryCommitBytes(fontBytes)?.let { return@runCatching it }
+                    }
+                    if (urls.isNotEmpty()) break
+                }
+            }
 
-            outFile.parentFile?.mkdirs()
-            val conn = (URL(fontUrl).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 10000
-                readTimeout = 12000
-                setRequestProperty("User-Agent", "Dalvik/2.1.0 (Linux; U; Android 10; Pixel 4)")
-            }
-            if (conn.responseCode !in 200..299) {
-                error("Error HTTP ${conn.responseCode} al descargar '$cleanFamily'.")
-            }
-            conn.inputStream.use { input ->
-                outFile.outputStream().use { output -> input.copyTo(output) }
-            }
-
-            if (!outFile.exists() || outFile.length() < 256L) {
-                outFile.delete()
-                error("Archivo descargado inválido.")
-            }
-
-            val header = outFile.inputStream().use { ins -> ByteArray(4).also { ins.read(it) } }
-            val tag = String(header, Charsets.US_ASCII)
-            val isSfnt = (header[0].toInt() == 0 && header[1].toInt() == 1 && header[2].toInt() == 0 && header[3].toInt() == 0) ||
-                tag == "OTTO" || tag == "true" || tag == "ttcf"
-            val tf = runCatching { Typeface.createFromFile(outFile) }.getOrNull()
-            if (!isSfnt || tf == null) {
-                outFile.delete()
-                error("La fuente descargada no es un archivo .ttf/.otf válido.")
+            // Tier 2: Official Google Fonts download manifest JSON (supports variable, opsz, wdth, exotic weights)
+            val manifestBytes = fetchAllowedBytes(
+                startUrl = "https://fonts.google.com/download/list?family=$encoded",
+                userAgent = BROWSER_USER_AGENT,
+                accept = "application/json,*/*;q=0.1",
+                connectTimeoutMs = 8000,
+                readTimeoutMs = 10000,
+                maxBytes = MAX_CSS_BYTES
+            )
+            if (manifestBytes != null) {
+                val manifestUrls = parseDownloadListManifestUrls(manifestBytes.toString(Charsets.UTF_8))
+                for (fontUrl in manifestUrls.take(5)) {
+                    if (!seenFontUrls.add(fontUrl)) continue
+                    val fontBytes = fetchAllowedBytes(
+                        startUrl = fontUrl,
+                        userAgent = BROWSER_USER_AGENT,
+                        accept = "*/*",
+                        connectTimeoutMs = 10000,
+                        readTimeoutMs = 14000,
+                        maxBytes = MAX_FONT_BYTES
+                    )
+                    tryCommitBytes(fontBytes)?.let { return@runCatching it }
+                }
             }
 
-            outFile
+            // Tier 3: Official Google Fonts ZIP package fallback
+            val zipBytes = fetchAllowedBytes(
+                startUrl = "https://fonts.google.com/download?family=$encoded",
+                userAgent = BROWSER_USER_AGENT,
+                accept = "application/zip,*/*;q=0.1",
+                connectTimeoutMs = 10000,
+                readTimeoutMs = 18000,
+                maxBytes = MAX_ZIP_BYTES
+            )
+            if (zipBytes != null) {
+                val extracted = extractBestFontFromZipBytes(zipBytes)
+                tryCommitBytes(extracted)?.let { return@runCatching it }
+            }
+
+            outFile.delete()
+            error("No se pudo importar '$cleanFamily' desde Google Fonts.")
         }
     }
 }

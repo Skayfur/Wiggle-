@@ -149,6 +149,7 @@ import com.example.audio.StudioSoundCue
 import com.example.audio.StudioSoundEngine
 import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.LocalStudioStrings
+import com.example.data.safeMultiPhotoPickLimit
 import com.example.model.BoardWorkspace
 import kotlinx.coroutines.delay
 import com.example.model.ImportedFontItem
@@ -274,6 +275,7 @@ fun SketchbookScreen(
     onSelectSketchbook: (String) -> Unit,
     onCreateSketchbook: (String, String, String, String, Boolean) -> Unit,
     onRenameSketchbook: (String, String) -> Unit,
+    onDuplicateSketchbook: (String) -> Unit = {},
     onUpdateCoverColor: (String, String) -> Unit,
     onUpdateBookSettings: (String, String?, String?, Boolean?, String?, String?, Boolean?) -> Unit = { _, _, _, _, _, _, _ -> },
     onSetCoverImageFromUri: (String, Uri) -> Unit,
@@ -344,6 +346,18 @@ fun SketchbookScreen(
     var browsingStackId by remember { mutableStateOf<String?>(null) }
     var renamingStackPair by remember { mutableStateOf<Pair<String, String>?>(null) }
     var renameStackDraft by remember { mutableStateOf("") }
+    var pendingDeleteAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+
+    pendingDeleteAction?.let { (message, action) ->
+        com.example.ui.components.ConfirmDeleteDialog(
+            message = message,
+            onConfirm = {
+                action()
+                pendingDeleteAction = null
+            },
+            onDismiss = { pendingDeleteAction = null }
+        )
+    }
 
     val openedBook = remember(sketchbooks, openedBookId) {
         openedBookId?.let { id -> sketchbooks.firstOrNull { it.id == id } }
@@ -370,8 +384,9 @@ fun SketchbookScreen(
         }
     }
 
+    val pagesPickerMaxItems = remember { safeMultiPhotoPickLimit() }
     val pagesPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(30)
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = pagesPickerMaxItems)
     ) { uris ->
         val targetId = pendingAddBookId ?: openedBookId ?: activeSketchbookId
         pendingAddBookId = null
@@ -869,6 +884,10 @@ fun SketchbookScreen(
                     model = remember(page.filePath) {
                         ImageRequest.Builder(context)
                             .data(File(page.filePath))
+                            .size(1600)
+                            .precision(Precision.INEXACT)
+                            .memoryCacheKey("skb_${page.filePath}_1600")
+                            .placeholderMemoryCacheKey("skb_${page.filePath}_1280")
                             .crossfade(false)
                             .build()
                     },
@@ -1067,8 +1086,10 @@ fun SketchbookScreen(
 
                     Surface(
                         onClick = {
-                            onClearPageToBlank(book.id, page.id)
-                            inspectingPage = null
+                            pendingDeleteAction = strings.confirmClearPageMsg to {
+                                onClearPageToBlank(book.id, page.id)
+                                inspectingPage = null
+                            }
                         },
                         shape = RoundedCornerShape(14.dp),
                         color = Color.Black.copy(alpha = 0.68f)
@@ -1087,8 +1108,10 @@ fun SketchbookScreen(
                     Surface(shape = CircleShape, color = Color.Black.copy(alpha = 0.68f)) {
                         IconButton(
                             onClick = {
-                                onDeletePage(book.id, page.id)
-                                inspectingPage = null
+                                pendingDeleteAction = strings.confirmDeleteGenericMsg to {
+                                    onDeletePage(book.id, page.id)
+                                    inspectingPage = null
+                                }
                             }
                         ) {
                             Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn, tint = Color(0xFFFF7D7D))
@@ -1666,6 +1689,7 @@ fun SketchbookScreen(
                                         renameDraft = book.title
                                         renamingBook = book
                                     },
+                                    onDuplicate = { onDuplicateSketchbook(book.id) },
                                     onOpenSettings = { settingsBook = book },
                                     onPickFrontCoverImage = {
                                         pendingCoverUriTarget = book.id to true
@@ -1690,7 +1714,11 @@ fun SketchbookScreen(
                                     onStackWith = if (sketchbooks.size > 1) {
                                         { stackingSourceBook = book }
                                     } else null,
-                                    onDelete = { onDeleteSketchbook(book.id) }
+                                    onDelete = {
+                                        pendingDeleteAction = strings.confirmDeleteGenericMsg to {
+                                            onDeleteSketchbook(book.id)
+                                        }
+                                    }
                                 )
                             }
 
@@ -2104,6 +2132,7 @@ fun SketchbookScreen(
 
             // Preload neighboring page images into Coil RAM cache to eliminate flip flicker
             LaunchedEffect(openedBook.id, safeSlotIdx, pages.size, openedBook.coverImagePath, openedBook.backCoverImagePath) {
+                kotlinx.coroutines.delay(280L)
                 val pathsToWarm = linkedSetOf<Pair<String, Int>>()
                 openedBook.coverImagePath?.let { pathsToWarm += it to 960 }
                 openedBook.backCoverImagePath?.let { pathsToWarm += it to 960 }
@@ -2121,15 +2150,19 @@ fun SketchbookScreen(
                         else -> Unit
                     }
                 }
+                val memCache = context.imageLoader.memoryCache
                 pathsToWarm.forEach { (path, sizePx) ->
-                    context.imageLoader.enqueue(
-                        ImageRequest.Builder(context)
-                            .data(File(path))
-                            .size(sizePx)
-                            .precision(Precision.INEXACT)
-                            .memoryCacheKey("skb_${path}_$sizePx")
-                            .build()
-                    )
+                    val key = "skb_${path}_$sizePx"
+                    if (memCache?.get(coil.memory.MemoryCache.Key(key)) == null) {
+                        context.imageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(File(path))
+                                .size(sizePx)
+                                .precision(Precision.INEXACT)
+                                .memoryCacheKey(key)
+                                .build()
+                        )
+                    }
                 }
             }
 
@@ -2272,7 +2305,11 @@ fun SketchbookScreen(
                             onUpdatePageOptions(openedBook.id, page.id, null, !page.isDoubleSpread)
                         },
                         onReorderPagesById = { orderedIds -> onReorderPagesById(openedBook.id, orderedIds) },
-                        onDeletePage = { pageId -> onDeletePage(openedBook.id, pageId) },
+                        onDeletePage = { pageId ->
+                            pendingDeleteAction = strings.confirmDeleteGenericMsg to {
+                                onDeletePage(openedBook.id, pageId)
+                            }
+                        },
                         modifier = areaModifier
                     )
                 } else {
@@ -2472,7 +2509,7 @@ fun SketchbookScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .then(if (bookZoom > 1.03f) Modifier.clipToBounds() else Modifier)
+                                .then(if (bookZoom > 1.03f && flipDir == 0 && !isOpeningFromShelfActive) Modifier.clipToBounds() else Modifier)
                                 .graphicsLayer {
                                     scaleX = bookZoom
                                     scaleY = bookZoom
@@ -2497,7 +2534,7 @@ fun SketchbookScreen(
                                         onClick = { coverActionsTarget = openedBook to true },
                                         modifier = Modifier
                                             .size(width = singleW, height = singleH)
-                                            .shadow(14.dp, shape)
+                                            .shadow(4.dp, shape)
                                     )
                                 }
 
@@ -2516,7 +2553,7 @@ fun SketchbookScreen(
                                         onClick = { coverActionsTarget = openedBook to false },
                                         modifier = Modifier
                                             .size(width = singleW, height = singleH)
-                                            .shadow(14.dp, shape)
+                                            .shadow(4.dp, shape)
                                     )
                                 }
 
@@ -2532,7 +2569,7 @@ fun SketchbookScreen(
                                             Box(
                                                 modifier = Modifier
                                                     .fillMaxSize()
-                                                    .shadow(16.dp, RoundedCornerShape(16.dp))
+                                                    .shadow(4.dp, RoundedCornerShape(16.dp))
                                                     .clip(RoundedCornerShape(16.dp))
                                                     .background(coverTint)
                                                     .padding(horizontal = 8.dp, vertical = 7.dp)
@@ -2673,7 +2710,7 @@ fun SketchbookScreen(
                                             val deskOuterInset = (2.5f * tuckFraction).dp
                                             val deskVerticalInset = (2.5f * tuckFraction).dp
                                             val deskSpineCorner = (4f * closedProgress).dp
-                                            val deskShadowDp = (14f * (1f - closedProgress * 1.3f).coerceIn(0f, 1f)).dp
+                                            val deskShadowDp = (4f * (1f - closedProgress * 1.3f).coerceIn(0f, 1f)).dp
                                             val deskPaperSpineInset = (5f * tuckFraction).dp
                                             if (showRightDesk && deskAlpha > 0.01f) {
                                                 // Only Right Half sits on the desk (FrontCover opening/closing)
@@ -2809,7 +2846,7 @@ fun SketchbookScreen(
                                                                 onClick = {},
                                                                 modifier = Modifier
                                                                     .fillMaxSize()
-                                                                    .shadow(12.dp, leafClipShape)
+                                                                    .shadow(3.dp, leafClipShape)
                                                             )
                                                         }
 
@@ -2827,7 +2864,7 @@ fun SketchbookScreen(
                                                                 onClick = {},
                                                                 modifier = Modifier
                                                                     .fillMaxSize()
-                                                                    .shadow(12.dp, leafClipShape)
+                                                                    .shadow(3.dp, leafClipShape)
                                                             )
                                                         }
 
@@ -2848,7 +2885,7 @@ fun SketchbookScreen(
                                                                 importedFonts = importedFonts,
                                                                 onClickPage = {},
                                                                 onClickCover = {},
-                                                                shadowElevationDp = 10.dp,
+                                                                shadowElevationDp = 3.dp,
                                                                 spinePaperInsetDp = leafSpineTuck,
                                                                 modifier = Modifier.fillMaxSize()
                                                             )
@@ -3118,10 +3155,12 @@ fun SketchbookScreen(
                         }
                     }
 
+                    val elevateOpenBookForFlip = !isGridView && (flipDir != 0 || openSwingAnim.value > -179.5f)
                     OpenBookContentArea(
                         areaModifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
+                            .zIndex(if (elevateOpenBookForFlip) 12f else 0f)
                     )
 
                     Column(
@@ -3441,10 +3480,12 @@ fun SketchbookScreen(
                         }
                     }
 
+                    val elevateOpenBookForFlip = !isGridView && (flipDir != 0 || openSwingAnim.value > -179.5f)
                     OpenBookContentArea(
                         areaModifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .zIndex(if (elevateOpenBookForFlip) 12f else 0f)
                     )
 
                     if (!isGridView) {

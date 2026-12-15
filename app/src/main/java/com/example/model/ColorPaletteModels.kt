@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.StudioStrings
@@ -27,6 +28,7 @@ enum class ColorHarmonyMode(val labelEs: String, val labelEn: String) {
     }
 }
 
+@Immutable
 data class StudioPresetPalette(
     val id: String,
     val labelSelector: (StudioStrings) -> String,
@@ -104,6 +106,7 @@ object BuiltInStudioPalettes {
     )
 }
 
+@Immutable
 data class SavedColorPalette(
     val id: String,
     val name: String,
@@ -130,7 +133,6 @@ object ColorHarmonyEngine {
     ): List<String> {
         val h = ((baseHue % 360f) + 360f) % 360f
         val s = baseSat.coerceIn(0.10f, 1f)
-        val v = baseVal.coerceIn(0.22f, 1f)
 
         val columns: List<Pair<Float, Float>> = when (mode) {
             ColorHarmonyMode.ANALOGOUS -> listOf(
@@ -183,15 +185,9 @@ object ColorHarmonyEngine {
             )
         }
 
-        // 5 tonal steps (top light tints -> core hue -> deep shadow) across 6 columns = 30 swatches
-        val satScales = listOf(0.28f, 0.58f, 1.0f, 1.05f, 0.92f)
-        val valTargets = listOf(
-            0.97f,
-            (v * 0.45f + 0.54f).coerceIn(0.65f, 0.95f),
-            v,
-            (v * 0.72f).coerceIn(0.22f, 0.82f),
-            (v * 0.42f).coerceIn(0.12f, 0.55f)
-        )
+        // 5 strictly separated tonal steps (top light tints -> core hue -> deep shadow) across 6 columns = 30 swatches
+        val satScales = listOf(0.24f, 0.54f, 0.96f, 1.06f, 0.88f)
+        val valTargets = computeTonalRowValues(baseVal)
 
         val result = ArrayList<String>(30)
         for (row in 0 until 5) {
@@ -203,6 +199,27 @@ object ColorHarmonyEngine {
             }
         }
         return result
+    }
+
+    /**
+     * Computes 5 strictly decreasing HSV value targets across baseVal [0f..1f],
+     * shifting the entire window darker or lighter while preserving clear row separation
+     * (>= 0.12 value gap between adjacent rows) at both extremes.
+     */
+    fun computeTonalRowValues(baseVal: Float): List<Float> {
+        val b = baseVal.coerceIn(0f, 1f)
+        val topVal = when {
+            b <= 0.5f -> 0.58f + (b / 0.5f) * (0.93f - 0.58f)
+            else -> 0.93f + ((b - 0.5f) / 0.5f) * (0.99f - 0.93f)
+        }
+        val bottomVal = when {
+            b <= 0.5f -> 0.06f + (b / 0.5f) * (0.14f - 0.06f)
+            else -> 0.14f + ((b - 0.5f) / 0.5f) * (0.35f - 0.14f)
+        }
+        val valWeights = listOf(1.0f, 0.76f, 0.52f, 0.27f, 0.0f)
+        return valWeights.map { w ->
+            (bottomVal + (topVal - bottomVal) * w).coerceIn(0.05f, 0.99f)
+        }
     }
 
     /**
@@ -230,6 +247,66 @@ object ColorHarmonyEngine {
                 quantizeBitmap(bitmap, count)
             } finally {
                 bitmap.recycle()
+            }
+        }
+    }
+
+    /**
+     * Extracts the principal, perceptually distinct colors of a character image file
+     * using weighted OKLab K-Means++ clustering with flat background suppression.
+     */
+    suspend fun extractCharacterPaletteFromFile(
+        filePath: String,
+        count: Int,
+        excludeHexes: List<String> = emptyList()
+    ): Result<List<String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(filePath, boundsOpts)
+            val maxDim = max(boundsOpts.outWidth, boundsOpts.outHeight).coerceAtLeast(1)
+            var sampleSize = 1
+            while (maxDim / (sampleSize * 2) >= 200) {
+                sampleSize *= 2
+            }
+            val decoded = BitmapFactory.decodeFile(
+                filePath,
+                BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+            ) ?: error("Image read error")
+
+            val working = try {
+                val curMax = max(decoded.width, decoded.height)
+                if (curMax > 200) {
+                    val scale = 200f / curMax.toFloat()
+                    val tw = (decoded.width * scale).toInt().coerceAtLeast(1)
+                    val th = (decoded.height * scale).toInt().coerceAtLeast(1)
+                    Bitmap.createScaledBitmap(decoded, tw, th, true).also {
+                        if (it !== decoded) decoded.recycle()
+                    }
+                } else {
+                    decoded
+                }
+            } catch (e: Exception) {
+                decoded.recycle()
+                throw e
+            }
+
+            try {
+                val w = working.width
+                val h = working.height
+                val pixels = IntArray(w * h)
+                working.getPixels(pixels, 0, w, 0, 0, w, h)
+                CharacterPaletteGenerator.extractDominantPaletteFromPixels(
+                    argbPixels = pixels,
+                    width = w,
+                    height = h,
+                    targetCount = count,
+                    excludeHexes = excludeHexes
+                )
+            } finally {
+                working.recycle()
             }
         }
     }

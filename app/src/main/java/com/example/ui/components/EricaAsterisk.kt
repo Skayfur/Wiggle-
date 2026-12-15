@@ -6,6 +6,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -14,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -271,30 +273,32 @@ fun EricaWIcon(
 fun HeaderTranslucentAsteriskWatermark(
     visible: Boolean,
     tint: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    alpha: Float = 0.095f,
+    animate: Boolean = false
 ) {
     if (!visible) return
     val context = LocalContext.current
     val normalizedPath = remember(context) {
         EricaAsteriskPathCache.getNormalizedAndroidPath(context).asComposePath()
     }
-    val infiniteTransition = rememberInfiniteTransition(
-        label = "header_asterisk_spin"
-    )
-    val rotationDegState = infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(
-                durationMillis = 28000,
-                easing = LinearEasing
-            )
-        ),
-        label = "header_asterisk_deg"
-    )
+    val rotationState: State<Float>? = if (animate) {
+        val infiniteTransition = rememberInfiniteTransition(label = "header_asterisk_spin")
+        infiniteTransition.animateFloat(
+            initialValue = -14f,
+            targetValue = 346f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 28000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "header_asterisk_rotation"
+        )
+    } else {
+        null
+    }
     Canvas(
         modifier = modifier.graphicsLayer {
-            rotationZ = rotationDegState.value
+            rotationZ = rotationState?.value ?: -14f
             transformOrigin = TransformOrigin(0.36f, 0.34f)
         }
     ) {
@@ -307,7 +311,7 @@ fun HeaderTranslucentAsteriskWatermark(
         }) {
             drawPath(
                 path = normalizedPath,
-                color = tint.copy(alpha = 0.055f),
+                color = tint.copy(alpha = alpha.coerceIn(0.02f, 0.25f)),
                 style = Fill
             )
         }

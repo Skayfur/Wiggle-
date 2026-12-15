@@ -25,9 +25,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -59,6 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.data.LocalStudioStrings
+import com.example.data.localizedName
 import com.example.model.FAN_STACK_ID
 import com.example.model.ImportedFontItem
 import com.example.model.POMODORO_STACK_ID
@@ -74,6 +77,7 @@ fun ReferenceLibrarySheet(
     onSelectStack: (String) -> Unit,
     onCreateStack: (String) -> Unit,
     onRenameStack: (String, String) -> Unit,
+    onDuplicateStack: (String) -> Unit = {},
     onDeleteStack: (String) -> Unit,
     onSendStackToBoard: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -82,7 +86,19 @@ fun ReferenceLibrarySheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showNewStackDialog by remember { mutableStateOf(false) }
     var renamingStack by remember { mutableStateOf<ReferenceStackWorkspace?>(null) }
+    var pendingDeleteStack by remember { mutableStateOf<ReferenceStackWorkspace?>(null) }
     var nameInput by remember { mutableStateOf("") }
+
+    pendingDeleteStack?.let { target ->
+        ConfirmDeleteDialog(
+            title = "${strings.deleteBtn}: ${target.localizedName(strings)}",
+            onConfirm = {
+                onDeleteStack(target.id)
+                pendingDeleteStack = null
+            },
+            onDismiss = { pendingDeleteStack = null }
+        )
+    }
 
     if (showNewStackDialog) {
         AlertDialog(
@@ -226,6 +242,32 @@ fun ReferenceLibrarySheet(
                                             )
                                         )
                                     }
+                                } else if (thumb != null && thumb.isYouTubeCard) {
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        AsyncImage(
+                                            model = com.example.model.YouTubeUrlParser.thumbnailUrl(thumb.youtubeVideoId.orEmpty()),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = Color(0xE6CC0000),
+                                            modifier = Modifier.size(width = 22.dp, height = 16.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.PlayArrow,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 } else if (thumb != null && thumb.filePath.isNotBlank()) {
                                     AsyncImage(
                                         model = File(thumb.filePath),
@@ -249,7 +291,7 @@ fun ReferenceLibrarySheet(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = stack.name,
+                                    text = stack.localizedName(strings),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
@@ -265,7 +307,16 @@ fun ReferenceLibrarySheet(
 
                             IconButton(
                                 onClick = {
-                                    nameInput = stack.name
+                                    onDuplicateStack(stack.id)
+                                    onDismiss()
+                                }
+                            ) {
+                                Icon(Icons.Rounded.ContentCopy, contentDescription = strings.duplicateLabel)
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    nameInput = stack.localizedName(strings)
                                     renamingStack = stack
                                 }
                             ) {
@@ -273,7 +324,7 @@ fun ReferenceLibrarySheet(
                             }
 
                             if (stacks.size > 1 && stack.id != POMODORO_STACK_ID && stack.id != FAN_STACK_ID) {
-                                IconButton(onClick = { onDeleteStack(stack.id) }) {
+                                IconButton(onClick = { pendingDeleteStack = stack }) {
                                     Icon(Icons.Rounded.DeleteOutline, contentDescription = strings.deleteBtn)
                                 }
                             }

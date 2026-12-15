@@ -38,6 +38,7 @@ import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Book
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Flip
@@ -402,6 +403,7 @@ fun SketchbookShelfCard(
     onAddPages: () -> Unit,
     onSendPages: () -> Unit,
     onRename: () -> Unit,
+    onDuplicate: (() -> Unit)? = null,
     onOpenSettings: () -> Unit,
     onPickFrontCoverImage: () -> Unit,
     onCustomizeFrontCoverText: () -> Unit,
@@ -506,6 +508,16 @@ fun SketchbookShelfCard(
                                 onRename()
                             }
                         )
+                        if (onDuplicate != null) {
+                            DropdownMenuItem(
+                                text = { Text(strings.duplicateLabel) },
+                                leadingIcon = { Icon(Icons.Rounded.ContentCopy, contentDescription = null) },
+                                onClick = {
+                                    showMenu = false
+                                    onDuplicate()
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text(strings.sketchbookSettingsTitle) },
                             leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null) },
@@ -698,7 +710,7 @@ fun SketchbookStackShelfCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(start = step * 2, bottom = step * 2)
-                            .shadow(6.dp, coverShape)
+                            .shadow(3.dp, coverShape)
                             .border(1.dp, Color.Black.copy(alpha = 0.25f), coverShape)
                     )
                 }
@@ -720,7 +732,7 @@ fun SketchbookStackShelfCard(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(start = padStart1, end = insetMid, top = insetMid, bottom = padBottom1)
-                            .shadow(8.dp, coverShape)
+                            .shadow(3.dp, coverShape)
                             .border(1.dp, Color.Black.copy(alpha = 0.28f), coverShape)
                     )
                 }
@@ -743,7 +755,7 @@ fun SketchbookStackShelfCard(
                         onClick = onOpenStack,
                         modifier = Modifier
                             .fillMaxSize()
-                            .shadow(10.dp, coverShape)
+                            .shadow(4.dp, coverShape)
                             .border(1.dp, Color.White.copy(alpha = 0.14f), coverShape)
                             .testTag("sketchbook_stack_$stackId")
                     )

@@ -51,6 +51,15 @@ class ReferenceCardsRepository(context: Context) {
         }
     }
 
+    suspend fun reloadFromDisk() {
+        mutex.withLock {
+            val (loadedStacks, selectedId) = readLibrary()
+            _stacks.value = loadedStacks
+            _activeStackId.value = selectedId
+            loaded = true
+        }
+    }
+
     suspend fun selectStack(stackId: String) {
         loadIfNeeded()
         mutex.withLock {
@@ -92,6 +101,37 @@ class ReferenceCardsRepository(context: Context) {
         }
     }
 
+    suspend fun duplicateStack(stackId: String): String? {
+        loadIfNeeded()
+        var createdId: String? = null
+        mutex.withLock {
+            val src = _stacks.value.firstOrNull { it.id == stackId } ?: return null
+            val newId = "stack_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val now = System.currentTimeMillis()
+            val copyName = "${src.name} (2)".take(40)
+            val clonedCards = src.cards.map { c ->
+                c.copy(
+                    id = "ref_${UUID.randomUUID().toString().replace("-", "").take(12)}",
+                    createdAtMillis = now
+                )
+            }
+            val copy = src.copy(
+                id = newId,
+                name = copyName,
+                updatedAtMillis = now,
+                cards = clonedCards
+            )
+            val idx = _stacks.value.indexOfFirst { it.id == stackId }
+            val mutable = _stacks.value.toMutableList()
+            mutable.add((idx + 1).coerceIn(0, mutable.size), copy)
+            _stacks.value = mutable
+            _activeStackId.value = newId
+            writeLibrary(mutable, newId)
+            createdId = newId
+        }
+        return createdId
+    }
+
     suspend fun deleteStack(stackId: String) {
         if (stackId == POMODORO_STACK_ID || stackId == FAN_STACK_ID) return
         loadIfNeeded()
@@ -123,11 +163,11 @@ class ReferenceCardsRepository(context: Context) {
             }.toSet()
             withContext(Dispatchers.IO) {
                 target.cards.forEach { card ->
-                    if (card.filePath !in stillUsedPaths) {
+                    if (card.filePath.isNotBlank() && card.filePath !in stillUsedPaths) {
                         runCatching { File(card.filePath).delete() }
                     }
                     card.secondaryFilePath?.let { sec ->
-                        if (sec !in stillUsedPaths) {
+                        if (sec.isNotBlank() && sec !in stillUsedPaths) {
                             runCatching { File(sec).delete() }
                         }
                     }
@@ -142,7 +182,8 @@ class ReferenceCardsRepository(context: Context) {
         val imported = withContext(Dispatchers.IO) {
             uris.mapNotNull { uri ->
                 val id = "ref_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-                val outFile = File(cardsDir, "$id.jpg")
+                val ext = ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+                val outFile = File(cardsDir, "$id.$ext")
                 try {
                     val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                         outFile.outputStream().use { output ->
@@ -151,10 +192,28 @@ class ReferenceCardsRepository(context: Context) {
                         true
                     } ?: false
                     if (copied && outFile.length() > 0L) {
+                        val isFbx = ext.equals("fbx", ignoreCase = true)
+                        val displayName = if (isFbx) {
+                            runCatching {
+                                appContext.contentResolver.query(
+                                    uri,
+                                    arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+                                    null,
+                                    null,
+                                    null
+                                )?.use { cursor ->
+                                    if (cursor.moveToFirst()) {
+                                        cursor.getString(0)?.substringBeforeLast('.')?.trim()?.take(48)
+                                    } else null
+                                }
+                            }.getOrNull().orEmpty().ifBlank { "Modelo 3D" }
+                        } else {
+                            "Referencia"
+                        }
                         ReferenceCard(
                             id = id,
                             filePath = outFile.absolutePath,
-                            label = "Referencia",
+                            label = displayName,
                             createdAtMillis = System.currentTimeMillis()
                         )
                     } else {
@@ -189,14 +248,16 @@ class ReferenceCardsRepository(context: Context) {
                 val srcFile = File(sourcePath)
                 if (!srcFile.exists() || srcFile.length() == 0L) return@mapNotNull null
                 val id = "ref_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-                val ext = if (sourcePath.lowercase().endsWith(".png")) "png" else "jpg"
+                val ext = ImageFormatUtils.resolveExtensionForPath(sourcePath, fallback = "jpg")
                 val outFile = File(cardsDir, "$id.$ext")
                 try {
                     srcFile.copyTo(outFile, overwrite = true)
+                    val isFbx = ext.equals("fbx", ignoreCase = true)
+                    val label = if (isFbx) srcFile.nameWithoutExtension.ifBlank { "Modelo 3D" }.take(48) else "Referencia"
                     ReferenceCard(
                         id = id,
                         filePath = outFile.absolutePath,
-                        label = "Referencia",
+                        label = label,
                         createdAtMillis = System.currentTimeMillis()
                     )
                 } catch (_: Exception) {
@@ -237,6 +298,30 @@ class ReferenceCardsRepository(context: Context) {
             label = label,
             createdAtMillis = System.currentTimeMillis(),
             textCard = cleanTextCard
+        )
+        mutex.withLock {
+            updateActiveStackLocked { stack ->
+                stack.copy(
+                    cards = listOf(card) + stack.cards,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            }
+            writeLibrary(_stacks.value, _activeStackId.value)
+        }
+    }
+
+    suspend fun addYouTubeCard(videoId: String, title: String? = null): Result<Unit> = runCatching {
+        val cleanId = videoId.trim()
+        require(com.example.model.YouTubeUrlParser.isValidVideoId(cleanId)) { "Invalid YouTube video ID" }
+        loadIfNeeded()
+        val id = "refyt_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+        val cleanLabel = title?.trim().orEmpty().ifBlank { "YouTube" }.take(60)
+        val card = ReferenceCard(
+            id = id,
+            filePath = "",
+            label = cleanLabel,
+            createdAtMillis = System.currentTimeMillis(),
+            youtubeVideoId = cleanId
         )
         mutex.withLock {
             updateActiveStackLocked { stack ->
@@ -291,7 +376,10 @@ class ReferenceCardsRepository(context: Context) {
     suspend fun setCardSecondaryImage(cardId: String, uri: Uri): Result<Unit> = runCatching {
         loadIfNeeded()
         val id = "refsec_${UUID.randomUUID().toString().replace("-", "").take(12)}"
-        val outFile = File(cardsDir, "$id.jpg")
+        val ext = withContext(Dispatchers.IO) {
+            ImageFormatUtils.resolveExtensionForUri(appContext.contentResolver, uri, fallback = "jpg")
+        }
+        val outFile = File(cardsDir, "$id.$ext")
         withContext(Dispatchers.IO) {
             val copied = appContext.contentResolver.openInputStream(uri)?.use { input ->
                 outFile.outputStream().use { output -> input.copyTo(output) }
@@ -331,7 +419,16 @@ class ReferenceCardsRepository(context: Context) {
             updateActiveStackLocked { stack ->
                 stack.copy(
                     cards = stack.cards.map { c ->
-                        if (c.id == cardId) c.copy(secondaryFilePath = null) else c
+                        if (c.id == cardId) {
+                            c.copy(
+                                secondaryFilePath = null,
+                                dualViewMode = 2,
+                                secondaryZoom = 1f,
+                                secondaryPanFracX = 0f,
+                                secondaryPanFracY = 0f,
+                                secondaryCropFill = false
+                            )
+                        } else c
                     },
                     updatedAtMillis = System.currentTimeMillis()
                 )
@@ -344,6 +441,103 @@ class ReferenceCardsRepository(context: Context) {
                 if (!stillUsed) {
                     withContext(Dispatchers.IO) { runCatching { File(previousSec).delete() } }
                 }
+            }
+        }
+    }
+
+    suspend fun setCardDualViewMode(cardId: String, mode: Int) {
+        val clamped = mode.coerceIn(0, 2)
+        loadIfNeeded()
+        mutex.withLock {
+            var changed = false
+            _stacks.value = _stacks.value.map { stack ->
+                var stackChanged = false
+                val updatedCards = stack.cards.map { c ->
+                    if (c.id == cardId && c.dualViewMode != clamped) {
+                        stackChanged = true
+                        changed = true
+                        c.copy(dualViewMode = clamped)
+                    } else {
+                        c
+                    }
+                }
+                if (stackChanged) stack.copy(cards = updatedCards) else stack
+            }
+            if (changed) {
+                writeLibrary(_stacks.value, _activeStackId.value)
+            }
+        }
+    }
+
+    suspend fun toggleCardBlur(cardId: String, intensity: Float = 18f) {
+        loadIfNeeded()
+        mutex.withLock {
+            var changed = false
+            _stacks.value = _stacks.value.map { stack ->
+                var stackChanged = false
+                val updatedCards = stack.cards.map { c ->
+                    if (c.id == cardId) {
+                        val nextBlur = if (c.blurRadius > 0.5f) 0f else intensity.coerceIn(6f, 40f)
+                        stackChanged = true
+                        changed = true
+                        c.copy(blurRadius = nextBlur)
+                    } else {
+                        c
+                    }
+                }
+                if (stackChanged) stack.copy(cards = updatedCards, updatedAtMillis = System.currentTimeMillis()) else stack
+            }
+            if (changed) {
+                writeLibrary(_stacks.value, _activeStackId.value)
+            }
+        }
+    }
+
+    suspend fun saveCardPaneFraming(
+        cardId: String,
+        isSecondary: Boolean,
+        zoom: Float,
+        panFracX: Float,
+        panFracY: Float,
+        cropFill: Boolean
+    ) {
+        val safeZ = zoom.coerceIn(0.45f, 4.5f)
+        val safeX = panFracX.coerceIn(-2f, 2f)
+        val safeY = panFracY.coerceIn(-2f, 2f)
+        loadIfNeeded()
+        mutex.withLock {
+            var changed = false
+            _stacks.value = _stacks.value.map { stack ->
+                var stackChanged = false
+                val updatedCards = stack.cards.map { c ->
+                    if (c.id != cardId) c
+                    else {
+                        val updated = if (isSecondary) {
+                            c.copy(
+                                secondaryZoom = safeZ,
+                                secondaryPanFracX = safeX,
+                                secondaryPanFracY = safeY,
+                                secondaryCropFill = cropFill
+                            )
+                        } else {
+                            c.copy(
+                                primaryZoom = safeZ,
+                                primaryPanFracX = safeX,
+                                primaryPanFracY = safeY,
+                                primaryCropFill = cropFill
+                            )
+                        }
+                        if (updated != c) {
+                            stackChanged = true
+                            changed = true
+                        }
+                        updated
+                    }
+                }
+                if (stackChanged) stack.copy(cards = updatedCards) else stack
+            }
+            if (changed) {
+                writeLibrary(_stacks.value, _activeStackId.value)
             }
         }
     }
@@ -391,6 +585,32 @@ class ReferenceCardsRepository(context: Context) {
         }
     }
 
+    suspend fun reorderCardsById(orderedIds: List<String>) {
+        if (orderedIds.isEmpty()) return
+        loadIfNeeded()
+        mutex.withLock {
+            val current = currentStack().cards
+            if (current.size <= 1) return
+            val byId = current.associateBy { it.id }
+            val seen = HashSet<String>(current.size)
+            val reordered = ArrayList<ReferenceCard>(current.size)
+            orderedIds.forEach { id ->
+                val card = byId[id]
+                if (card != null && seen.add(id)) {
+                    reordered.add(card)
+                }
+            }
+            current.forEach { card ->
+                if (seen.add(card.id)) {
+                    reordered.add(card)
+                }
+            }
+            if (reordered.map { it.id } == current.map { it.id }) return
+            updateActiveStackLocked { it.copy(cards = reordered, updatedAtMillis = System.currentTimeMillis()) }
+            writeLibrary(_stacks.value, _activeStackId.value)
+        }
+    }
+
     suspend fun deleteCard(cardId: String) {
         loadIfNeeded()
         mutex.withLock {
@@ -403,12 +623,14 @@ class ReferenceCardsRepository(context: Context) {
             }
             writeLibrary(_stacks.value, _activeStackId.value)
             if (removed != null) {
-                val stillUsed = _stacks.value.any { s ->
-                    s.cards.any { it.filePath == removed.filePath || it.secondaryFilePath == removed.filePath }
-                }
-                if (!stillUsed) {
-                    withContext(Dispatchers.IO) {
-                        runCatching { File(removed.filePath).delete() }
+                if (removed.filePath.isNotBlank()) {
+                    val stillUsed = _stacks.value.any { s ->
+                        s.cards.any { it.filePath == removed.filePath || it.secondaryFilePath == removed.filePath }
+                    }
+                    if (!stillUsed) {
+                        withContext(Dispatchers.IO) {
+                            runCatching { File(removed.filePath).delete() }
+                        }
                     }
                 }
                 removed.secondaryFilePath?.let { secPath ->
@@ -513,18 +735,34 @@ class ReferenceCardsRepository(context: Context) {
             val secPath = obj.optString("secondaryFilePath", "").takeIf {
                 it.isNotBlank() && File(it).exists()
             }
+            val ytId = obj.optString("youtubeVideoId", "").trim().takeIf {
+                com.example.model.YouTubeUrlParser.isValidVideoId(it)
+            }
             val parsedTextCard = obj.optJSONObject("textCard")?.let { tcObj ->
                 runCatching { TextCardJsonCodec.parseCard(tcObj) }.getOrNull()
             }
-            if (path.isNotBlank() && File(path).exists()) {
+            if (ytId != null || (path.isNotBlank() && File(path).exists())) {
+                val pFraming = obj.optJSONObject("primaryFraming")
+                val sFraming = obj.optJSONObject("secondaryFraming")
                 add(
                     ReferenceCard(
                         id = obj.optString("id"),
-                        filePath = path,
-                        label = obj.optString("label", "Referencia"),
+                        filePath = if (ytId != null) "" else path,
+                        label = obj.optString("label", if (ytId != null) "YouTube" else "Referencia"),
                         createdAtMillis = obj.optLong("createdAtMillis", 0L),
                         secondaryFilePath = secPath,
-                        textCard = parsedTextCard
+                        textCard = parsedTextCard,
+                        youtubeVideoId = ytId,
+                        dualViewMode = obj.optInt("dualViewMode", 2).coerceIn(0, 2),
+                        primaryZoom = pFraming?.optDouble("zoom", 1.0)?.toFloat()?.coerceIn(0.45f, 4.5f) ?: 1f,
+                        primaryPanFracX = pFraming?.optDouble("panFracX", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
+                        primaryPanFracY = pFraming?.optDouble("panFracY", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
+                        primaryCropFill = pFraming?.optBoolean("cropFill", false) ?: false,
+                        secondaryZoom = sFraming?.optDouble("zoom", 1.0)?.toFloat()?.coerceIn(0.45f, 4.5f) ?: 1f,
+                        secondaryPanFracX = sFraming?.optDouble("panFracX", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
+                        secondaryPanFracY = sFraming?.optDouble("panFracY", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
+                        secondaryCropFill = sFraming?.optBoolean("cropFill", false) ?: false,
+                        blurRadius = obj.optDouble("blurRadius", 0.0).toFloat().coerceIn(0f, 45f)
                     )
                 )
             }
@@ -544,6 +782,39 @@ class ReferenceCardsRepository(context: Context) {
                         put("createdAtMillis", card.createdAtMillis)
                         card.secondaryFilePath?.let { put("secondaryFilePath", it) }
                         card.textCard?.let { tc -> put("textCard", TextCardJsonCodec.serializeCard(tc)) }
+                        card.youtubeVideoId?.let { yt -> put("youtubeVideoId", yt) }
+                        if (card.dualViewMode != 2) put("dualViewMode", card.dualViewMode.coerceIn(0, 2))
+                        if (card.blurRadius > 0.5f) put("blurRadius", card.blurRadius.toDouble())
+                        if (kotlin.math.abs(card.primaryZoom - 1f) > 0.01f ||
+                            kotlin.math.abs(card.primaryPanFracX) > 0.001f ||
+                            kotlin.math.abs(card.primaryPanFracY) > 0.001f ||
+                            card.primaryCropFill
+                        ) {
+                            put(
+                                "primaryFraming",
+                                JSONObject().apply {
+                                    put("zoom", card.primaryZoom.toDouble())
+                                    put("panFracX", card.primaryPanFracX.toDouble())
+                                    put("panFracY", card.primaryPanFracY.toDouble())
+                                    put("cropFill", card.primaryCropFill)
+                                }
+                            )
+                        }
+                        if (kotlin.math.abs(card.secondaryZoom - 1f) > 0.01f ||
+                            kotlin.math.abs(card.secondaryPanFracX) > 0.001f ||
+                            kotlin.math.abs(card.secondaryPanFracY) > 0.001f ||
+                            card.secondaryCropFill
+                        ) {
+                            put(
+                                "secondaryFraming",
+                                JSONObject().apply {
+                                    put("zoom", card.secondaryZoom.toDouble())
+                                    put("panFracX", card.secondaryPanFracX.toDouble())
+                                    put("panFracY", card.secondaryPanFracY.toDouble())
+                                    put("cropFill", card.secondaryCropFill)
+                                }
+                            )
+                        }
                     }
                 )
             }

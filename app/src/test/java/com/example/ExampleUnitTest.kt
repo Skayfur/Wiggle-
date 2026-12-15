@@ -15,8 +15,10 @@ import com.example.data.StudioSettings
 import com.example.data.defaultPrimaryFontKeyForLanguage
 import com.example.data.normalizeTabOrder
 import com.example.data.resolveUiFontDisplayName
+import com.example.data.localizedName
 import com.example.data.stringsForLanguage
 import java.net.InetAddress
+import java.util.Locale
 import com.example.model.BoardGroupFrame
 import com.example.model.BoardImageItem
 import com.example.model.BoardNoteItem
@@ -75,7 +77,7 @@ class ExampleUnitTest {
     @Test
     fun defaultStudioSettings_areConsistent() {
         val defaults = StudioSettings()
-        assertEquals(AppThemeMode.OBSIDIAN, defaults.themeMode)
+        assertEquals(AppThemeMode.ADAPTIVE_CARD_AUTO, defaults.themeMode)
         assertEquals(AppFontChoice.RAPIDARROWS.name, defaults.primaryFontKey)
         assertEquals(AppFontChoice.RAPIDARROWS.name, defaults.secondaryFontKey)
         assertEquals(AppFontChoice.RAPIDARROWS.name, defaults.timerFontKey)
@@ -93,14 +95,35 @@ class ExampleUnitTest {
         assertTrue(defaults.rouletteShowDividers)
         assertEquals(RouletteShapeMode.WAVY, defaults.rouletteShape)
         assertFalse(defaults.rouletteSyncCardColors)
+        assertFalse(defaults.hideReferenceTimer)
         assertEquals(0, defaults.refCustomTimerSeconds)
         assertEquals(0, defaults.uiWidthDpOverride)
         assertEquals(ALL_DEFAULT_TABS, defaults.enabledTabs)
         assertEquals(DEFAULT_TAB_ORDER, defaults.tabOrder)
+        assertTrue(StudioTab.CHARACTERS.name in defaults.enabledTabs)
         assertTrue(StudioTab.SKETCHBOOK.name in defaults.enabledTabs)
         assertTrue(StudioTab.ORGANIZER.name in defaults.enabledTabs)
         assertTrue(StudioTab.SETTINGS.name in defaults.enabledTabs)
         assertFalse(StudioTab.ROULETTE.name in ALL_DEFAULT_TABS)
+        assertFalse(StudioTab.COLOR.name in ALL_DEFAULT_TABS)
+        assertFalse(defaults.hasChosenTabIconStyle)
+        assertTrue(defaults.followSystemLanguage)
+        assertEquals(AppLanguage.fromLocale(), defaults.effectiveLanguage())
+        assertEquals(AppLanguage.EN, AppLanguage.fromLocale(Locale.US))
+        assertEquals(AppLanguage.ES, AppLanguage.fromLocale(Locale("es", "MX")))
+        assertEquals(AppLanguage.PT_BR, AppLanguage.fromLocale(Locale("pt", "BR")))
+        assertEquals(AppLanguage.JA, AppLanguage.fromLocale(Locale.JAPAN))
+        assertEquals(AppLanguage.ZH, AppLanguage.fromLocale(Locale.SIMPLIFIED_CHINESE))
+        assertEquals(AppLanguage.RU, AppLanguage.fromLocale(Locale("ru", "RU")))
+        assertEquals(AppLanguage.FR, AppLanguage.fromLocale(Locale.FRANCE))
+        assertEquals(AppLanguage.DE, AppLanguage.fromLocale(Locale.GERMANY))
+        assertEquals(AppLanguage.IT, AppLanguage.fromLocale(Locale.ITALY))
+        assertEquals(AppLanguage.EN, AppLanguage.fromLocale(Locale("ko", "KR")))
+        assertEquals(
+            AppLanguage.JA,
+            defaults.copy(followSystemLanguage = false, language = AppLanguage.JA).effectiveLanguage(Locale.US)
+        )
+        assertTrue(com.example.ui.viewmodel.SketchbookViewState().shelfIsGridView)
     }
 
     @Test
@@ -109,7 +132,9 @@ class ExampleUnitTest {
         val defaultCard = TextCardItem(id = "test", text = "Wiggle")
         assertEquals(1f, defaultCard.aspectRatio, 0.001f)
         assertEquals(0f, defaultCard.shapeCornerPct, 0.0001f)
+        assertEquals(1f, defaultCard.shapeAlpha, 0.0001f)
         assertEquals(0f, TextCardShapeLayer().cornerPct, 0.0001f)
+        assertEquals(1f, TextCardShapeLayer().alpha, 0.0001f)
         assertEquals(10, defaultCard.primaryTextZOrder)
         assertNull(defaultCard.textInShapeLayerId)
         assertFalse(defaultCard.textOnCircle)
@@ -163,7 +188,7 @@ class ExampleUnitTest {
         assertEquals(PatternStyleMode.WAVE, PatternStyleMode.fromKey("WAVE"))
         assertEquals(9, PatternStyleMode.entries.size)
         assertEquals(6, TextCardFormatPreset.entries.size)
-        assertEquals(4, OrganizerViewMode.entries.size)
+        assertEquals(5, OrganizerViewMode.entries.size)
 
         val sbPage = SketchbookPage(id = "p1", filePath = "/tmp/p1.png")
         assertEquals(SketchbookPageFit.FIT, sbPage.fitModeEnum)
@@ -300,7 +325,8 @@ class ExampleUnitTest {
 
     @Test
     fun enumLookups_and_pixelCycling_areSafe() {
-        assertEquals(AppThemeMode.OBSIDIAN, AppThemeMode.fromKey("UNKNOWN"))
+        assertEquals(AppThemeMode.ADAPTIVE_CARD_AUTO, AppThemeMode.fromKey("UNKNOWN"))
+        assertEquals(AppThemeMode.ADAPTIVE_CARD_AUTO, AppThemeMode.fromKey("ADAPTIVE_CARD_AUTO"))
         assertEquals(AppThemeMode.ADAPTIVE_CARD_LIGHT, AppThemeMode.fromKey("ADAPTIVE_CARD_LIGHT"))
         assertEquals(AppThemeMode.SAVED_ADAPTIVE, AppThemeMode.fromKey("SAVED_ADAPTIVE"))
         val savedPalette = SavedAdaptivePaletteData(
@@ -487,7 +513,41 @@ class ExampleUnitTest {
             assertTrue("Missing drive importing label for $lang", s.driveImportingLabel.isNotBlank())
             assertTrue("Missing font list view desc for $lang", s.fontViewListDesc.isNotBlank())
             assertTrue("Missing font grid view desc for $lang", s.fontViewGridDesc.isNotBlank())
+            assertTrue("Missing auto language label for $lang", s.languageAutoLabel.isNotBlank())
+            assertTrue("Missing fan stack name for $lang", s.fanStackName.isNotBlank())
+            assertTrue("Missing pomodoro stack name for $lang", s.pomodoroStackName.isNotBlank())
+            assertTrue("Missing default stack name for $lang", s.defaultStackName.isNotBlank())
+            assertTrue("Missing default board name for $lang", s.defaultBoardName.isNotBlank())
+            assertTrue("Missing default library name for $lang", s.defaultLibraryName.isNotBlank())
+            assertTrue("Missing tag anatomy for $lang", s.tagAnatomy.isNotBlank())
+            assertTrue("Missing tag color for $lang", s.tagColor.isNotBlank())
+            assertTrue("Missing tag poses for $lang", s.tagPoses.isNotBlank())
+            assertTrue("Missing tag backgrounds for $lang", s.tagBackgrounds.isNotBlank())
+            assertTrue("Missing retry btn for $lang", s.retryBtn.isNotBlank())
+            assertTrue("Missing open in browser btn for $lang", s.openInBrowserBtn.isNotBlank())
+            assertTrue("Missing blank card label for $lang", s.blankCardLabel.isNotBlank())
+            assertTrue("Missing hide ref timer title for $lang", s.hideRefTimerTitle.isNotBlank())
+            assertTrue("Missing hide ref timer subtitle for $lang", s.hideRefTimerSubtitle.isNotBlank())
+            assertTrue("Missing characters tab for $lang", s.tabCharacters.isNotBlank())
+            assertTrue("Missing characters name placeholder for $lang", s.charactersNamePlaceholder.isNotBlank())
+            assertTrue("Missing characters desc placeholder for $lang", s.charactersDescPlaceholder.isNotBlank())
+            assertTrue("Missing board eyedropper desc for $lang", s.boardEyedropperDesc.isNotBlank())
+            assertTrue("Missing onboarding title for $lang", s.onboardingTabIconsTitle.isNotBlank())
+            assertTrue("Missing onboarding continue for $lang", s.onboardingContinueBtn.isNotBlank())
         }
+        val en = stringsForLanguage(AppLanguage.EN)
+        val fanStack = com.example.model.ReferenceStackWorkspace(id = FAN_STACK_ID, name = "Ventilador", updatedAtMillis = 0L)
+        assertEquals("Fan", fanStack.localizedName(en))
+        assertEquals("My Fan", fanStack.copy(name = "My Fan").localizedName(en))
+        val ja = stringsForLanguage(AppLanguage.JA)
+        val pomoStack = com.example.model.ReferenceStackWorkspace(id = POMODORO_STACK_ID, name = "Pomodoro", updatedAtMillis = 0L)
+        assertEquals("ポモドーロ", pomoStack.localizedName(ja))
+        assertEquals("Anatomy", OrganizerTag("tag_anat", "Anatomía").localizedName(en))
+        assertEquals("Backgrounds", OrganizerTag("tag_bg", "Fondos").localizedName(en))
+        assertEquals("Hands", OrganizerTag("tag_custom", "Hands").localizedName(en))
+        assertEquals("Main board", BoardWorkspace("board_default", "Board principal", 0L).localizedName(en))
+        assertEquals("Main", ColorPaletteLibrary("collib_default", "Principal", 0L).localizedName(en))
+        assertEquals("", TextCardItem(id = "blank", text = "").text)
     }
 
     @Test
@@ -585,6 +645,154 @@ class ExampleUnitTest {
         assertEquals("BOARD", customTabOrder[1])
         assertEquals(DEFAULT_TAB_ORDER.size, customTabOrder.size)
         assertEquals(DEFAULT_TAB_ORDER.toSet(), customTabOrder.toSet())
+
+        // ColorHarmonyEngine brightness ramp keeps strictly decreasing values with >= 0.12 step at all extremes
+        listOf(0f, 0.05f, 0.15f, 0.35f, 0.5f, 0.85f, 0.95f, 1.0f).forEach { b ->
+            val rows = com.example.model.ColorHarmonyEngine.computeTonalRowValues(b)
+            assertEquals(5, rows.size)
+            for (i in 0 until 4) {
+                val gap = rows[i] - rows[i + 1]
+                assertTrue("Expected distinct row gap at brightness=$b (row $i..${i + 1} gap=$gap)", gap >= 0.12f)
+            }
+        }
+
+        // CharacterPaletteGenerator preserves locked swatches and produces valid distinct 6-digit hexes
+        val lockedSwatches = listOf(
+            com.example.model.CharacterColorSwatch("s0", "#112233", isLocked = true),
+            com.example.model.CharacterColorSwatch("s1", "#445566", isLocked = false),
+            com.example.model.CharacterColorSwatch("s2", "#778899", isLocked = false),
+            com.example.model.CharacterColorSwatch("s3", "#AABBCC", isLocked = true),
+            com.example.model.CharacterColorSwatch("s4", "#DDEEFF", isLocked = false)
+        )
+        val regenerated = com.example.model.CharacterPaletteGenerator.generateRandomPalette(
+            lockedSwatches,
+            kotlin.random.Random(42)
+        )
+        assertEquals(5, regenerated.size)
+        assertEquals("#112233", regenerated[0].hex)
+        assertEquals("#AABBCC", regenerated[3].hex)
+        regenerated.forEach { sw ->
+            assertTrue("Valid hex expected, got ${sw.hex}", sw.hex.matches(Regex("^#[0-9A-F]{6}$")))
+        }
+
+        // Board eyedropper UV inverse mapping across mirror and 90-degree rotations
+        val (u0, v0) = com.example.ui.components.mapBoardItemUvToSourceUv(0.2f, 0.3f, 0f, false)
+        assertEquals(0.2f, u0, 0.001f)
+        assertEquals(0.3f, v0, 0.001f)
+        val (um, vm) = com.example.ui.components.mapBoardItemUvToSourceUv(0.2f, 0.3f, 0f, true)
+        assertEquals(0.8f, um, 0.001f)
+        assertEquals(0.3f, vm, 0.001f)
+        val (ur, vr) = com.example.ui.components.mapBoardItemUvToSourceUv(0.2f, 0.3f, 90f, false)
+        assertEquals(0.3f, ur, 0.001f)
+        assertEquals(0.8f, vr, 0.001f)
+
+        // SETTINGS stays last when normalizing an older tab order missing newly added tabs like CHARACTERS
+        val legacyOrder = listOf("REFERENCES", "BOARD", "TEXTO", "COLOR", "SKETCHBOOK", "ORGANIZER", "ROULETTE", "SETTINGS")
+        val migratedOrder = normalizeTabOrder(legacyOrder)
+        assertEquals("SETTINGS", migratedOrder.last())
+        assertTrue("CHARACTERS" in migratedOrder)
+        assertEquals(DEFAULT_TAB_ORDER.size, migratedOrder.size)
+
+        // Board color swatch note detection
+        assertTrue(com.example.ui.components.isBoardColorSwatchNote("#3A82F6", "#3a82f6"))
+        assertFalse(com.example.ui.components.isBoardColorSwatchNote("My note", "#3A82F6"))
+        assertFalse(com.example.ui.components.isBoardColorSwatchNote("#FF0000", "#3A82F6"))
+
+        // Zoomable character image touch-to-UV inverse mapping (Crop & Fit)
+        val centerUv = com.example.ui.components.mapImageTouchToSourceUv(
+            touchX = 100f, touchY = 200f,
+            boxWidth = 200f, boxHeight = 400f,
+            imageWidth = 400f, imageHeight = 400f,
+            zoom = 2f, panX = 0f, panY = 0f, isFit = false
+        )!!
+        assertEquals(0.5f, centerUv.first, 0.001f)
+        assertEquals(0.5f, centerUv.second, 0.001f)
+        // Touching letterbox margin in Fit mode returns null
+        assertNull(
+            com.example.ui.components.mapImageTouchToSourceUv(
+                touchX = 100f, touchY = 5f,
+                boxWidth = 200f, boxHeight = 400f,
+                imageWidth = 400f, imageHeight = 200f,
+                zoom = 1f, panX = 0f, panY = 0f, isFit = true
+            )
+        )
+
+        // Verify all new localized strings are non-blank across all 9 languages
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(s.charactersExtractPaletteDesc.isNotBlank())
+            assertTrue(s.charactersExtractPaletteSuccessMsg.isNotBlank())
+            assertTrue(s.charactersNeedImageMsg.isNotBlank())
+            assertTrue(s.charactersEyedropperHint.isNotBlank())
+            assertTrue(s.charactersApplyColorDesc.isNotBlank())
+            assertTrue(s.charactersResetZoomDesc.isNotBlank())
+            assertTrue(s.charactersHideColorsDesc.isNotBlank())
+            assertTrue(s.charactersShowColorsDesc.isNotBlank())
+            assertTrue(s.charactersImageOnlyChip.isNotBlank())
+            assertTrue(s.charactersAddImagesDesc.isNotBlank())
+            assertTrue(s.charactersReplaceImageDesc.isNotBlank())
+            assertTrue(s.charactersMaxImagesMsg.isNotBlank())
+            assertTrue(s.boardEyedropperAddCardDesc.isNotBlank())
+            assertTrue(s.boardEyedropperCardAddedMsg.isNotBlank())
+        }
+
+        // CharacterCardItem multi-image helpers & legacy imagePath fallback
+        val legacyChar = com.example.model.CharacterCardItem(id = "ch_1", imagePath = "/tmp/a.png")
+        assertEquals(listOf("/tmp/a.png"), legacyChar.resolvedImagePaths)
+        assertEquals("/tmp/a.png", legacyChar.currentImagePath)
+        val multiChar = legacyChar.withImages(listOf("/tmp/a.png", "", "/tmp/b.png", "/tmp/c.png"), activeIndex = 2)
+        assertEquals(listOf("/tmp/a.png", "/tmp/b.png", "/tmp/c.png"), multiChar.resolvedImagePaths)
+        assertEquals(2, multiChar.resolvedActiveImageIndex)
+        assertEquals("/tmp/c.png", multiChar.currentImagePath)
+        assertEquals("/tmp/c.png", multiChar.imagePath)
+        val clampedChar = multiChar.withImages((1..30).map { "/tmp/$it.png" }, activeIndex = 99)
+        assertEquals(com.example.model.MAX_CHARACTER_IMAGES, clampedChar.resolvedImagePaths.size)
+        assertEquals(com.example.model.MAX_CHARACTER_IMAGES - 1, clampedChar.resolvedActiveImageIndex)
+
+        // OKLab K-Means++ character palette extractor picks true dominant subject colors (suppressing flat white backdrop)
+        val w = 100
+        val h = 100
+        val pixels = IntArray(w * h) { 0xFFFFFFFF.toInt() } // 100% white character-sheet canvas
+        fun fillRect(x0: Int, y0: Int, x1: Int, y1: Int, argb: Int) {
+            for (y in y0 until y1) {
+                for (x in x0 until x1) {
+                    pixels[y * w + x] = argb
+                }
+            }
+        }
+        // Character in center: royal blue coat (biggest), emerald cape, warm gold armor, crimson scarf, charcoal boots
+        fillRect(25, 25, 75, 55, 0xFF1F57D6.toInt()) // royal blue (1500 px)
+        fillRect(25, 55, 60, 82, 0xFF238C56.toInt()) // emerald green (945 px)
+        fillRect(60, 55, 78, 82, 0xFFE0A422.toInt()) // warm gold (486 px)
+        fillRect(35, 16, 65, 25, 0xFFC9283E.toInt()) // crimson scarf (270 px)
+        fillRect(35, 82, 65, 90, 0xFF23262E.toInt()) // charcoal boots (240 px)
+
+        val extracted = com.example.model.CharacterPaletteGenerator.extractDominantPaletteFromPixels(
+            argbPixels = pixels,
+            width = w,
+            height = h,
+            targetCount = 5
+        )
+        assertEquals(5, extracted.size)
+        // Royal blue (biggest subject color) should be found (NOT dropped by hue-bucket sorting!)
+        assertTrue("Expected blue in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#1F57D6") < 25.0 })
+        assertTrue("Expected green in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#238C56") < 25.0 })
+        assertTrue("Expected gold in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#E0A422") < 25.0 })
+        assertTrue("Expected crimson in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#C9283E") < 25.0 })
+        assertTrue("Expected charcoal in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#23262E") < 25.0 })
+        // Flat white sheet backdrop should NOT steal one of the 5 main swatches
+        assertFalse("Did not expect white backdrop in $extracted", extracted.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#FFFFFF") < 25.0 })
+
+        // Respects locked/excluded colors
+        val unlockedOnly = com.example.model.CharacterPaletteGenerator.extractDominantPaletteFromPixels(
+            argbPixels = pixels,
+            width = w,
+            height = h,
+            targetCount = 4,
+            excludeHexes = listOf("#1F57D6")
+        )
+        assertEquals(4, unlockedOnly.size)
+        assertFalse("Locked blue should be excluded from $unlockedOnly", unlockedOnly.any { com.example.model.CharacterPaletteGenerator.rgbDistance(it, "#1F57D6") < 25.0 })
     }
 
     @Test
@@ -632,10 +840,30 @@ class ExampleUnitTest {
 
     @Test
     fun boardLodTiers_and_duplicateHelper_and_settingsVisibility_workCorrectly() {
+        assertEquals(BoardImageLodTier.TINY, computeBoardImageLod(0.10f))
         assertEquals(BoardImageLodTier.MICRO, computeBoardImageLod(0.25f))
         assertEquals(BoardImageLodTier.LOW, computeBoardImageLod(0.50f))
         assertEquals(BoardImageLodTier.MID, computeBoardImageLod(1.00f))
         assertEquals(BoardImageLodTier.HIGH, computeBoardImageLod(1.60f))
+        assertEquals(100, com.example.data.clampMultiPhotoPickLimit(100, 100))
+        assertEquals(50, com.example.data.clampMultiPhotoPickLimit(100, 50))
+        assertEquals(100, com.example.data.clampMultiPhotoPickLimit(100, 500))
+        assertEquals(
+            0.5f,
+            com.example.data.PinterestImportProgress(
+                phase = com.example.data.PinterestImportPhase.DOWNLOADING,
+                completed = 25,
+                total = 50
+            ).fraction!!,
+            0.0001f
+        )
+        assertNull(
+            com.example.data.PinterestImportProgress(
+                phase = com.example.data.PinterestImportPhase.SCANNING,
+                completed = 0,
+                total = 25
+            ).fraction
+        )
 
         val src = BoardImageItem(
             id = "img_1",
@@ -851,5 +1079,1159 @@ class ExampleUnitTest {
         )
         assertNull(GoogleFontsImporter.extractFamilyFromGoogleFontsUrl("https://fonts.google.com/"))
         assertNull(GoogleFontsImporter.extractFamilyFromGoogleFontsUrl("https://evil.example.com/specimen/Inter"))
+    }
+
+    @Test
+    fun googleFontsImporter_titleCssAndZipExtraction_workReliably() {
+        assertEquals("Montserrat", GoogleFontsImporter.extractFamilyFromPageTitle("Montserrat - Google Fonts"))
+        assertEquals("Plus Jakarta Sans", GoogleFontsImporter.extractFamilyFromPageTitle("Plus Jakarta Sans — Google Fonts"))
+        assertNull(GoogleFontsImporter.extractFamilyFromPageTitle("Browse Fonts - Google Fonts"))
+        assertNull(GoogleFontsImporter.extractFamilyFromPageTitle("Google Fonts"))
+        assertNull(GoogleFontsImporter.extractFamilyFromPageTitle("Material Symbols and Icons - Google Fonts"))
+        assertNull(GoogleFontsImporter.extractFamilyFromPageTitle("Random Site Title"))
+
+        val mixedCss = """
+            @font-face { src: url(https://fonts.gstatic.com/s/inter/v18/cyrillic.woff2) format('woff2'); }
+            @font-face { src: url(https://fonts.gstatic.com/s/inter/v18/cyrillic.ttf) format('truetype'); }
+            @font-face { src: url(https://fonts.gstatic.com/s/inter/v18/latin.ttf) format('truetype'); }
+            @font-face { src: url(https://fonts.gstatic.com/s/inter/v18/latin.woff) format('woff'); }
+        """.trimIndent()
+        assertEquals(
+            listOf(
+                "https://fonts.gstatic.com/s/inter/v18/latin.ttf",
+                "https://fonts.gstatic.com/s/inter/v18/cyrillic.ttf"
+            ),
+            GoogleFontsImporter.parseFontUrlsFromCss(mixedCss)
+        )
+
+        // Build synthetic ZIP with path traversal, italic, and static Regular SFNT .ttf
+        val fakeTtfRegular = ByteArray(300).also {
+            it[0] = 0; it[1] = 1; it[2] = 0; it[3] = 0; it[12] = 0x42
+        }
+        val fakeTtfItalic = ByteArray(300).also {
+            it[0] = 0; it[1] = 1; it[2] = 0; it[3] = 0; it[12] = 0x11
+        }
+        val zipOut = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(zipOut).use { zos ->
+            zos.putNextEntry(java.util.zip.ZipEntry("../evil.ttf"))
+            zos.write(fakeTtfItalic)
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("Inter-Italic.ttf"))
+            zos.write(fakeTtfItalic)
+            zos.closeEntry()
+            zos.putNextEntry(java.util.zip.ZipEntry("static/Inter-Regular.ttf"))
+            zos.write(fakeTtfRegular)
+            zos.closeEntry()
+        }
+        val picked = GoogleFontsImporter.extractBestFontFromZipBytes(zipOut.toByteArray())
+        assertTrue(picked != null && picked[12] == 0x42.toByte())
+    }
+
+    @Test
+    fun pinterestPagination_handlesLongBookmarksAndUnquotedBoardIds() {
+        val boardUrl = PinterestUrlValidator.parseValidatedPinterestPageUrl("https://es.pinterest.com/artist_demo/char-ref/")!!
+        assertEquals("artist_demo" to "char-ref", PinterestUrlValidator.extractBoardUsernameAndSlug(boardUrl))
+
+        val longBookmark = "Y2J8" + "AbCdEf0123456789".repeat(90) // 1444 chars (> old 1000 cap)
+        assertTrue(PinterestUrlValidator.isValidBookmark(longBookmark))
+        assertFalse(PinterestUrlValidator.isValidBookmark("-end-"))
+        assertFalse(PinterestUrlValidator.isValidBookmark("null"))
+
+        val longUrl = "https://www.pinterest.com/resource/BoardFeedResource/get/?source_url=%2Fa%2Fb%2F&data=" + "A".repeat(2600)
+        assertTrue(PinterestUrlValidator.parseValidatedPinterestPageUrl(longUrl) != null)
+
+        val relayHtml = """
+            <script type="application/json">
+            {"BoardFeedResource":{"options":{"board_id":987654321012345,"bookmarks":["$longBookmark"]}}}
+            </script>
+        """.trimIndent()
+        val meta = PinterestUrlValidator.extractBoardFeedMeta(relayHtml, boardUrl)
+        assertEquals("987654321012345", meta.boardId)
+        assertEquals("/artist_demo/char-ref/", meta.boardPath)
+        assertEquals(listOf(longBookmark), meta.initialBookmarks)
+
+        val blankTextCard = TextCardItem(id = "shape_only", text = "")
+        assertEquals("", blankTextCard.text)
+    }
+
+    @Test
+    fun floatingBoardGeometry_clampsDragResizeAndRotation() {
+        val density = 3f
+        assertEquals(1.0f, com.example.overlay.FloatingBoardGeometry.DEFAULT_OPACITY, 0.0001f)
+        val portrait = com.example.overlay.FloatingBoardGeometry.defaultWindowRect(1080, 2400, density)
+        assertTrue(portrait.width in (180 * 3)..1060)
+        assertTrue(portrait.height in (160 * 3)..2200)
+        assertTrue(portrait.x >= 0 && portrait.x + portrait.width <= 1080)
+        assertTrue(portrait.y >= 0 && portrait.y + portrait.height <= 2400)
+
+        val landscape = com.example.overlay.FloatingBoardGeometry.defaultWindowRect(2400, 1080, density)
+        assertTrue(landscape.width <= (440 * 3))
+        assertTrue(landscape.x + landscape.width <= 2400)
+
+        // Shrinking below minimum clamps cleanly
+        val shrunk = com.example.overlay.FloatingBoardGeometry.resizeFromBottomEnd(
+            startRect = portrait,
+            deltaRawX = -2000f,
+            deltaRawY = -2000f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density
+        )
+        assertEquals(540, shrunk.width)
+        assertEquals(480, shrunk.height)
+
+        // Bottom-start resize keeps right edge anchored while expanding left
+        val rightEdge = portrait.x + portrait.width
+        val widenedLeft = com.example.overlay.FloatingBoardGeometry.resizeFromBottomStart(
+            startRect = portrait,
+            deltaRawX = -60f,
+            deltaRawY = 80f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density
+        )
+        assertEquals(rightEdge, widenedLeft.x + widenedLeft.width)
+        assertEquals(portrait.width + 60, widenedLeft.width)
+        assertEquals(portrait.height + 80, widenedLeft.height)
+
+        // Dragging way off-screen clamps strictly inside all 4 screen borders
+        val clamped = com.example.overlay.FloatingBoardGeometry.clampWindowRect(
+            rect = portrait.copy(x = -5000, y = -300),
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density
+        )
+        assertEquals(0, clamped.x)
+        assertEquals(0, clamped.y)
+        val clampedFar = com.example.overlay.FloatingBoardGeometry.clampWindowRect(
+            rect = portrait.copy(x = 5000, y = 5000),
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density
+        )
+        assertEquals(1080, clampedFar.x + clampedFar.width)
+        assertEquals(2400, clampedFar.y + clampedFar.height)
+
+        // Unlock pill stays strictly inside screen bounds
+        val pillPos = com.example.overlay.FloatingBoardGeometry.defaultUnlockPillPosition(
+            boardRect = portrait.copy(x = 980, y = 2350),
+            pillSizePx = 132,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density
+        )
+        assertTrue(pillPos.first in 0..(1080 - 132))
+        assertTrue(pillPos.second in 0..(2400 - 132))
+
+        // Edge bleed allows the transparent shadow padding to extend outside screen bounds
+        val bleed = 24
+        val bleedClamped = com.example.overlay.FloatingBoardGeometry.clampWindowRect(
+            rect = portrait.copy(x = -50, y = -80),
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density,
+            edgeBleedPx = bleed
+        )
+        assertEquals(-bleed, bleedClamped.y)
+
+        val bleedResized = com.example.overlay.FloatingBoardGeometry.resizeFromBottomEnd(
+            startRect = portrait.copy(x = 0, y = 0),
+            deltaRawX = 3000f,
+            deltaRawY = 3000f,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density,
+            edgeBleedPx = bleed
+        )
+        assertTrue(bleedResized.width <= 1080 + bleed * 2)
+        assertTrue(bleedResized.height <= 2400 + bleed * 2)
+
+        val bleedPoint = com.example.overlay.FloatingBoardGeometry.clampPointForBox(
+            x = -100,
+            y = 5000,
+            boxWidthPx = 180,
+            boxHeightPx = 180,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            edgeBleedPx = bleed
+        )
+        assertEquals(-bleed, bleedPoint.first)
+        assertEquals(2400 - 180 + bleed, bleedPoint.second)
+    }
+
+    @Test
+    fun imageFormatUtils_detectsFormatsAndAnimationHeaders() {
+        val gif87 = "GIF87a\u0001\u0000".toByteArray(Charsets.US_ASCII)
+        val gif89 = "GIF89a\u0001\u0000".toByteArray(Charsets.US_ASCII)
+        val png = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
+        val jpg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+        val staticWebp = "RIFF\u0000\u0000\u0000\u0000WEBPVP8X\u000A\u0000\u0000\u0000\u0000".toByteArray(Charsets.US_ASCII)
+        val animWebp = "RIFF\u0000\u0000\u0000\u0000WEBPVP8X\u000A\u0000\u0000\u0000\u0002".toByteArray(Charsets.US_ASCII)
+
+        assertEquals("gif", com.example.data.ImageFormatUtils.detectExtensionFromBytes(gif87))
+        assertEquals("gif", com.example.data.ImageFormatUtils.detectExtensionFromBytes(gif89))
+        assertEquals("png", com.example.data.ImageFormatUtils.detectExtensionFromBytes(png))
+        assertEquals("jpg", com.example.data.ImageFormatUtils.detectExtensionFromBytes(jpg))
+        assertEquals("webp", com.example.data.ImageFormatUtils.detectExtensionFromBytes(staticWebp))
+        assertEquals("webp", com.example.data.ImageFormatUtils.detectExtensionFromBytes(animWebp))
+
+        assertTrue(com.example.data.ImageFormatUtils.isAnimatedBytes(gif87))
+        assertTrue(com.example.data.ImageFormatUtils.isAnimatedBytes(gif89))
+        assertFalse(com.example.data.ImageFormatUtils.isAnimatedBytes(png))
+        assertFalse(com.example.data.ImageFormatUtils.isAnimatedBytes(jpg))
+        assertFalse(com.example.data.ImageFormatUtils.isAnimatedBytes(staticWebp))
+        assertTrue(com.example.data.ImageFormatUtils.isAnimatedBytes(animWebp))
+    }
+
+    @Test
+    fun youTubeUrlParser_parsesValidFormatsAndRejectsUnsafeInputs() {
+        val id = "dQw4w9WgXcQ"
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://www.youtube.com/watch?v=$id"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://m.youtube.com/watch?t=12&v=$id&list=PL123"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://youtu.be/$id?si=abc"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://www.youtube.com/shorts/$id"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://www.youtube-nocookie.com/embed/$id"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId("https://www.youtube.com/live/$id"))
+        assertEquals(id, com.example.model.YouTubeUrlParser.extractVideoId(id))
+
+        assertNull(com.example.model.YouTubeUrlParser.extractVideoId("https://evil.com/watch?v=$id"))
+        assertNull(com.example.model.YouTubeUrlParser.extractVideoId("javascript:alert(1)"))
+        assertNull(com.example.model.YouTubeUrlParser.extractVideoId("https://youtu.be/short"))
+        assertNull(com.example.model.YouTubeUrlParser.extractVideoId("https://youtu.be/waytoolongvideoid123"))
+        assertNull(com.example.model.YouTubeUrlParser.extractVideoId(""))
+    }
+
+    @Test
+    fun colorSphere3dEngine_shadesBrighterUpperRightAndBuildsHexRamp() {
+        val shadow = 0xFF4A0A35.toInt()
+        val base = 0xFFB50B25.toInt()
+        val light = 0xFFFF5238.toInt()
+        val lit = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(0.42f, -0.42f, shadow, base, light, 0.5f)
+        val dark = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(-0.48f, 0.48f, shadow, base, light, 0.5f)
+        fun luma(argb: Int): Double =
+            0.299 * ((argb shr 16) and 0xFF) + 0.587 * ((argb shr 8) and 0xFF) + 0.114 * (argb and 0xFF)
+        assertTrue("Expected upper-right ($lit) brighter than lower-left ($dark)", luma(lit) > luma(dark) + 35.0)
+
+        val ramp = com.example.ui.components.ColorSphere3DEngine.buildSphereRampHexes(shadow, base, light, 0.46f, base)
+        assertTrue(ramp.size >= 5)
+        assertEquals(ramp.size, ramp.distinct().size)
+        ramp.forEach { hex ->
+            assertTrue("Expected #RRGGBB, got $hex", hex.matches(Regex("^#[0-9A-F]{6}$")))
+        }
+
+        // Verify all newly added strings are non-blank across all 9 languages
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(s.boardFloatingHideUiDesc.isNotBlank())
+            assertTrue(s.boardFloatingShowUiDesc.isNotBlank())
+            assertTrue(s.colorWheelTab.isNotBlank())
+            assertTrue(s.colorSphere3dTab.isNotBlank())
+            assertTrue(s.colorSphereShadowLabel.isNotBlank())
+            assertTrue(s.colorSphereBaseLabel.isNotBlank())
+            assertTrue(s.colorSphereLightLabel.isNotBlank())
+            assertTrue(s.youtubeAddDialogTitle.isNotBlank())
+            assertTrue(s.youtubeUrlHint.isNotBlank())
+            assertTrue(s.youtubeTitleOptionalHint.isNotBlank())
+            assertTrue(s.youtubeInvalidUrlMsg.isNotBlank())
+            assertTrue(s.youtubeCardAddedMsg.isNotBlank())
+            assertTrue(s.youtubePlayDesc.isNotBlank())
+            assertTrue(s.youtubeOpenExternalDesc.isNotBlank())
+            assertTrue(s.colorSphereBounceLabel.isNotBlank())
+            assertTrue(s.colorSphereHueShiftLabel.isNotBlank())
+            assertTrue(s.gifPrevFrameDesc.isNotBlank())
+            assertTrue(s.gifNextFrameDesc.isNotBlank())
+            assertTrue(s.dropImagesHereHint.isNotBlank())
+            assertTrue(s.updateSectionTitle.isNotBlank())
+            assertTrue(s.updateCurrentVersionLabel.isNotBlank())
+            assertTrue(s.updateCheckBtn.isNotBlank())
+            assertTrue(s.updateCheckingLabel.isNotBlank())
+            assertTrue(s.updateAvailableTitle.isNotBlank())
+            assertTrue(s.updateUpToDateMsg.isNotBlank())
+            assertTrue(s.updateNoReleasesMsg.isNotBlank())
+            assertTrue(s.updateErrorMsg.isNotBlank())
+            assertTrue(s.updateDownloadBtn.isNotBlank())
+            assertTrue(s.updateOpenRepoBtn.isNotBlank())
+            assertTrue(s.youtubeVideoBadge.isNotBlank())
+        }
+    }
+
+    @Test
+    fun gitHubReleaseValidator_comparesVersionsAndPinsOfficialRepo() {
+        assertEquals("1.2", com.example.data.GitHubReleaseValidator.normalizeVersion("v1.2"))
+        assertEquals("1.10.3", com.example.data.GitHubReleaseValidator.normalizeVersion("V1.10.3-beta"))
+        assertTrue(com.example.data.GitHubReleaseValidator.compareVersions("1.1", "1.2") < 0)
+        assertTrue(com.example.data.GitHubReleaseValidator.compareVersions("1.2", "1.10") < 0)
+        assertTrue(com.example.data.GitHubReleaseValidator.compareVersions("1.2-beta", "1.2") < 0)
+        assertEquals(0, com.example.data.GitHubReleaseValidator.compareVersions("v1.2", "1.2"))
+        assertTrue(com.example.data.GitHubReleaseValidator.isUpdateNewer("1.2", "v1.3"))
+        assertFalse(com.example.data.GitHubReleaseValidator.isUpdateNewer("1.2", "v1.2"))
+        assertFalse(com.example.data.GitHubReleaseValidator.isUpdateNewer("1.2", "v1.1"))
+
+        val officialTag = "https://github.com/Skayfur/Wiggle-/releases/tag/v1.3"
+        assertEquals(officialTag, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl(officialTag))
+        assertEquals(
+            com.example.data.GitHubReleaseValidator.REPO_URL,
+            com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("https://github.com/Skayfur/Wiggle-")
+        )
+        val fallback = com.example.data.GitHubReleaseValidator.RELEASES_PAGE_URL
+        assertEquals(fallback, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("http://github.com/Skayfur/Wiggle-/releases"))
+        assertEquals(fallback, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("https://evil.com/Skayfur/Wiggle-"))
+        assertEquals(fallback, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("https://github.com/OtherUser/Wiggle-"))
+        assertEquals(fallback, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("https://github.com/Skayfur/Wiggle-/../evil"))
+        assertEquals(fallback, com.example.data.GitHubReleaseValidator.sanitizeOfficialReleaseUrl("javascript:alert(1)"))
+    }
+
+    @Test
+    fun colorSphere3dEngine_supportsHueShiftBounceLightAndPalette30() {
+        val shadow = 0xFF4E0538.toInt()
+        val base = 0xFFAF0624.toInt()
+        val light = 0xFFF44D31.toInt()
+        val warmBounce = 0xFF20E0FF.toInt()
+        val darkBounce = 0xFF100508.toInt()
+
+        // Hue shift changes color and 360 wraps back identically
+        val shifted = com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(base, 120f)
+        assertTrue("Expected hue shift to modify base color", shifted != base)
+        assertEquals(base, com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(base, 360f))
+
+        // Bounce light influences the lower-left opposite rim
+        val rimCyan = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(-0.70f, 0.62f, shadow, base, light, 0.50f, warmBounce)
+        val rimDark = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(-0.70f, 0.62f, shadow, base, light, 0.50f, darkBounce)
+        val blueCyan = rimCyan and 0xFF
+        val blueDark = rimDark and 0xFF
+        assertTrue("Expected cyan bounce rim ($blueCyan) bluer than dark bounce ($blueDark)", blueCyan > blueDark + 35)
+
+        // Organized 12-swatch grid (2x6) matches expected size, exact anchors, hex format & value order
+        val grid = com.example.ui.components.ColorSphere3DEngine.buildSpherePalette(shadow, base, light, warmBounce, 0.50f)
+        assertEquals(12, grid.size)
+        grid.forEach { hex ->
+            assertTrue("Expected #RRGGBB, got $hex", hex.matches(Regex("^#[0-9A-F]{6}$")))
+        }
+        assertEquals("#F44D31", grid[1])
+        assertEquals("#AF0624", grid[3])
+        assertEquals("#4E0538", grid[5])
+        assertEquals("#20E0FF", grid[11])
+        fun luma(hex: String): Float {
+            val rgb = hex.removePrefix("#").toInt(16)
+            return 0.2126f * ((rgb shr 16) and 0xFF) + 0.7152f * ((rgb shr 8) and 0xFF) + 0.0722f * (rgb and 0xFF)
+        }
+        for (i in 0 until 5) {
+            assertTrue(
+                "Expected Row 1 value ramp strictly decreasing: ${grid[i]} (${luma(grid[i])}) > ${grid[i + 1]} (${luma(grid[i + 1])})",
+                luma(grid[i]) > luma(grid[i + 1])
+            )
+        }
+    }
+
+    @Test
+    fun colorSphere3dEngine_lightBalanceSweepNeverThrowsNaN() {
+        val shadow = 0xFF4E0538.toInt()
+        val base = 0xFFAF0624.toInt()
+        val light = 0xFFF44D31.toInt()
+        val bounce = 0xFF7D2C5C.toInt()
+        for (step in 0..100) {
+            val balance = step / 100f
+            for (yi in -20..20) {
+                val ny = yi / 20f
+                for (xi in -20..20) {
+                    val nx = xi / 20f
+                    val px = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(
+                        nx = nx,
+                        ny = ny,
+                        shadowArgb = shadow,
+                        baseArgb = base,
+                        lightArgb = light,
+                        lightBalance = balance,
+                        bounceArgb = bounce
+                    )
+                    assertEquals(0xFF, (px ushr 24) and 0xFF)
+                }
+            }
+        }
+        // Extreme non-finite inputs must also never throw
+        com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(
+            Float.NaN, Float.POSITIVE_INFINITY, shadow, base, light, Float.NaN, bounce
+        )
+        assertEquals(base, com.example.ui.components.ColorSphere3DEngine.shiftHueArgb(base, Float.NaN))
+    }
+
+    @Test
+    fun colorSphere3dEngine_encodeDecodeSpherePaletteModeAndLegacyFallback() {
+        val encoded = com.example.ui.components.ColorSphere3DEngine.encodeSpherePaletteMode(
+            shadowHex = "#112233",
+            baseHex = "#445566",
+            lightHex = "#AABBCC",
+            bounceHex = "#33CCFF",
+            lightBalance = 0.72f
+        )
+        val decoded = com.example.ui.components.ColorSphere3DEngine.decodeSpherePaletteMode(encoded)
+        org.junit.Assert.assertNotNull(decoded)
+        assertEquals("#112233", decoded!!.shadowHex)
+        assertEquals("#445566", decoded.baseHex)
+        assertEquals("#AABBCC", decoded.lightHex)
+        assertEquals("#33CCFF", decoded.bounceHex)
+        assertEquals(0.72f, decoded.lightBalance, 0.01f)
+
+        val legacyEs = com.example.ui.components.ColorSphere3DEngine.decodeSpherePaletteMode(
+            harmonyMode = "Bola 3D",
+            fallbackHexColors = com.example.ui.components.ColorSphere3DEngine.buildSpherePalette(
+                0xFF4E0538.toInt(), 0xFFAF0624.toInt(), 0xFFF44D31.toInt(), 0xFF7D2C5C.toInt(), 0.5f
+            )
+        )
+        org.junit.Assert.assertNotNull(legacyEs)
+        assertEquals("#F44D31", legacyEs!!.lightHex)
+        assertEquals("#AF0624", legacyEs.baseHex)
+        assertEquals("#4E0538", legacyEs.shadowHex)
+        assertEquals("#7D2C5C", legacyEs.bounceHex)
+
+        assertNull(com.example.ui.components.ColorSphere3DEngine.decodeSpherePaletteMode("ANALOGOUS"))
+    }
+
+    @Test
+    fun gifFrameMath_and_externalDropValidator_behaveCorrectly() {
+        assertEquals(1, com.example.ui.components.GifFrameMath.stepFrameIndex(0, 1, 5))
+        assertEquals(0, com.example.ui.components.GifFrameMath.stepFrameIndex(4, 1, 5))
+        assertEquals(4, com.example.ui.components.GifFrameMath.stepFrameIndex(0, -1, 5))
+        assertEquals(0, com.example.ui.components.GifFrameMath.clampFrameIndex(-3, 5))
+        assertEquals(4, com.example.ui.components.GifFrameMath.clampFrameIndex(99, 5))
+
+        // Minimal synthetic GIF89a with 2 frames (delays 60ms and 120ms)
+        val gifBytes = byteArrayOf(
+            // Header "GIF89a"
+            'G'.code.toByte(), 'I'.code.toByte(), 'F'.code.toByte(), '8'.code.toByte(), '9'.code.toByte(), 'a'.code.toByte(),
+            // LSD (1x1, no GCT)
+            1, 0, 1, 0, 0, 0, 0,
+            // GCE #1 (delay = 6 cs = 60ms)
+            0x21, 0xF9.toByte(), 4, 0, 6, 0, 0, 0,
+            // Image Descriptor #1 + empty LZW block
+            0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0,
+            // GCE #2 (delay = 12 cs = 120ms)
+            0x21, 0xF9.toByte(), 4, 0, 12, 0, 0, 0,
+            // Image Descriptor #2 + empty LZW block
+            0x2C, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0,
+            // Trailer
+            0x3B
+        )
+        assertEquals(listOf(60, 120), com.example.ui.components.GifFrameMath.extractGifFrameDelaysMs(gifBytes))
+
+        assertTrue(com.example.ui.components.ExternalDropValidator.isPotentiallyImageMime("image/gif"))
+        assertTrue(com.example.ui.components.ExternalDropValidator.isPotentiallyImageMime("image/webp"))
+        assertTrue(com.example.ui.components.ExternalDropValidator.isPotentiallyImageMime("text/uri-list"))
+        assertFalse(com.example.ui.components.ExternalDropValidator.isPotentiallyImageMime("text/plain"))
+        assertTrue(com.example.ui.components.ExternalDropValidator.isAllowedDropUriScheme("content"))
+        assertFalse(com.example.ui.components.ExternalDropValidator.isAllowedDropUriScheme("file"))
+        assertFalse(com.example.ui.components.ExternalDropValidator.isAllowedDropUriScheme("http"))
+    }
+
+    @Test
+    fun pinterestExtractor_prioritizesOriginalGifOverJpgThumbnail() {
+        val hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4"
+        val html = """
+            "url":"https://i.pinimg.com/736x/a1/b2/c3/$hash.jpg"
+            "url":"https://i.pinimg.com/originals/a1/b2/c3/$hash.gif"
+        """.trimIndent()
+        val urls = com.example.data.PinterestUrlValidator.extractPinterestImageUrls(html)
+        assertEquals(1, urls.size)
+        assertTrue("Expected GIF URL to win over JPG, got ${urls.first()}", urls.first().endsWith(".gif"))
+    }
+
+    @Test
+    fun refAddTextChooserStrings_arePopulatedInAllLanguages() {
+        com.example.data.AppLanguage.entries.forEach { lang ->
+            val s = com.example.data.stringsForLanguage(lang)
+            assertTrue(lang.name, s.refAddTextChooserTitle.isNotBlank())
+            assertTrue(lang.name, s.refAddTextCreateNew.isNotBlank())
+            assertTrue(lang.name, s.refAddTextCreateNewSub.isNotBlank())
+            assertTrue(lang.name, s.refAddTextPickExisting.isNotBlank())
+            assertTrue(lang.name, s.refAddTextPickExistingSub.isNotBlank())
+            assertTrue(lang.name, s.refAddTextExistingEmpty.isNotBlank())
+        }
+    }
+
+    @Test
+    fun floatingBoardHitTest_selectsTopmostImageRotatedAndZoomedOut() {
+        val group = com.example.model.BoardGroupFrame(
+            id = "g1",
+            title = "Group",
+            x = 0f,
+            y = 0f,
+            widthDp = 600f,
+            heightDp = 600f,
+            zIndex = 0
+        )
+        val backImg = com.example.model.BoardImageItem(
+            id = "img_back",
+            filePath = "/tmp/a.png",
+            x = 50f,
+            y = 50f,
+            widthDp = 200f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val frontImg = com.example.model.BoardImageItem(
+            id = "img_front",
+            filePath = "/tmp/b.png",
+            x = 120f,
+            y = 120f,
+            widthDp = 150f,
+            aspectRatio = 1f,
+            zIndex = 2
+        )
+        // Rotated 90 deg: aspect 2:1 -> swapped 0.5:1 -> heightDp = 100 / 0.5 = 200dp
+        val rotatedImg = com.example.model.BoardImageItem(
+            id = "img_rot",
+            filePath = "/tmp/c.gif",
+            x = 400f,
+            y = 50f,
+            widthDp = 100f,
+            aspectRatio = 2f,
+            rotationDeg = 90f,
+            zIndex = 3
+        )
+        val items = listOf(backImg, frontImg, rotatedImg)
+        val groups = listOf(group)
+        val zoom = 0.12f
+        val density = 3f
+        val panX = 24f
+        val panY = 18f
+        fun toPxX(dp: Float) = dp * zoom * density + panX
+        fun toPxY(dp: Float) = dp * zoom * density + panY
+
+        // Overlapping area selects front image, NOT group or back image
+        assertEquals(
+            com.example.overlay.FloatingBoardSelection.Image("img_front"),
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                toPxX(150f), toPxY(150f), panX, panY, zoom, density, items, emptyList(), groups
+            )
+        )
+        // Non-overlapping corner of back image selects back image inside group
+        assertEquals(
+            com.example.overlay.FloatingBoardSelection.Image("img_back"),
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                toPxX(60f), toPxY(60f), panX, panY, zoom, density, items, emptyList(), groups
+            )
+        )
+        // Lower half of center-rotated 90-deg image (box 100x50 at (400,50) rotated around (450,75) spans y=25..125, beyond unrotated y=100dp)
+        assertEquals(
+            com.example.overlay.FloatingBoardSelection.Image("img_rot"),
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                toPxX(450f), toPxY(115f), panX, panY, zoom, density, items, emptyList(), groups
+            )
+        )
+        // Empty spot inside group selects group
+        assertEquals(
+            com.example.overlay.FloatingBoardSelection.Group("g1"),
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                toPxX(550f), toPxY(550f), panX, panY, zoom, density, items, emptyList(), groups
+            )
+        )
+        // Outside everything returns null
+        assertNull(
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                toPxX(-300f), toPxY(-300f), panX, panY, zoom, density, items, emptyList(), groups
+            )
+        )
+    }
+
+    @Test
+    fun colorSphere3DEngine_rendersCrispHighResSphereWithTransparentCorners() {
+        val sizePx = 520
+        val pixels = com.example.ui.components.ColorSphere3DEngine.renderSpherePixels(
+            sizePx = sizePx,
+            shadowArgb = 0xFF28123D.toInt(),
+            baseArgb = 0xFFD62839.toInt(),
+            lightArgb = 0xFFFF9F68.toInt(),
+            bounceArgb = 0xFF3FA7D6.toInt(),
+            lightBalance = 0.5f
+        )
+        assertEquals(sizePx * sizePx, pixels.size)
+        // Top-left corner outside sphere circle should be transparent
+        val cornerAlpha = (pixels[0] ushr 24) and 0xFF
+        assertEquals(0, cornerAlpha)
+        // Center pixel inside sphere should be opaque and colored
+        val centerIdx = (sizePx / 2) * sizePx + (sizePx / 2)
+        val centerAlpha = (pixels[centerIdx] ushr 24) and 0xFF
+        assertEquals(255, centerAlpha)
+        assertTrue((pixels[centerIdx] and 0x00FFFFFF) != 0)
+    }
+
+    @Test
+    fun colorSphere3DEngine_cachedRenderMatchesSampleAndReusesGeometry() {
+        val sizePx = 129
+        val shadow = 0xFF4E0538.toInt()
+        val base = 0xFFAF0624.toInt()
+        val light = 0xFFF44D31.toInt()
+        val bounce = 0xFF7D2C5C.toInt()
+        val balance = 0.62f
+
+        val firstPass = com.example.ui.components.ColorSphere3DEngine.renderSpherePixels(
+            sizePx = sizePx,
+            shadowArgb = shadow,
+            baseArgb = base,
+            lightArgb = light,
+            bounceArgb = bounce,
+            lightBalance = balance
+        )
+        assertTrue(com.example.ui.components.ColorSphere3DEngine.hasCachedGeometry(sizePx, balance))
+
+        val secondPass = com.example.ui.components.ColorSphere3DEngine.renderSpherePixels(
+            sizePx = sizePx,
+            shadowArgb = shadow,
+            baseArgb = base,
+            lightArgb = light,
+            bounceArgb = bounce,
+            lightBalance = balance
+        )
+        assertTrue(firstPass.contentEquals(secondPass))
+
+        // Compare center and light/shadow quadrant samples against exact per-pixel sampleSphereArgb
+        val half = (sizePx - 1) * 0.5f
+        val invR = 1f / (half - 1.5f)
+        listOf(64 to 64, 88 to 36, 40 to 92).forEach { (x, y) ->
+            val rendered = firstPass[y * sizePx + x]
+            val sampled = com.example.ui.components.ColorSphere3DEngine.sampleSphereArgb(
+                nx = (x - half) * invR,
+                ny = (y - half) * invR,
+                shadowArgb = shadow,
+                baseArgb = base,
+                lightArgb = light,
+                bounceArgb = bounce,
+                lightBalance = balance
+            )
+            for (shift in listOf(16, 8, 0)) {
+                val c1 = (rendered ushr shift) and 0xFF
+                val c2 = (sampled ushr shift) and 0xFF
+                assertTrue("Channel mismatch at ($x,$y): $c1 vs $c2", kotlin.math.abs(c1 - c2) <= 2)
+            }
+        }
+    }
+
+    @Test
+    fun confirmDeleteStrings_presentAcrossAllNineLanguages() {
+        com.example.data.AppLanguage.entries.forEach { lang ->
+            val strings = com.example.data.stringsForLanguage(lang)
+            assertTrue("Missing confirmDeleteTitle for $lang", strings.confirmDeleteTitle.isNotBlank())
+            assertTrue("Missing confirmDeleteGenericMsg for $lang", strings.confirmDeleteGenericMsg.isNotBlank())
+            assertTrue("Missing confirmClearPageMsg for $lang", strings.confirmClearPageMsg.isNotBlank())
+            assertTrue("Missing confirmResetWarningMsg for $lang", strings.confirmResetWarningMsg.isNotBlank())
+        }
+    }
+
+    @Test
+    fun v13Strings_presentAcrossAllNineLanguages() {
+        com.example.data.AppLanguage.entries.forEach { lang ->
+            val strings = com.example.data.stringsForLanguage(lang)
+            assertTrue("Missing organizerViewExplorer for $lang", strings.organizerViewExplorer.isNotBlank())
+            assertTrue("Missing organizerTrash for $lang", strings.organizerTrash.isNotBlank())
+            assertTrue("Missing organizerTagHierarchies for $lang", strings.organizerTagHierarchies.isNotBlank())
+            assertTrue("Missing organizerCharactersSection for $lang", strings.organizerCharactersSection.isNotBlank())
+            assertTrue("Missing charactersDescModeBtn for $lang", strings.charactersDescModeBtn.isNotBlank())
+            assertTrue("Missing charactersRefLibModeBtn for $lang", strings.charactersRefLibModeBtn.isNotBlank())
+            assertTrue("Missing importFbxBtn for $lang", strings.importFbxBtn.isNotBlank())
+            assertTrue("Missing boardWarmupLoadingLabel for $lang", strings.boardWarmupLoadingLabel.isNotBlank())
+            assertTrue("Missing boardAddYouTubeBtn for $lang", strings.boardAddYouTubeBtn.isNotBlank())
+            assertTrue("Missing storageSectionTitle for $lang", strings.storageSectionTitle.isNotBlank())
+            assertTrue("Missing backupExportBtn for $lang", strings.backupExportBtn.isNotBlank())
+            assertTrue("Missing backupRestoreBtn for $lang", strings.backupRestoreBtn.isNotBlank())
+            assertTrue("Missing developerSectionTitle for $lang", strings.developerSectionTitle.isNotBlank())
+            assertTrue("Missing enableFbx3dTitle for $lang", strings.enableFbx3dTitle.isNotBlank())
+            assertTrue("Missing enableFbx3dSubtitle for $lang", strings.enableFbx3dSubtitle.isNotBlank())
+        }
+    }
+
+    @Test
+    fun fbxModelParser_parsesAsciiQuadAndTriangulatesIntoCenteredUnitBounds() {
+        val asciiFbx = """
+            ; FBX 7.4.0 project file
+            FBXHeaderExtension:  {
+                FBXHeaderVersion: 1003
+                FBXVersion: 7400
+            }
+            Objects:  {
+                Geometry: 1001, "Geometry::QuadPlane", "Mesh" {
+                    Vertices: *12 {
+                        a: 10.0, 20.0, 0.0, 30.0, 20.0, 0.0, 30.0, 40.0, 0.0, 10.0, 40.0, 0.0
+                    }
+                    PolygonVertexIndex: *4 {
+                        a: 0, 1, 2, -4
+                    }
+                }
+            }
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val result = com.example.model.FbxModelParser.parseBytes(asciiFbx)
+        assertTrue("Expected Success, got $result", result is com.example.model.FbxParseResult.Success)
+        val mesh = (result as com.example.model.FbxParseResult.Success).mesh
+        assertEquals(4, mesh.vertexCount)
+        assertEquals(2, mesh.triangleCount) // 1 quad -> 2 triangles
+        assertEquals(7400, mesh.fbxVersion)
+        assertEquals(1, mesh.geometryCount)
+        assertTrue(mesh.formatLabel.contains("ASCII"))
+        // Normalized bounds must fit cleanly inside [-1f, 1f]
+        for (coord in mesh.vertices) {
+            assertTrue("Coordinate $coord out of normalized bounds", coord in -1.0f..1.0f)
+        }
+    }
+
+    @Test
+    fun fbxModelParser_parsesBinary7400WithZlibAndRejectsCorruptInput() {
+        fun buildNode(
+            name: String,
+            propsBytes: ByteArray = ByteArray(0),
+            childrenBytes: ByteArray = ByteArray(0),
+            baseOffset: Int
+        ): ByteArray {
+            val nameBytes = name.toByteArray(Charsets.UTF_8)
+            val sentinel = if (childrenBytes.isNotEmpty()) ByteArray(13) else ByteArray(0)
+            val endOffset = baseOffset + 13 + nameBytes.size + propsBytes.size + childrenBytes.size + sentinel.size
+            val out = java.io.ByteArrayOutputStream()
+            val hdr = java.nio.ByteBuffer.allocate(13).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            hdr.putInt(endOffset)
+            hdr.putInt(if (propsBytes.isNotEmpty()) 1 else 0)
+            hdr.putInt(propsBytes.size)
+            hdr.put(nameBytes.size.toByte())
+            out.write(hdr.array())
+            out.write(nameBytes)
+            out.write(propsBytes)
+            out.write(childrenBytes)
+            out.write(sentinel)
+            return out.toByteArray()
+        }
+
+        fun doubleArrayProp(values: DoubleArray, compress: Boolean): ByteArray {
+            val rawBb = java.nio.ByteBuffer.allocate(values.size * 8).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            values.forEach { rawBb.putDouble(it) }
+            val raw = rawBb.array()
+            val payload: ByteArray
+            val encoding: Int
+            if (compress) {
+                val deflater = java.util.zip.Deflater()
+                deflater.setInput(raw)
+                deflater.finish()
+                val bos = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(256)
+                while (!deflater.finished()) {
+                    bos.write(buf, 0, deflater.deflate(buf))
+                }
+                deflater.end()
+                payload = bos.toByteArray()
+                encoding = 1
+            } else {
+                payload = raw
+                encoding = 0
+            }
+            val bb = java.nio.ByteBuffer.allocate(13 + payload.size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put('d'.code.toByte())
+            bb.putInt(values.size)
+            bb.putInt(encoding)
+            bb.putInt(payload.size)
+            bb.put(payload)
+            return bb.array()
+        }
+
+        fun intArrayProp(values: IntArray): ByteArray {
+            val bb = java.nio.ByteBuffer.allocate(13 + values.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            bb.put('i'.code.toByte())
+            bb.putInt(values.size)
+            bb.putInt(0)
+            bb.putInt(values.size * 4)
+            values.forEach { bb.putInt(it) }
+            return bb.array()
+        }
+
+        val headerSize = 27
+        val objectsHeaderLen = 13 + "Objects".length
+        val geomHeaderLen = 13 + "Geometry".length
+        val vertStart = headerSize + objectsHeaderLen + geomHeaderLen
+        val vertNode = buildNode(
+            name = "Vertices",
+            propsBytes = doubleArrayProp(doubleArrayOf(0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 2.0, 0.0), compress = true),
+            baseOffset = vertStart
+        )
+        val polyStart = vertStart + vertNode.size
+        val polyNode = buildNode(
+            name = "PolygonVertexIndex",
+            propsBytes = intArrayProp(intArrayOf(0, 1, -3)),
+            baseOffset = polyStart
+        )
+        val geomNode = buildNode(
+            name = "Geometry",
+            childrenBytes = vertNode + polyNode,
+            baseOffset = headerSize + objectsHeaderLen
+        )
+        val objectsNode = buildNode(
+            name = "Objects",
+            childrenBytes = geomNode,
+            baseOffset = headerSize
+        )
+
+        val fileBos = java.io.ByteArrayOutputStream()
+        fileBos.write("Kaydara FBX Binary  \u0000".toByteArray(Charsets.US_ASCII))
+        fileBos.write(byteArrayOf(0x1A, 0x00))
+        val verBb = java.nio.ByteBuffer.allocate(4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(7400)
+        fileBos.write(verBb.array())
+        fileBos.write(objectsNode)
+        fileBos.write(ByteArray(13)) // root sentinel
+
+        val parsed = com.example.model.FbxModelParser.parseBytes(fileBos.toByteArray())
+        assertTrue("Expected binary parse Success, got $parsed", parsed is com.example.model.FbxParseResult.Success)
+        val mesh = (parsed as com.example.model.FbxParseResult.Success).mesh
+        assertEquals(3, mesh.vertexCount)
+        assertEquals(1, mesh.triangleCount)
+        assertTrue(mesh.formatLabel.contains("Binary"))
+
+        val invalid = com.example.model.FbxModelParser.parseBytes("not an fbx".toByteArray())
+        assertTrue(invalid is com.example.model.FbxParseResult.Failure)
+    }
+
+    @Test
+    fun appBackupManager_tokenizesAndDetokenizesRawAndJsonEscapedPaths() {
+        val oldRoot = "/data/user/0/com.randy.wiggle/files"
+        val oldJsonRoot = oldRoot.replace("/", "\\/")
+        val newRoot = "/data/user/10/com.randy.wiggle/files"
+        val newJsonRoot = newRoot.replace("/", "\\/")
+
+        val sampleJson = """{"filePath":"$oldJsonRoot\/board\/img_1.png","raw":"$oldRoot/cards/ref.fbx"}"""
+        val tokenized = com.example.data.AppBackupManager.tokenizeJsonText(sampleJson, oldRoot, oldJsonRoot)
+        assertFalse(tokenized.contains(oldRoot))
+        assertFalse(tokenized.contains(oldJsonRoot))
+
+        val restored = com.example.data.AppBackupManager.detokenizeJsonText(
+            text = tokenized,
+            targetRawRoot = newRoot,
+            targetJsonRoot = newJsonRoot,
+            oldRawRoot = oldRoot,
+            oldJsonRoot = oldJsonRoot
+        )
+        assertTrue(restored.contains("$newJsonRoot\\/board\\/img_1.png"))
+        assertTrue(restored.contains("$newRoot/cards/ref.fbx"))
+    }
+
+    @Test
+    fun organizerHierarchies_preventFolderAndTagCycles() {
+        val folders = listOf(
+            com.example.model.OrganizerFolder("f1", "Anatomia", parentFolderId = null),
+            com.example.model.OrganizerFolder("f2", "Manos", parentFolderId = "f1"),
+            com.example.model.OrganizerFolder("f3", "Dedos", parentFolderId = "f2")
+        )
+        assertTrue(com.example.model.wouldFolderCreateCycle(folders, "f1", "f1"))
+        assertTrue(com.example.model.wouldFolderCreateCycle(folders, "f1", "f3"))
+        assertFalse(com.example.model.wouldFolderCreateCycle(folders, "f3", "f1"))
+        assertFalse(com.example.model.wouldFolderCreateCycle(folders, "f2", null))
+
+        val tags = listOf(
+            com.example.model.OrganizerTag(id = "t1", name = "Cuerpo", colorHex = "#E85D4A", parentTagName = null),
+            com.example.model.OrganizerTag(id = "t2", name = "Torso", colorHex = "#2EC4B6", parentTagName = "Cuerpo"),
+            com.example.model.OrganizerTag(id = "t3", name = "Hombros", colorHex = "#38A3D1", parentTagName = "Torso")
+        )
+        assertTrue(com.example.model.wouldTagCreateCycle(tags, "Cuerpo", "cuerpo"))
+        assertTrue(com.example.model.wouldTagCreateCycle(tags, "Cuerpo", "Hombros"))
+        assertFalse(com.example.model.wouldTagCreateCycle(tags, "Hombros", "Cuerpo"))
+        assertFalse(com.example.model.wouldTagCreateCycle(tags, "Torso", null))
+    }
+
+    @Test
+    fun mediaTypeFlags_identifyYouTubeAndFbxAcrossBoardAndStackCards() {
+        val ytBoard = com.example.model.BoardImageItem(
+            id = "b_yt",
+            filePath = "",
+            youtubeVideoId = "dQw4w9WgXcQ",
+            youtubeTitle = "Study"
+        )
+        val fbxBoard = com.example.model.BoardImageItem(
+            id = "b_fbx",
+            filePath = "/tmp/anatomy_bust.FBX"
+        )
+        val pngBoard = com.example.model.BoardImageItem(
+            id = "b_png",
+            filePath = "/tmp/pose.png"
+        )
+        assertTrue(ytBoard.isYouTubeCard)
+        assertFalse(ytBoard.isFbxModel)
+        assertFalse(fbxBoard.isYouTubeCard)
+        assertTrue(fbxBoard.isFbxModel)
+        assertFalse(pngBoard.isYouTubeCard)
+        assertFalse(pngBoard.isFbxModel)
+
+        val fbxCard = com.example.model.ReferenceCard(
+            id = "r_fbx",
+            filePath = "/tmp/head.fbx",
+            label = "Head",
+            createdAtMillis = 1L
+        )
+        val ytCard = com.example.model.ReferenceCard(
+            id = "r_yt",
+            filePath = "",
+            label = "Demo",
+            createdAtMillis = 2L,
+            youtubeVideoId = "dQw4w9WgXcQ"
+        )
+        assertTrue(fbxCard.isFbxModel)
+        assertFalse(fbxCard.isYouTubeCard)
+        assertTrue(ytCard.isYouTubeCard)
+        assertFalse(ytCard.isFbxModel)
+    }
+
+    @Test
+    fun studioSettings_fbxDeveloperToggleOffByDefaultAndViewModeDefault() {
+        val defaults = com.example.data.StudioSettings()
+        assertFalse(defaults.enableFbx3dImport)
+        assertEquals(com.example.model.OrganizerViewMode.GRID_COMPACT.name, defaults.organizerViewModeName)
+        assertFalse(defaults.organizerRealAspectRatio)
+        assertEquals(124f, defaults.organizerGridCellDp, 0.01f)
+        assertEquals(0.50f, defaults.characterPaletteRatio, 0.01f)
+    }
+
+    @Test
+    fun rotatedBoundsExtents_and45DegHitTest_computeRotatedBoundingBoxAndCorners() {
+        val (w0, h0) = com.example.model.rotatedBoundsExtents(200f, 100f, 0f)
+        assertEquals(200f, w0, 0.01f)
+        assertEquals(100f, h0, 0.01f)
+
+        val (w90, h90) = com.example.model.rotatedBoundsExtents(200f, 100f, 90f)
+        assertEquals(100f, w90, 0.05f)
+        assertEquals(200f, h90, 0.05f)
+
+        val (w45, h45) = com.example.model.rotatedBoundsExtents(100f, 100f, 45f)
+        val expected45 = (100.0 * kotlin.math.sqrt(2.0)).toFloat()
+        assertEquals(expected45, w45, 0.2f)
+        assertEquals(expected45, h45, 0.2f)
+
+        // Square 100x100 rotated 45 deg centered at (150, 150) has diamond tip at (150, 150 - 70.7) = (150, 79.3),
+        // while unrotated corner (102, 102) falls outside the 45-deg rotated square!
+        val rotated45 = BoardImageItem(
+            id = "img45",
+            filePath = "/tmp/rot45.png",
+            x = 100f,
+            y = 100f,
+            widthDp = 100f,
+            aspectRatio = 1f,
+            rotationDeg = 45f,
+            zIndex = 1
+        )
+        val density = 1f
+        val zoom = 1f
+        assertEquals(
+            com.example.overlay.FloatingBoardSelection.Image("img45"),
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                150f, 88f, 0f, 0f, zoom, density, listOf(rotated45), emptyList(), emptyList()
+            )
+        )
+        assertNull(
+            com.example.overlay.FloatingBoardHitTest.findTopHit(
+                104f, 104f, 0f, 0f, zoom, density, listOf(rotated45), emptyList(), emptyList()
+            )
+        )
+    }
+
+    @Test
+    fun batch8FeaturesStrings_arePopulatedInAllNineLanguages() {
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(lang.name, s.organizerRealAspectLabel.isNotBlank())
+            assertTrue(lang.name, s.organizerHideUiDesc.isNotBlank())
+            assertTrue(lang.name, s.organizerShowUiDesc.isNotBlank())
+            assertTrue(lang.name, s.organizerTagGroupsTitle.isNotBlank())
+            assertTrue(lang.name, s.organizerAppLibrariesTitle.isNotBlank())
+            assertTrue(lang.name, s.charactersPaletteRatioLabel.isNotBlank())
+            assertTrue(lang.name, s.charactersFitImageLabel.isNotBlank())
+            assertTrue(lang.name, s.charactersEditZoomLabel.isNotBlank())
+            assertTrue(lang.name, s.charactersSaveZoomLabel.isNotBlank())
+            assertTrue(lang.name, s.charactersRefNoMatchTitle.isNotBlank())
+            assertTrue(lang.name, s.charactersRefAssignTagDesc.isNotBlank())
+            assertTrue(lang.name, s.boardFreeTransformBtn.isNotBlank())
+            assertTrue(lang.name, s.boardCropTab.isNotBlank())
+            assertTrue(lang.name, s.boardCompressTab.isNotBlank())
+            assertTrue(lang.name, s.boardApplyCropBtn.isNotBlank())
+            assertTrue(lang.name, s.boardCompressFileBtn.isNotBlank())
+        }
+    }
+
+    @Test
+    fun characterCardItem_andReferenceCard_framingHelpers_preserveAndPruneProperly() {
+        val framing = com.example.model.CharacterImageFraming(
+            zoom = 2.4f,
+            panFracX = 0.25f,
+            panFracY = -0.18f,
+            fitInside = true
+        )
+        val card = com.example.model.CharacterCardItem(
+            id = "char_framing",
+            imagePaths = listOf("/tmp/a.png", "/tmp/b.png"),
+            imageFramings = mapOf("/tmp/a.png" to framing, "/tmp/b.png" to framing)
+        )
+        assertEquals(framing, card.framingForPath("/tmp/a.png"))
+        assertEquals(com.example.model.CharacterImageFraming(), card.framingForPath("/tmp/missing.png"))
+
+        val pruned = card.withImages(listOf("/tmp/a.png"))
+        assertEquals(framing, pruned.framingForPath("/tmp/a.png"))
+        assertFalse(pruned.imageFramings.containsKey("/tmp/b.png"))
+
+        val refCard = ReferenceCard(
+            id = "ref_dual",
+            filePath = "/tmp/p1.png",
+            label = "Dual",
+            createdAtMillis = 1L,
+            secondaryFilePath = "/tmp/p2.png",
+            primaryZoom = 1.8f,
+            primaryPanFracX = 0.12f,
+            primaryPanFracY = -0.09f,
+            primaryCropFill = true,
+            secondaryZoom = 2.1f,
+            secondaryPanFracX = -0.15f,
+            secondaryPanFracY = 0.08f,
+            secondaryCropFill = false
+        )
+        assertEquals(1.8f, refCard.primaryZoom, 0.001f)
+        assertEquals(2.1f, refCard.secondaryZoom, 0.001f)
+        assertTrue(refCard.primaryCropFill)
+    }
+
+    @Test
+    fun studioSettings_panelRatioAndAsteriskAnimationDefaults_andLocalizedStrings() {
+        val defaults = StudioSettings()
+        assertTrue(defaults.showHeaderAsteriskWatermark)
+        assertFalse(defaults.animateHeaderAsteriskWatermark)
+        assertEquals(0.58f, defaults.characterPanelRatio, 0.001f)
+
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(lang.name, s.charactersPanelRatioLabel.isNotBlank())
+            assertTrue(lang.name, s.animateHeaderAsteriskTitle.isNotBlank())
+            assertTrue(lang.name, s.animateHeaderAsteriskSubtitle.isNotBlank())
+        }
+    }
+
+    @Test
+    fun ultraPerformanceSettings_defaultsLodCompressionAndStrings_workCorrectly() {
+        val defaults = StudioSettings()
+        assertFalse(defaults.ultraPerformanceMode)
+        assertTrue(defaults.perfStrictViewportCulling)
+        assertEquals(2, defaults.perfDistantCompressionLevel)
+        assertEquals(80, defaults.perfCompressionPercent)
+        assertTrue(defaults.perfImageAntialiasing)
+        assertEquals(1024, defaults.perfMaxTexturePx)
+        assertTrue(defaults.perfPauseAnimatedBoardItems)
+        assertTrue(defaults.perfForceRgb565)
+        assertTrue(defaults.perfDeferDecodeWhileMoving)
+        assertTrue(defaults.perfDisableCanvasEffects)
+        assertTrue(defaults.perfReduceAppAnimations)
+
+        // Compression level 0 (0%) preserves standard tiers
+        assertEquals(BoardImageLodTier.TINY, com.example.ui.screens.computeBoardImageLod(0.10f, 0))
+        assertEquals(BoardImageLodTier.MID, com.example.ui.screens.computeBoardImageLod(1.00f, 0))
+        assertEquals(BoardImageLodTier.HIGH, com.example.ui.screens.computeBoardImageLod(1.60f, 0))
+
+        // Higher compression levels / percentages downgrade LOD tiers aggressively when zoomed out
+        assertEquals(BoardImageLodTier.TINY, com.example.ui.screens.computeBoardImageLod(0.30f, 2))
+        assertEquals(BoardImageLodTier.MICRO, com.example.ui.screens.computeBoardImageLod(0.50f, 2))
+        assertEquals(BoardImageLodTier.HIGH, com.example.ui.screens.computeBoardImageLod(2.40f, 2))
+        assertEquals(BoardImageLodTier.TINY, com.example.ui.screens.computeBoardImageLod(0.35f, 2, compressionPercent = 100))
+
+        val (pxLevel0, _) = com.example.ui.screens.computeBoardItemDecodePx(
+            lod = BoardImageLodTier.TINY,
+            itemMaxDimDp = 240f,
+            zoom = 0.25f,
+            densityPx = 3f,
+            compressionLevel = 0
+        )
+        val (pxLevel1, _) = com.example.ui.screens.computeBoardItemDecodePx(
+            lod = BoardImageLodTier.TINY,
+            itemMaxDimDp = 240f,
+            zoom = 0.25f,
+            densityPx = 3f,
+            compressionLevel = 1
+        )
+        val (pxLevel2, _) = com.example.ui.screens.computeBoardItemDecodePx(
+            lod = BoardImageLodTier.TINY,
+            itemMaxDimDp = 240f,
+            zoom = 0.25f,
+            densityPx = 3f,
+            compressionLevel = 2
+        )
+        val (pxPercent100, _) = com.example.ui.screens.computeBoardItemDecodePx(
+            lod = BoardImageLodTier.TINY,
+            itemMaxDimDp = 240f,
+            zoom = 0.25f,
+            densityPx = 3f,
+            compressionLevel = 2,
+            compressionPercent = 100
+        )
+        val (pxCapped512, _) = com.example.ui.screens.computeBoardItemDecodePx(
+            lod = BoardImageLodTier.HIGH,
+            itemMaxDimDp = 600f,
+            zoom = 2.5f,
+            densityPx = 3f,
+            compressionLevel = 0,
+            compressionPercent = 0,
+            maxTexturePx = 512
+        )
+        assertEquals(BoardImageLodTier.TINY.decodeMaxPx, pxLevel0)
+        assertTrue("Expected level 1 <= 48px, got $pxLevel1", pxLevel1 <= 48)
+        assertTrue("Expected level 2 <= 28px, got $pxLevel2", pxLevel2 <= 28)
+        assertTrue("Expected 100% <= 20px, got $pxPercent100", pxPercent100 <= 20)
+        assertTrue("Expected maxTexturePx cap <= 512, got $pxCapped512", pxCapped512 <= 512)
+
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(lang.name, s.perfSectionTitle.isNotBlank())
+            assertTrue(lang.name, s.ultraPerfModeTitle.isNotBlank())
+            assertTrue(lang.name, s.ultraPerfModeSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfStrictCullingTitle.isNotBlank())
+            assertTrue(lang.name, s.perfStrictCullingSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfDistantCompressionTitle.isNotBlank())
+            assertTrue(lang.name, s.perfDistantCompressionSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfCompressionLevel0.isNotBlank())
+            assertTrue(lang.name, s.perfCompressionLevel1.isNotBlank())
+            assertTrue(lang.name, s.perfCompressionLevel2.isNotBlank())
+            assertTrue(lang.name, s.perfDisableEffectsTitle.isNotBlank())
+            assertTrue(lang.name, s.perfDisableEffectsSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfReduceAnimsTitle.isNotBlank())
+            assertTrue(lang.name, s.perfReduceAnimsSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfAntialiasingTitle.isNotBlank())
+            assertTrue(lang.name, s.perfAntialiasingSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfMaxTextureTitle.isNotBlank())
+            assertTrue(lang.name, s.perfMaxTextureSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfPauseGifsTitle.isNotBlank())
+            assertTrue(lang.name, s.perfPauseGifsSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfForceRgb565Title.isNotBlank())
+            assertTrue(lang.name, s.perfForceRgb565Subtitle.isNotBlank())
+            assertTrue(lang.name, s.perfDeferDecodeTitle.isNotBlank())
+            assertTrue(lang.name, s.perfDeferDecodeSubtitle.isNotBlank())
+            assertTrue(lang.name, s.perfRendererLabel.isNotBlank())
+        }
+    }
+
+    @Test
+    fun v134Features_defaultsPerCardNsfwOpacityAndAllLanguageStrings_workCorrectly() {
+        val defaults = StudioSettings()
+        assertEquals(com.example.data.BoardZoomIndicatorMode.OFF, defaults.boardZoomIndicatorMode)
+        assertFalse(defaults.hideFilterSavePngButtons)
+        assertEquals("REFERENCES", defaults.lastSelectedTabName)
+
+        val customCard1 = ReferenceCard(id = "c1", filePath = "/tmp/1.jpg", label = "One", createdAtMillis = 1L, blurRadius = 18f)
+        val customCard2 = ReferenceCard(id = "c2", filePath = "/tmp/2.jpg", label = "Two", createdAtMillis = 2L, blurRadius = 0f)
+        assertEquals(18f, customCard1.blurRadius, 0.01f)
+        assertEquals(0f, customCard2.blurRadius, 0.01f)
+
+        val img = BoardImageItem(id = "i1", filePath = "/tmp/img.png", opacity = 0.65f)
+        assertEquals(0.65f, img.opacity, 0.001f)
+        assertEquals(1.0f, BoardImageItem(id = "i2", filePath = "/tmp/img2.png").opacity, 0.001f)
+
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(lang.name, s.boardZoomIndicatorTitle.isNotBlank())
+            assertTrue(lang.name, s.boardZoomIndicatorOff.isNotBlank())
+            assertTrue(lang.name, s.boardZoomIndicatorOnRelease.isNotBlank())
+            assertTrue(lang.name, s.boardZoomIndicatorRealtime.isNotBlank())
+            assertTrue(lang.name, s.hideFilterSavePngTitle.isNotBlank())
+            assertTrue(lang.name, s.duplicateLabel.isNotBlank())
+            assertTrue(lang.name, s.shareReceiveTitle.isNotBlank())
+            assertTrue(lang.name, s.shareTargetBoard.isNotBlank())
+            assertTrue(lang.name, s.clipboardPasteImageBtn.isNotBlank())
+            assertTrue(lang.name, s.boardOpacityLabel.isNotBlank())
+            assertTrue(lang.name, s.settingsExpandAllBtn.isNotBlank())
+            assertTrue(lang.name, s.settingsCollapseAllBtn.isNotBlank())
+        }
     }
 }
