@@ -59,6 +59,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.outlined.Assignment
 import androidx.compose.material.icons.outlined.Dashboard
 import androidx.compose.material.icons.outlined.Face
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PieChart
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.TextFields
+import androidx.compose.material.icons.rounded.Assignment
 import androidx.compose.material.icons.rounded.Dashboard
 import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.FolderOpen
@@ -178,6 +180,7 @@ import com.example.ui.components.TextCardPngExporter
 import com.example.ui.components.WheelEditorDialog
 import com.example.ui.screens.CharactersScreen
 import com.example.ui.screens.ColorScreen
+import com.example.ui.screens.CommissionsScreen
 import com.example.ui.screens.OrganizerScreen
 import com.example.ui.screens.PureRefBoardScreen
 import com.example.ui.screens.ReferenceStackScreen
@@ -264,6 +267,12 @@ enum class StudioTab(
         unselectedIcon = Icons.Outlined.FolderOpen,
         testTag = "nav_organizer"
     ),
+    COMMISSIONS(
+        labelRes = R.string.tab_commissions,
+        selectedIcon = Icons.Rounded.Assignment,
+        unselectedIcon = Icons.Outlined.Assignment,
+        testTag = "nav_commissions"
+    ),
     ROULETTE(
         labelRes = R.string.tab_roulette,
         selectedIcon = Icons.Rounded.PieChart,
@@ -285,6 +294,7 @@ enum class StudioTab(
         COLOR -> strings.tabColor
         SKETCHBOOK -> strings.tabSketchbook
         ORGANIZER -> strings.tabOrganizer
+        COMMISSIONS -> strings.tabCommissions
         ROULETTE -> strings.tabRoulette
         SETTINGS -> strings.tabSettings
     }
@@ -1157,6 +1167,8 @@ fun WiggleStudioRoot(
                     colorPalettesRepository = ColorPalettesRepository(app),
                     sketchbookRepository = SketchbookRepository(app),
                     imageOrganizerRepository = ImageOrganizerRepository(app),
+                    commissionsRepository = (app as? WiggleApplication)?.commissionsRepository
+                        ?: com.example.data.CommissionsRepository(app),
                     wheelLocksStore = WheelLocksStore(app),
                     currentUserId = currentUserId
                 )
@@ -1595,6 +1607,10 @@ fun WiggleStudioRoot(
                                 onNavigateToTab = { navigateToTab(it) }
                             )
 
+                            StudioTab.COMMISSIONS -> CommissionsTabHost(
+                                viewModel = viewModel
+                            )
+
                             StudioTab.SETTINGS -> SettingsTabHost(
                                 viewModel = viewModel,
                                 charactersViewModel = charactersViewModel,
@@ -1898,6 +1914,7 @@ private fun ReferencesTabHost(
         onToggleMirror = viewModel::toggleReferenceMirror,
         onRotateRight = viewModel::rotateReferenceRight,
         onCyclePixelMode = { viewModel.cycleReferencePixelMode(settings.enabledPixelDims) },
+        onCycleCardPixelMode = { cardId -> viewModel.cycleReferencePixelMode(settings.enabledPixelDims, cardId) },
         onToggleBlur = { viewModel.toggleReferenceBlur(null, settings.blurIntensity.toFloat()) },
         onToggleCardBlur = { cardId -> viewModel.toggleReferenceBlur(cardId, settings.blurIntensity.toFloat()) },
         onSelectStack = viewModel::selectReferenceStack,
@@ -2055,6 +2072,8 @@ private fun BoardTabHost(
         perfDeferDecodeWhileMoving = settings.perfDeferDecodeWhileMoving,
         perfDisableCanvasEffects = settings.perfDisableCanvasEffects,
         onToggleBlur = { id -> viewModel.toggleBoardItemBlur(id, settings.blurIntensity.toFloat()) },
+        onSetItemBlur = viewModel::setBoardItemBlur,
+        defaultBlurIntensity = settings.blurIntensity.toFloat(),
         onSendBoardToCards = {
             val filePaths = activeBoard.items
                 .filterNot { it.isYouTubeCard }
@@ -2445,6 +2464,21 @@ private fun OrganizerTabHost(
             }
             onNavigateToTab(targetTab)
         },
+        onShowMessage = viewModel::showStudioMessage
+    )
+}
+
+@Composable
+private fun CommissionsTabHost(
+    viewModel: ArtSpinViewModel
+) {
+    val commissions by viewModel.commissions.collectAsStateWithLifecycle()
+    CommissionsScreen(
+        commissions = commissions,
+        onUpsertCommission = viewModel::upsertCommission,
+        onMoveStatus = viewModel::moveCommissionStatus,
+        onDeleteCommission = viewModel::deleteCommission,
+        onImportAttachments = viewModel::importCommissionAttachments,
         onShowMessage = viewModel::showStudioMessage
     )
 }

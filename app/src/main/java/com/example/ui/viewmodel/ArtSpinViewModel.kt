@@ -13,6 +13,7 @@ import com.example.data.AppUpdateChecker
 import com.example.data.ArtSpinDataSource
 import com.example.data.BoardRepository
 import com.example.data.ColorPalettesRepository
+import com.example.data.CommissionsRepository
 import com.example.data.FileMetaCache
 import com.example.data.ImageOrganizerRepository
 import com.example.data.PinterestBoardImporter
@@ -31,6 +32,9 @@ import com.example.model.ArtistWheel
 import com.example.model.BoardWorkspace
 import com.example.model.CharacterRefLibrary
 import com.example.model.ColorPaletteLibrary
+import com.example.model.CommissionAttachment
+import com.example.model.CommissionItem
+import com.example.model.CommissionStatus
 import com.example.model.ImportedFontItem
 import com.example.model.OrganizedImageItem
 import com.example.model.OrganizerFolder
@@ -137,6 +141,7 @@ class ArtSpinViewModel(
     private val colorPalettesRepository: ColorPalettesRepository,
     private val sketchbookRepository: SketchbookRepository,
     private val imageOrganizerRepository: ImageOrganizerRepository,
+    private val commissionsRepository: CommissionsRepository,
     private val wheelLocksStore: WheelLocksStore,
     private val currentUserId: String
 ) : ViewModel() {
@@ -203,6 +208,13 @@ class ArtSpinViewModel(
     )
 
     val boards: StateFlow<List<BoardWorkspace>> = boardRepository.boards
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val commissions: StateFlow<List<CommissionItem>> = commissionsRepository.commissions
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -411,6 +423,7 @@ class ArtSpinViewModel(
                 launch(Dispatchers.IO) { colorPalettesRepository.loadIfNeeded() }
                 launch(Dispatchers.IO) { sketchbookRepository.loadIfNeeded() }
                 launch(Dispatchers.IO) { imageOrganizerRepository.loadIfNeeded() }
+                launch(Dispatchers.IO) { commissionsRepository.loadIfNeeded() }
                 launch(Dispatchers.IO) {
                     val snapshot = wheelLocksStore.load()
                     _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
@@ -1044,12 +1057,13 @@ class ArtSpinViewModel(
         }
     }
 
-    fun cycleReferencePixelMode(enabledDims: List<Int> = listOf(2, 3, 4, 5)) {
-        _refSessionState.update { state ->
-            val nextDim = com.example.model.nextPixelDimInList(state.pixelDim, enabledDims)
-            val nextMode = ReferencePixelMode.entries.firstOrNull { it.gridDim == nextDim }
-                ?: if (nextDim > 0) ReferencePixelMode.GRID_5X5 else ReferencePixelMode.OFF
-            state.copy(pixelMode = nextMode, pixelDim = nextDim)
+    fun cycleReferencePixelMode(
+        enabledDims: List<Int> = com.example.data.DEFAULT_PIXEL_DIMS,
+        cardId: String? = null
+    ) {
+        val targetId = cardId ?: referenceCards.value.firstOrNull()?.id ?: return
+        viewModelScope.launch {
+            referenceRepository.cycleCardPixelDim(targetId, enabledDims)
         }
     }
 
@@ -1339,11 +1353,10 @@ class ArtSpinViewModel(
 
     fun setBoardItemRotation(id: String, degrees: Float, persist: Boolean = true) {
         val norm = ((degrees % 360f) + 360f) % 360f
-        if (!persist) {
-            boardRepository.setItemRotationInMemory(id, norm)
-        } else {
+        boardRepository.setItemRotationInMemory(id, norm)
+        if (persist) {
             viewModelScope.launch {
-                boardRepository.updateImageAndPersist(id) { it.copy(rotationDeg = norm) }
+                boardRepository.persistCurrent()
             }
         }
     }
@@ -1410,7 +1423,7 @@ class ArtSpinViewModel(
         }
     }
 
-    fun cycleBoardItemPixelDim(id: String, enabledDims: List<Int> = listOf(2, 3, 4, 5)) {
+    fun cycleBoardItemPixelDim(id: String, enabledDims: List<Int> = com.example.data.DEFAULT_PIXEL_DIMS) {
         viewModelScope.launch {
             boardRepository.updateImageAndPersist(id) { it.copy(pixelDim = it.nextPixelDim(enabledDims)) }
         }
@@ -1425,13 +1438,22 @@ class ArtSpinViewModel(
         }
     }
 
+    fun setBoardItemBlur(id: String, blurRadius: Float, persist: Boolean = true) {
+        val clamped = if (blurRadius <= 0.5f) 0f else blurRadius.coerceIn(4f, 40f)
+        boardRepository.setItemBlurInMemory(id, clamped)
+        if (persist) {
+            viewModelScope.launch {
+                boardRepository.persistCurrent()
+            }
+        }
+    }
+
     fun setBoardItemOpacity(id: String, opacity: Float, persist: Boolean = true) {
         val clamped = opacity.coerceIn(0.10f, 1f)
-        if (!persist) {
-            boardRepository.setItemOpacityInMemory(id, clamped)
-        } else {
+        boardRepository.setItemOpacityInMemory(id, clamped)
+        if (persist) {
             viewModelScope.launch {
-                boardRepository.updateImageAndPersist(id) { it.copy(opacity = clamped) }
+                boardRepository.persistCurrent()
             }
         }
     }
@@ -2418,12 +2440,28 @@ class ArtSpinViewModel(
             colorPalettesRepository.reloadFromDisk()
             sketchbookRepository.reloadFromDisk()
             imageOrganizerRepository.reloadFromDisk()
+            commissionsRepository.reloadFromDisk()
             val snapshot = wheelLocksStore.load()
             _lockedWordsByWheel.value = snapshot.lockedWordsByWheel
             _autoLockAfterSpin.value = snapshot.autoLockAfterSpin
             onDone()
         }
     }
+
+    fun upsertCommission(item: CommissionItem) {
+        viewModelScope.launch { commissionsRepository.upsertCommission(item) }
+    }
+
+    fun moveCommissionStatus(id: String, nextStatus: CommissionStatus) {
+        viewModelScope.launch { commissionsRepository.moveCommissionStatus(id, nextStatus) }
+    }
+
+    fun deleteCommission(id: String) {
+        viewModelScope.launch { commissionsRepository.deleteCommission(id) }
+    }
+
+    suspend fun importCommissionAttachments(uris: List<Uri>): List<CommissionAttachment> =
+        commissionsRepository.importAttachmentUris(uris)
 
     fun sendOrganizerUrisToReferenceStack(uriStrings: List<String>) {
         if (uriStrings.isEmpty()) return

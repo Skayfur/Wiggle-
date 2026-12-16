@@ -47,6 +47,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -84,6 +85,7 @@ import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.SelectAll
 import androidx.compose.material.icons.rounded.SmartDisplay
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -106,6 +108,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -126,11 +129,14 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -196,9 +202,11 @@ import com.example.ui.components.BoardGroupDialog
 import com.example.ui.components.BoardLibrarySheet
 import com.example.ui.components.BoardNoteEditorDialog
 import com.example.ui.components.PinterestImportDialog
+import com.example.ui.components.PinterestLogoIcon
 import com.example.ui.components.PixelatedImageHelper
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.overlay.FloatingBoardService
+import com.example.overlay.FloatingImagesService
 import com.example.ui.viewmodel.BoardViewportState
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.delay
@@ -211,6 +219,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -293,7 +302,7 @@ private sealed interface BoardSelection {
     data class Group(val id: String) : BoardSelection
 }
 
-private data class SnapBounds(
+internal data class SnapBounds(
     val id: String,
     val x: Float,
     val y: Float,
@@ -301,11 +310,26 @@ private data class SnapBounds(
     val h: Float
 )
 
-private data class SnapOutcome(
+internal data class SnapOutcome(
     val x: Float,
     val y: Float,
     val guideX: Float?,
     val guideY: Float?
+)
+
+internal data class ResizeSnapOutcome(
+    val widthDp: Float,
+    val guideX: Float?,
+    val guideY: Float?
+)
+
+private data class PendingBlurExport(
+    val filePath: String,
+    val radius: Float,
+    val cropLeft: Float,
+    val cropTop: Float,
+    val cropRight: Float,
+    val cropBottom: Float
 )
 
 private class BoardPointerState {
@@ -368,8 +392,8 @@ fun PureRefBoardScreen(
     onUngroup: (String) -> Unit,
     onArrangeGrid: (Int) -> Unit,
     onCyclePixelDim: (String) -> Unit = {},
-    showCardBlur: Boolean = false,
-    hideFilterSavePngButtons: Boolean = false,
+    showCardBlur: Boolean = true,
+    hideFilterSavePngButtons: Boolean = true,
     boardZoomIndicatorMode: BoardZoomIndicatorMode = BoardZoomIndicatorMode.OFF,
     showFbxImport: Boolean = false,
     ultraPerformanceMode: Boolean = false,
@@ -383,6 +407,8 @@ fun PureRefBoardScreen(
     perfDeferDecodeWhileMoving: Boolean = true,
     perfDisableCanvasEffects: Boolean = true,
     onToggleBlur: (String) -> Unit = {},
+    onSetItemBlur: (String, Float, Boolean) -> Unit = { _, _, _ -> },
+    defaultBlurIntensity: Float = 18f,
     onSendBoardToCards: () -> Unit = {},
     getSavedViewport: (String) -> BoardViewportState? = { null },
     onSaveViewport: (String, Float, Float, Float) -> Unit = { _, _, _, _ -> },
@@ -408,7 +434,7 @@ fun PureRefBoardScreen(
     val effectiveLockAll = allElementsLocked || (items.isEmpty() && notes.isEmpty() && lockNewImports)
 
     var pendingPixelExport by remember { mutableStateOf<Pair<String, Int>?>(null) }
-    var pendingBlurExport by remember { mutableStateOf<Pair<String, Float>?>(null) }
+    var pendingBlurExport by remember { mutableStateOf<PendingBlurExport?>(null) }
     var pendingDeleteAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     pendingDeleteAction?.let { action ->
@@ -451,10 +477,14 @@ fun PureRefBoardScreen(
                 scope.launch {
                     PixelatedImageHelper.exportBlurredPngToGalleryOrUri(
                         context = context,
-                        sourceFilePath = pending.first,
-                        radius = pending.second,
+                        sourceFilePath = pending.filePath,
+                        radius = pending.radius,
                         targetUri = uri,
-                        successMessage = strings.pngExportSuccessMsg
+                        successMessage = strings.pngExportSuccessMsg,
+                        cropLeft = pending.cropLeft,
+                        cropTop = pending.cropTop,
+                        cropRight = pending.cropRight,
+                        cropBottom = pending.cropBottom
                     )
                         .onSuccess { onShowMessage(it) }
                         .onFailure { onShowMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
@@ -483,7 +513,14 @@ fun PureRefBoardScreen(
         }
     }
 
-    fun exportBoardBlurPng(filePath: String, blurRadius: Float) {
+    fun exportBoardBlurPng(
+        filePath: String,
+        blurRadius: Float,
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
+    ) {
         if (blurRadius <= 0.5f) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             scope.launch {
@@ -492,13 +529,24 @@ fun PureRefBoardScreen(
                     sourceFilePath = filePath,
                     radius = blurRadius,
                     targetUri = null,
-                    successMessage = strings.pngExportSuccessMsg
+                    successMessage = strings.pngExportSuccessMsg,
+                    cropLeft = cropLeft,
+                    cropTop = cropTop,
+                    cropRight = cropRight,
+                    cropBottom = cropBottom
                 )
                     .onSuccess { onShowMessage(it) }
                     .onFailure { onShowMessage(it.localizedMessage ?: strings.pngExportErrorMsg) }
             }
         } else {
-            pendingBlurExport = filePath to blurRadius
+            pendingBlurExport = PendingBlurExport(
+                filePath = filePath,
+                radius = blurRadius,
+                cropLeft = cropLeft,
+                cropTop = cropTop,
+                cropRight = cropRight,
+                cropBottom = cropBottom
+            )
             blurPngCreateDocLauncher.launch("wiggle_blur_${blurRadius.roundToInt()}_${System.currentTimeMillis()}.png")
         }
     }
@@ -555,48 +603,45 @@ fun PureRefBoardScreen(
     val effectiveDeferDecode = !ultraPerformanceMode || perfDeferDecodeWhileMoving
     val disableBoardEffects = ultraPerformanceMode && perfDisableCanvasEffects
 
-    // Quantized viewport visibility sets so small pan ticks do not churn recompositions.
-    val visibleBoundsWindow by remember(boardViewportSize, strictCulling) {
+    val noteHeightsDp = remember(activeBoard.id) { mutableStateMapOf<String, Float>() }
+
+    // Outward-quantized world-space visibility window so onscreen items are never dropped on deselect/zoom/pan.
+    val visibleBoundsWindow by remember(boardViewportSize, strictCulling, density.density) {
         derivedStateOf {
             if (boardViewportSize.width <= 0 || boardViewportSize.height <= 0) {
                 null
             } else {
-                val panStep = if (strictCulling) 48f else 120f
-                val qPanX = (boardPanX / panStep).roundToInt() * panStep
-                val qPanY = (boardPanY / panStep).roundToInt() * panStep
-                val qZoom = if (boardZoom < 0.30f) {
-                    (boardZoom * 50f).roundToInt().coerceAtLeast(1) / 50f
+                val d = density.density.coerceAtLeast(0.5f)
+                val scale = (boardZoom * d).coerceAtLeast(0.001f)
+                val marginPx = if (strictCulling) {
+                    36f * d
                 } else {
-                    (boardZoom * 16f).roundToInt().coerceAtLeast(1) / 16f
+                    max(boardViewportSize.width, boardViewportSize.height) * 0.25f + 120f
                 }
-                val margin = if (strictCulling) {
-                    12f
-                } else {
-                    max(boardViewportSize.width, boardViewportSize.height) * 0.20f + 110f
-                }
-                val minX = -margin
-                val maxX = boardViewportSize.width + margin
-                val minY = -margin
-                val maxY = boardViewportSize.height + margin
-                floatArrayOf(qPanX, qPanY, qZoom, minX, maxX, minY, maxY)
+                val rawWorldMinX = (-marginPx - boardPanX) / scale
+                val rawWorldMaxX = (boardViewportSize.width + marginPx - boardPanX) / scale
+                val rawWorldMinY = (-marginPx - boardPanY) / scale
+                val rawWorldMaxY = (boardViewportSize.height + marginPx - boardPanY) / scale
+                val worldStep = ((if (strictCulling) 48f else 120f) / scale).coerceAtLeast(12f)
+                val worldMinX = floor(rawWorldMinX / worldStep) * worldStep
+                val worldMaxX = ceil(rawWorldMaxX / worldStep) * worldStep
+                val worldMinY = floor(rawWorldMinY / worldStep) * worldStep
+                val worldMaxY = ceil(rawWorldMaxY / worldStep) * worldStep
+                floatArrayOf(worldMinX, worldMaxX, worldMinY, worldMaxY)
             }
         }
     }
 
-    val visibleItemIds by remember(items, visibleBoundsWindow, density.density) {
+    val visibleItemIds by remember(items, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 items.mapTo(HashSet(items.size)) { it.id }
             } else {
-                val d = density.density
-                val qPanX = win[0]
-                val qPanY = win[1]
-                val qZoom = win[2]
-                val minX = win[3]
-                val maxX = win[4]
-                val minY = win[5]
-                val maxY = win[6]
+                val minX = win[0]
+                val maxX = win[1]
+                val minY = win[2]
+                val maxY = win[3]
                 val out = HashSet<String>(items.size)
                 for (it in items) {
                     val safeRatio = it.aspectRatio.coerceIn(0.20f, 5.0f)
@@ -604,11 +649,9 @@ fun PureRefBoardScreen(
                     val (rotW, rotH) = rotatedBoundsExtents(it.widthDp, unrotH, it.rotationDeg)
                     val cx = it.x + it.widthDp * 0.5f
                     val cy = it.y + unrotH * 0.5f
-                    val xPx = (cx - rotW * 0.5f) * qZoom * d + qPanX
-                    val yPx = (cy - rotH * 0.5f) * qZoom * d + qPanY
-                    val wPx = rotW * qZoom * d
-                    val hPx = rotH * qZoom * d
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    val left = cx - rotW * 0.5f
+                    val top = cy - rotH * 0.5f
+                    if (left + rotW >= minX && left <= maxX && top + rotH >= minY && top <= maxY) {
                         out.add(it.id)
                     }
                 }
@@ -617,28 +660,20 @@ fun PureRefBoardScreen(
         }
     }
 
-    val visibleNoteIds by remember(notes, visibleBoundsWindow, density.density) {
+    val visibleNoteIds by remember(notes, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 notes.mapTo(HashSet(notes.size)) { it.id }
             } else {
-                val d = density.density
-                val qPanX = win[0]
-                val qPanY = win[1]
-                val qZoom = win[2]
-                val minX = win[3]
-                val maxX = win[4]
-                val minY = win[5]
-                val maxY = win[6]
+                val minX = win[0]
+                val maxX = win[1]
+                val minY = win[2]
+                val maxY = win[3]
                 val out = HashSet<String>(notes.size)
                 for (note in notes) {
-                    val estH = max(note.widthDp * 0.85f, 180f)
-                    val xPx = note.x * qZoom * d + qPanX
-                    val yPx = note.y * qZoom * d + qPanY
-                    val wPx = note.widthDp * qZoom * d
-                    val hPx = estH * qZoom * d
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    val estH = max(noteHeightsDp[note.id] ?: (note.widthDp * 0.85f), 180f)
+                    if (note.x + note.widthDp >= minX && note.x <= maxX && note.y + estH >= minY && note.y <= maxY) {
                         out.add(note.id)
                     }
                 }
@@ -647,27 +682,19 @@ fun PureRefBoardScreen(
         }
     }
 
-    val visibleGroupIds by remember(groups, visibleBoundsWindow, density.density) {
+    val visibleGroupIds by remember(groups, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 groups.mapTo(HashSet(groups.size)) { it.id }
             } else {
-                val d = density.density
-                val qPanX = win[0]
-                val qPanY = win[1]
-                val qZoom = win[2]
-                val minX = win[3]
-                val maxX = win[4]
-                val minY = win[5]
-                val maxY = win[6]
+                val minX = win[0]
+                val maxX = win[1]
+                val minY = win[2]
+                val maxY = win[3]
                 val out = HashSet<String>(groups.size)
                 for (grp in groups) {
-                    val xPx = grp.x * qZoom * d + qPanX
-                    val yPx = grp.y * qZoom * d + qPanY
-                    val wPx = grp.widthDp * qZoom * d
-                    val hPx = grp.heightDp * qZoom * d
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    if (grp.x + grp.widthDp >= minX && grp.x <= maxX && grp.y + grp.heightDp >= minY && grp.y <= maxY) {
                         out.add(grp.id)
                     }
                 }
@@ -899,6 +926,7 @@ fun PureRefBoardScreen(
 
     var globalGrayscale by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(false) }
+    var snapResizeEnabled by remember { mutableStateOf(false) }
     var snapGuideX by remember { mutableStateOf<Float?>(null) }
     var snapGuideY by remember { mutableStateOf<Float?>(null) }
     var fullscreenItemId by remember { mutableStateOf<String?>(null) }
@@ -920,13 +948,42 @@ fun PureRefBoardScreen(
     }
 
     val isFloatingBoardRunning by FloatingBoardService.isRunning.collectAsStateWithLifecycle()
+    val floatingImageWindows by FloatingImagesService.activeWindows.collectAsStateWithLifecycle()
+    var showFloatingWindowsDialog by remember { mutableStateOf(false) }
+    var pendingOverlayAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    val floatingImagesPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = safeMultiPhotoPickLimit(24))
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            if (FloatingImagesService.startWithUris(context, uris)) {
+                onShowMessage("${strings.floatingImagesTitle} (${uris.size})")
+            }
+        }
+    }
+
     val overlayPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) {
         if (FloatingBoardService.canDrawOverlays(context)) {
-            if (FloatingBoardService.start(context)) {
+            val pending = pendingOverlayAction
+            pendingOverlayAction = null
+            if (pending != null) {
+                pending()
+            } else if (FloatingBoardService.start(context)) {
                 onShowMessage(strings.boardFloatingWindowActiveMsg)
             }
+        } else {
+            pendingOverlayAction = null
+        }
+    }
+
+    fun runWithOverlayPermission(action: () -> Unit) {
+        if (FloatingBoardService.canDrawOverlays(context)) {
+            action()
+        } else {
+            pendingOverlayAction = action
+            showOverlayPermissionDialog = true
         }
     }
 
@@ -934,18 +991,171 @@ fun PureRefBoardScreen(
         if (isFloatingBoardRunning) {
             FloatingBoardService.stop(context)
             onShowMessage(strings.boardFloatingWindowClosedMsg)
-        } else if (FloatingBoardService.canDrawOverlays(context)) {
-            if (FloatingBoardService.start(context)) {
-                onShowMessage(strings.boardFloatingWindowActiveMsg)
-            }
         } else {
-            showOverlayPermissionDialog = true
+            runWithOverlayPermission {
+                if (FloatingBoardService.start(context)) {
+                    onShowMessage(strings.boardFloatingWindowActiveMsg)
+                }
+            }
         }
+    }
+
+    fun floatSelectedBoardImage(img: BoardImageItem) {
+        runWithOverlayPermission {
+            if (
+                FloatingImagesService.startWithPath(
+                    context = context,
+                    filePath = img.filePath,
+                    aspectRatio = img.aspectRatio,
+                    isMirrored = img.isMirrored,
+                    isGrayscale = img.isGrayscale
+                )
+            ) {
+                onShowMessage(strings.floatingImagesTitle)
+            }
+        }
+    }
+
+    if (showFloatingWindowsDialog) {
+        AlertDialog(
+            onDismissRequest = { showFloatingWindowsDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary
+                )
+            },
+            title = {
+                Text(
+                    text = strings.floatingImagesWindowChoiceTitle,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = {
+                            showFloatingWindowsDialog = false
+                            toggleFloatingBoardWindow()
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isFloatingBoardRunning) {
+                            MaterialTheme.colorScheme.primaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerLow
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            if (isFloatingBoardRunning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("floating_mode_board_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Layers,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.boardFloatingWindowDesc,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = if (isFloatingBoardRunning) strings.boardFloatingWindowClosedMsg else strings.boardFloatingWindowActiveMsg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        onClick = {
+                            showFloatingWindowsDialog = false
+                            runWithOverlayPermission {
+                                floatingImagesPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("floating_mode_images_pick_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AddPhotoAlternate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.floatingImagesAddBtn,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = strings.floatingImagesSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+
+                    if (floatingImageWindows.isNotEmpty()) {
+                        OutlinedButton(
+                            onClick = {
+                                FloatingImagesService.stopAll(context)
+                                onShowMessage(strings.floatingImagesCloseAllBtn)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("floating_images_close_all_btn")
+                        ) {
+                            Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("${strings.floatingImagesCloseAllBtn} (${floatingImageWindows.size})")
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showFloatingWindowsDialog = false }) {
+                    Text(strings.closeBtn)
+                }
+            }
+        )
     }
 
     if (showOverlayPermissionDialog) {
         AlertDialog(
-            onDismissRequest = { showOverlayPermissionDialog = false },
+            onDismissRequest = {
+                showOverlayPermissionDialog = false
+                pendingOverlayAction = null
+            },
             icon = {
                 Icon(
                     imageVector = Icons.Rounded.PictureInPictureAlt,
@@ -983,7 +1193,10 @@ fun PureRefBoardScreen(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { showOverlayPermissionDialog = false },
+                    onClick = {
+                        showOverlayPermissionDialog = false
+                        pendingOverlayAction = null
+                    },
                     modifier = Modifier.testTag("board_floating_perm_cancel_btn")
                 ) {
                     Text(strings.cancelBtn)
@@ -996,7 +1209,19 @@ fun PureRefBoardScreen(
         val isCompactLandscape = maxWidth > maxHeight && maxHeight < 520.dp
         val viewportAvailMaxWidth = maxWidth
 
-    var showOpacitySlider by remember(activeBoard.id) { mutableStateOf(false) }
+    var showAddMenuPopover by remember(activeBoard.id) { mutableStateOf(false) }
+    var showFiltersPopover by remember(activeBoard.id) { mutableStateOf(false) }
+    var showSnapMenuPopover by remember(activeBoard.id) { mutableStateOf(false) }
+
+    LaunchedEffect(selection, isFullscreen, multiSelectMode) {
+        if (selection !is BoardSelection.Image || isFullscreen || multiSelectMode) {
+            showFiltersPopover = false
+        }
+        if (isFullscreen) {
+            showAddMenuPopover = false
+            showSnapMenuPopover = false
+        }
+    }
 
     fun focusBoardOnItem(item: BoardImageItem) {
         if (boardViewportSize.width <= 0 || boardViewportSize.height <= 0) return
@@ -1109,7 +1334,16 @@ fun PureRefBoardScreen(
         },
         onExportBlurPng = {
             fullscreenItem?.let { item ->
-                if (item.blurRadius > 0.5f) exportBoardBlurPng(item.filePath, item.blurRadius)
+                if (item.blurRadius > 0.5f) {
+                    exportBoardBlurPng(
+                        filePath = item.filePath,
+                        blurRadius = item.blurRadius,
+                        cropLeft = item.cropLeft,
+                        cropTop = item.cropTop,
+                        cropRight = item.cropRight,
+                        cropBottom = item.cropBottom
+                    )
+                }
             }
         }
     )
@@ -1228,8 +1462,9 @@ fun PureRefBoardScreen(
         )
     }
 
-    val allSnapBounds = remember(items, notes, snapEnabled) {
-        if (!snapEnabled) {
+    val anySnapEnabled = snapEnabled || snapResizeEnabled
+    val allSnapBounds = remember(items, notes, groups, anySnapEnabled, noteHeightsDp.size) {
+        if (!anySnapEnabled) {
             emptyList()
         } else {
             val imgBounds = items.map { item ->
@@ -1240,13 +1475,17 @@ fun PureRefBoardScreen(
                 SnapBounds(item.id, cx - rotW * 0.5f, cy - rotH * 0.5f, rotW, rotH)
             }
             val noteBounds = notes.map { note ->
-                SnapBounds(note.id, note.x, note.y, note.widthDp, 100f)
+                SnapBounds(note.id, note.x, note.y, note.widthDp, noteHeightsDp[note.id] ?: 100f)
             }
-            imgBounds + noteBounds
+            val groupBounds = groups.map { grp ->
+                SnapBounds(grp.id, grp.x, grp.y, grp.widthDp, grp.heightDp)
+            }
+            imgBounds + noteBounds + groupBounds
         }
     }
     val currentSnapBounds by rememberUpdatedState(allSnapBounds)
     val currentSnapEnabled by rememberUpdatedState(snapEnabled)
+    val currentSnapResizeEnabled by rememberUpdatedState(snapResizeEnabled)
     val latestMultiSelectMode by rememberUpdatedState(multiSelectMode)
     val latestMultiSelectedIds by rememberUpdatedState(multiSelectedIds)
 
@@ -1314,7 +1553,12 @@ fun PureRefBoardScreen(
             .pointerInput(activeBoard.id) {
                 detectSinglePointerTap(
                     pointerState = pointerState,
-                    onTap = { selection = null }
+                    onTap = {
+                        selection = null
+                        showAddMenuPopover = false
+                        showFiltersPopover = false
+                        showSnapMenuPopover = false
+                    }
                 )
             }
             .pointerInput(activeBoard.id) {
@@ -1329,6 +1573,7 @@ fun PureRefBoardScreen(
                     boardZoom = nextZoom
                 }
             }
+            .testTag("board_canvas")
     ) {
         if (!disableBoardEffects) {
             Spacer(
@@ -1446,6 +1691,9 @@ fun PureRefBoardScreen(
                         }
                         .testTag("board_group_${group.id}")
                         .pointerInput(group.id, wPxInt, hPxInt) {
+                            var rawGroupX = 0f
+                            var rawGroupY = 0f
+                            var groupSnapExcludedIds: Set<String> = emptySet()
                             detectBoardElementTapAndDrag(
                                 pointerState = pointerState,
                                 canStartDrag = { latestCanDragGroupBody },
@@ -1466,13 +1714,49 @@ fun PureRefBoardScreen(
                                 },
                                 onDragStart = {
                                     onRecordDragSnapshot()
+                                    rawGroupX = latestGroup.x
+                                    rawGroupY = latestGroup.y
+                                    groupSnapExcludedIds = latestGroup.memberIds.toSet() + latestGroup.id
                                     selection = BoardSelection.Group(latestGroup.id)
                                 },
-                                onDragEnd = { onPersistBoard() },
-                                onDragCancel = { onCancelDragSnapshot() },
-                                onMultiTouchAbort = { onCancelDragSnapshot() }
+                                onDragEnd = {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onPersistBoard()
+                                },
+                                onDragCancel = {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onCancelDragSnapshot()
+                                },
+                                onMultiTouchAbort = {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onCancelDragSnapshot()
+                                }
                             ) { dragAmount ->
-                                onMoveGroupBy(latestGroup.id, dragAmount.x * dpPerLocalPxX, dragAmount.y * dpPerLocalPxY)
+                                val dxDp = dragAmount.x * dpPerLocalPxX
+                                val dyDp = dragAmount.y * dpPerLocalPxY
+                                val curGrp = latestGroup
+                                if (currentSnapEnabled) {
+                                    rawGroupX += dxDp
+                                    rawGroupY += dyDp
+                                    val snapped = computeSnap(
+                                        selfId = curGrp.id,
+                                        rawX = rawGroupX,
+                                        rawY = rawGroupY,
+                                        w = curGrp.widthDp,
+                                        h = curGrp.heightDp,
+                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds }
+                                    )
+                                    snapGuideX = snapped.guideX
+                                    snapGuideY = snapped.guideY
+                                    onMoveGroupBy(curGrp.id, snapped.x - curGrp.x, snapped.y - curGrp.y)
+                                } else {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onMoveGroupBy(curGrp.id, dxDp, dyDp)
+                                }
                             }
                         }
                 )
@@ -1766,17 +2050,40 @@ fun PureRefBoardScreen(
                                     Box(modifier = mirrorMod.background(Color(0xFF0E0F12)))
                                 }
                             } else if (isBlurred) {
-                                val initialBlur = remember(item.filePath, item.blurRadius) {
-                                    PixelatedImageHelper.getCachedBlurredFromFile(item.filePath, item.blurRadius)
-                                        ?.asImageBitmap()
+                                val initialBlur = remember(
+                                    item.filePath,
+                                    item.blurRadius,
+                                    item.cropLeft,
+                                    item.cropTop,
+                                    item.cropRight,
+                                    item.cropBottom
+                                ) {
+                                    PixelatedImageHelper.getCachedBlurredFromFile(
+                                        filePath = item.filePath,
+                                        radius = item.blurRadius,
+                                        cropLeft = item.cropLeft,
+                                        cropTop = item.cropTop,
+                                        cropRight = item.cropRight,
+                                        cropBottom = item.cropBottom
+                                    )?.asImageBitmap()
                                 }
                                 val blurBmp by produceState<ImageBitmap?>(
                                     initialValue = initialBlur,
                                     item.filePath,
-                                    item.blurRadius
+                                    item.blurRadius,
+                                    item.cropLeft,
+                                    item.cropTop,
+                                    item.cropRight,
+                                    item.cropBottom
                                 ) {
-                                    value = PixelatedImageHelper.loadBlurredFromFile(item.filePath, item.blurRadius)
-                                        ?.asImageBitmap()
+                                    value = PixelatedImageHelper.loadBlurredFromFile(
+                                        filePath = item.filePath,
+                                        radius = item.blurRadius,
+                                        cropLeft = item.cropLeft,
+                                        cropTop = item.cropTop,
+                                        cropRight = item.cropRight,
+                                        cropBottom = item.cropBottom
+                                    )?.asImageBitmap()
                                 }
                                 if (blurBmp != null) {
                                     Image(
@@ -2070,6 +2377,7 @@ fun PureRefBoardScreen(
                                         .align(Alignment.BottomEnd)
                                         .padding(handlePadDp)
                                         .size(handleSizeDp)
+                                        .testTag("board_resize_handle_${item.id}")
                                         .onGloballyPositioned { handleCoordsRef[0] = it }
                                         .pointerInput(item.id) {
                                             awaitEachGesture {
@@ -2103,6 +2411,8 @@ fun PureRefBoardScreen(
                                                 val abortCb: () -> Unit = {
                                                     if (!aborted) {
                                                         aborted = true
+                                                        snapGuideX = null
+                                                        snapGuideY = null
                                                         if (started) {
                                                             started = false
                                                             latestOnCancel()
@@ -2124,6 +2434,8 @@ fun PureRefBoardScreen(
                                                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                                         if (!change.pressed || change.changedToUpIgnoreConsumed()) {
                                                             change.consume()
+                                                            snapGuideX = null
+                                                            snapGuideY = null
                                                             if (started && !aborted) {
                                                                 started = false
                                                                 latestOnPersist()
@@ -2149,7 +2461,28 @@ fun PureRefBoardScreen(
                                                             val localDx = worldDx * cosA + worldDy * sinA
                                                             val localDyAsWidth = (-worldDx * sinA + worldDy * cosA) * r
                                                             val deltaFromStart = localDx * 0.65f + localDyAsWidth * 0.35f
-                                                            val targetW = (startWidthDp + deltaFromStart).coerceIn(84f, 520f)
+                                                            val rawTargetW = (startWidthDp + deltaFromStart).coerceIn(84f, 520f)
+                                                            val targetW = if (currentSnapResizeEnabled) {
+                                                                val snapped = computeResizeSnap(
+                                                                    selfId = cur.id,
+                                                                    rawWidthDp = rawTargetW,
+                                                                    x = cur.x,
+                                                                    y = cur.y,
+                                                                    aspectRatio = r,
+                                                                    rotationDeg = cur.rotationDeg,
+                                                                    isNote = false,
+                                                                    minWidthDp = 84f,
+                                                                    maxWidthDp = 520f,
+                                                                    others = currentSnapBounds
+                                                                )
+                                                                snapGuideX = snapped.guideX
+                                                                snapGuideY = snapped.guideY
+                                                                snapped.widthDp
+                                                            } else {
+                                                                snapGuideX = null
+                                                                snapGuideY = null
+                                                                rawTargetW
+                                                            }
                                                             val stepDelta = targetW - lastAppliedWidthDp
                                                             if (abs(stepDelta) >= 0.25f) {
                                                                 lastAppliedWidthDp = targetW
@@ -2158,6 +2491,8 @@ fun PureRefBoardScreen(
                                                         }
                                                     }
                                                 } finally {
+                                                    snapGuideX = null
+                                                    snapGuideY = null
                                                     isResizingItem = false
                                                     if (pointerState.pendingChildDragCount > 0) {
                                                         pointerState.pendingChildDragCount--
@@ -2222,6 +2557,9 @@ fun PureRefBoardScreen(
                         .testTag("board_group_header_${group.id}")
                         .pointerInput(group.id) {
                             var prevSelection: BoardSelection? = null
+                            var rawGroupX = 0f
+                            var rawGroupY = 0f
+                            var groupSnapExcludedIds: Set<String> = emptySet()
                             detectBoardElementTapAndDrag(
                                 pointerState = pointerState,
                                 canStartDrag = { latestCanDragHeader },
@@ -2240,14 +2578,25 @@ fun PureRefBoardScreen(
                                 onDragStart = {
                                     onRecordDragSnapshot()
                                     prevSelection = selection
+                                    rawGroupX = latestGroup.x
+                                    rawGroupY = latestGroup.y
+                                    groupSnapExcludedIds = latestGroup.memberIds.toSet() + latestGroup.id
                                     selection = BoardSelection.Group(latestGroup.id)
                                 },
-                                onDragEnd = { onPersistBoard() },
+                                onDragEnd = {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onPersistBoard()
+                                },
                                 onDragCancel = {
+                                    snapGuideX = null
+                                    snapGuideY = null
                                     selection = prevSelection
                                     onCancelDragSnapshot()
                                 },
                                 onMultiTouchAbort = {
+                                    snapGuideX = null
+                                    snapGuideY = null
                                     selection = prevSelection
                                     onCancelDragSnapshot()
                                 }
@@ -2255,7 +2604,26 @@ fun PureRefBoardScreen(
                                 val zoomNow = latestLayoutZoom
                                 val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
                                 val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
-                                onMoveGroupBy(latestGroup.id, dxDp, dyDp)
+                                val curGrp = latestGroup
+                                if (currentSnapEnabled) {
+                                    rawGroupX += dxDp
+                                    rawGroupY += dyDp
+                                    val snapped = computeSnap(
+                                        selfId = curGrp.id,
+                                        rawX = rawGroupX,
+                                        rawY = rawGroupY,
+                                        w = curGrp.widthDp,
+                                        h = curGrp.heightDp,
+                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds }
+                                    )
+                                    snapGuideX = snapped.guideX
+                                    snapGuideY = snapped.guideY
+                                    onMoveGroupBy(curGrp.id, snapped.x - curGrp.x, snapped.y - curGrp.y)
+                                } else {
+                                    snapGuideX = null
+                                    snapGuideY = null
+                                    onMoveGroupBy(curGrp.id, dxDp, dyDp)
+                                }
                             }
                         }
                 ) {
@@ -2324,6 +2692,11 @@ fun PureRefBoardScreen(
                                 transformOrigin = TransformOrigin(0f, 0f)
                             }
                             .unboundedFixedWidth(displayWidthDp.dp)
+                            .onSizeChanged { sz ->
+                                val hDp = sz.height / (densityPx * layoutZoom).coerceAtLeast(0.01f)
+                                if (hDp > 10f) noteHeightsDp[note.id] = hDp
+                            }
+                            .testTag("board_note_${note.id}")
                             .pointerInput(note.id) {
                                 var rawX = 0f
                                 var rawY = 0f
@@ -2405,7 +2778,7 @@ fun PureRefBoardScreen(
                                                 rawX = rawX,
                                                 rawY = rawY,
                                                 w = latestNote.widthDp,
-                                                h = 100f,
+                                                h = noteHeightsDp[latestNote.id] ?: 100f,
                                                 others = currentSnapBounds
                                             )
                                             snapGuideX = snapped.guideX
@@ -2511,6 +2884,7 @@ fun PureRefBoardScreen(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
                                         .size(26.dp)
+                                        .testTag("board_note_resize_handle_${note.id}")
                                         .onGloballyPositioned { noteHandleCoordsRef[0] = it }
                                         .pointerInput(note.id) {
                                             awaitEachGesture {
@@ -2541,6 +2915,8 @@ fun PureRefBoardScreen(
                                                 val abortCb: () -> Unit = {
                                                     if (!aborted) {
                                                         aborted = true
+                                                        snapGuideX = null
+                                                        snapGuideY = null
                                                         if (started) {
                                                             started = false
                                                             latestOnCancelNote()
@@ -2563,6 +2939,8 @@ fun PureRefBoardScreen(
                                                         val change = event.changes.firstOrNull { it.id == pointerId } ?: break
                                                         if (!change.pressed || change.changedToUpIgnoreConsumed()) {
                                                             change.consume()
+                                                            snapGuideX = null
+                                                            snapGuideY = null
                                                             if (started && !aborted) {
                                                                 started = false
                                                                 latestOnPersistNote()
@@ -2579,7 +2957,29 @@ fun PureRefBoardScreen(
                                                         if (started && !aborted) {
                                                             val pxPerBoardDp = (latestZoom * densityPx).coerceAtLeast(0.05f)
                                                             val deltaFromStart = totalRootDelta.x / pxPerBoardDp
-                                                            val targetW = (startWidthDp + deltaFromStart).coerceIn(110f, 360f)
+                                                            val rawTargetW = (startWidthDp + deltaFromStart).coerceIn(110f, 360f)
+                                                            val targetW = if (currentSnapResizeEnabled) {
+                                                                val curN = latestNote
+                                                                val snapped = computeResizeSnap(
+                                                                    selfId = curN.id,
+                                                                    rawWidthDp = rawTargetW,
+                                                                    x = curN.x,
+                                                                    y = curN.y,
+                                                                    aspectRatio = 1f,
+                                                                    rotationDeg = 0f,
+                                                                    isNote = true,
+                                                                    minWidthDp = 110f,
+                                                                    maxWidthDp = 360f,
+                                                                    others = currentSnapBounds
+                                                                )
+                                                                snapGuideX = snapped.guideX
+                                                                snapGuideY = snapped.guideY
+                                                                snapped.widthDp
+                                                            } else {
+                                                                snapGuideX = null
+                                                                snapGuideY = null
+                                                                rawTargetW
+                                                            }
                                                             val stepDelta = targetW - lastAppliedNoteWidthDp
                                                             if (abs(stepDelta) >= 0.25f) {
                                                                 lastAppliedNoteWidthDp = targetW
@@ -2588,6 +2988,8 @@ fun PureRefBoardScreen(
                                                         }
                                                     }
                                                 } finally {
+                                                    snapGuideX = null
+                                                    snapGuideY = null
                                                     if (pointerState.pendingChildDragCount > 0) {
                                                         pointerState.pendingChildDragCount--
                                                     }
@@ -2759,10 +3161,9 @@ fun PureRefBoardScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                             modifier = Modifier.testTag("board_empty_pinterest_button")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.CloudDownload,
+                            PinterestLogoIcon(
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                size = 18.dp
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(strings.pinterestImportTitle, maxLines = 1, softWrap = false)
@@ -2885,46 +3286,22 @@ fun PureRefBoardScreen(
                         Icon(Icons.AutoMirrored.Rounded.Redo, contentDescription = strings.boardRedoDesc)
                     }
                     IconButton(
-                        onClick = { showCreateNoteDialog = true },
-                        modifier = Modifier.testTag("board_add_note_button")
-                    ) {
-                        Icon(Icons.Rounded.NoteAdd, contentDescription = strings.boardNewNoteTitle)
-                    }
-                    IconButton(
                         onClick = {
-                            photoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                            )
+                            val next = !showAddMenuPopover
+                            showAddMenuPopover = next
+                            if (next) showFiltersPopover = false
                         },
-                        modifier = Modifier.testTag("board_import_button")
+                        colors = if (showAddMenuPopover) {
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.primary
+                            )
+                        } else {
+                            IconButtonDefaults.iconButtonColors()
+                        },
+                        modifier = Modifier.testTag("board_add_menu_button")
                     ) {
-                        Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = strings.boardImagesBtn)
-                    }
-                    IconButton(
-                        onClick = { showYouTubeDialog = true },
-                        modifier = Modifier.testTag("board_add_youtube_button")
-                    ) {
-                        Icon(Icons.Rounded.SmartDisplay, contentDescription = strings.boardAddYouTubeBtn)
-                    }
-                    if (showFbxImport) {
-                        IconButton(
-                            onClick = { fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-                            modifier = Modifier.testTag("board_import_fbx_button")
-                        ) {
-                            Icon(Icons.Rounded.ViewInAr, contentDescription = strings.importFbxBtn)
-                        }
-                    }
-                    IconButton(
-                        onClick = { showPinterestDialog = true },
-                        modifier = Modifier.testTag("board_pinterest_import_button")
-                    ) {
-                        Icon(Icons.Rounded.CloudDownload, contentDescription = strings.pinterestImportTitle)
-                    }
-                    IconButton(
-                        onClick = { pasteImagesFromClipboard() },
-                        modifier = Modifier.testTag("board_paste_button")
-                    ) {
-                        Icon(Icons.Rounded.ContentPaste, contentDescription = strings.clipboardPasteImageBtn)
+                        Icon(Icons.Rounded.Add, contentDescription = strings.boardAddMenuDesc)
                     }
                     VerticalDivider(
                         modifier = Modifier
@@ -2951,6 +3328,8 @@ fun PureRefBoardScreen(
                                 multiSelectedIds = emptySet()
                             } else {
                                 selection = null
+                                showAddMenuPopover = false
+                                showFiltersPopover = false
                             }
                         },
                         colors = if (multiSelectMode) {
@@ -2989,8 +3368,15 @@ fun PureRefBoardScreen(
                         )
                     }
                     IconButton(
-                        onClick = { snapEnabled = !snapEnabled },
-                        colors = if (snapEnabled) {
+                        onClick = {
+                            val next = !showSnapMenuPopover
+                            showSnapMenuPopover = next
+                            if (next) {
+                                showAddMenuPopover = false
+                                showFiltersPopover = false
+                            }
+                        },
+                        colors = if (anySnapEnabled || showSnapMenuPopover) {
                             IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.primary
@@ -3000,7 +3386,7 @@ fun PureRefBoardScreen(
                         },
                         modifier = Modifier.testTag("board_snap_button")
                     ) {
-                        Icon(Icons.Rounded.GridOn, contentDescription = strings.boardSnapDesc)
+                        Icon(BoardSnapMagnetIcon, contentDescription = strings.boardSnapDesc)
                     }
                     IconButton(
                         onClick = { globalGrayscale = !globalGrayscale },
@@ -3023,6 +3409,9 @@ fun PureRefBoardScreen(
                                 selection = null
                                 multiSelectMode = false
                                 multiSelectedIds = emptySet()
+                                showAddMenuPopover = false
+                                showFiltersPopover = false
+                                showSnapMenuPopover = false
                             } else {
                                 sampledBoardHex = null
                             }
@@ -3057,8 +3446,8 @@ fun PureRefBoardScreen(
                         Icon(Icons.Rounded.GridView, contentDescription = strings.boardArrangeGridDesc)
                     }
                     IconButton(
-                        onClick = { toggleFloatingBoardWindow() },
-                        colors = if (isFloatingBoardRunning) {
+                        onClick = { showFloatingWindowsDialog = true },
+                        colors = if (isFloatingBoardRunning || floatingImageWindows.isNotEmpty()) {
                             IconButtonDefaults.filledTonalIconButtonColors(
                                 containerColor = MaterialTheme.colorScheme.primaryContainer,
                                 contentColor = MaterialTheme.colorScheme.primary
@@ -3094,7 +3483,7 @@ fun PureRefBoardScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 4.dp, vertical = 4.dp)
                 ) {
-                    // Row 1: Boards Icon, Undo, Redo, Add Note, Add Images, Pinterest, Floating Window, Fullscreen
+                    // Row 1: Boards Icon, Undo, Redo, Add Menu (+), Floating Window, Fullscreen
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -3134,68 +3523,32 @@ fun PureRefBoardScreen(
                         }
 
                         IconButton(
-                            onClick = { showCreateNoteDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("board_add_note_button")
-                        ) {
-                            Icon(Icons.Rounded.NoteAdd, contentDescription = strings.boardNewNoteTitle)
-                        }
-
-                        IconButton(
                             onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                val next = !showAddMenuPopover
+                                showAddMenuPopover = next
+                                if (next) {
+                                    showFiltersPopover = false
+                                    showSnapMenuPopover = false
+                                }
+                            },
+                            colors = if (showAddMenuPopover) {
+                                IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary
                                 )
+                            } else {
+                                IconButtonDefaults.iconButtonColors()
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .testTag("board_import_button")
+                                .testTag("board_add_menu_button")
                         ) {
-                            Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = strings.boardImagesBtn)
+                            Icon(Icons.Rounded.Add, contentDescription = strings.boardAddMenuDesc)
                         }
 
                         IconButton(
-                            onClick = { showYouTubeDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("board_add_youtube_button")
-                        ) {
-                            Icon(Icons.Rounded.SmartDisplay, contentDescription = strings.boardAddYouTubeBtn)
-                        }
-
-                        if (showFbxImport) {
-                            IconButton(
-                                onClick = { fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*")) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("board_import_fbx_button")
-                            ) {
-                                Icon(Icons.Rounded.ViewInAr, contentDescription = strings.importFbxBtn)
-                            }
-                        }
-
-                        IconButton(
-                            onClick = { showPinterestDialog = true },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("board_pinterest_import_button")
-                        ) {
-                            Icon(Icons.Rounded.CloudDownload, contentDescription = strings.pinterestImportTitle)
-                        }
-
-                        IconButton(
-                            onClick = { pasteImagesFromClipboard() },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("board_paste_button")
-                        ) {
-                            Icon(Icons.Rounded.ContentPaste, contentDescription = strings.clipboardPasteImageBtn)
-                        }
-
-                        IconButton(
-                            onClick = { toggleFloatingBoardWindow() },
-                            colors = if (isFloatingBoardRunning) {
+                            onClick = { showFloatingWindowsDialog = true },
+                            colors = if (isFloatingBoardRunning || floatingImageWindows.isNotEmpty()) {
                                 IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.primary
@@ -3220,7 +3573,7 @@ fun PureRefBoardScreen(
                         }
                     }
 
-                    // Row 2: Zoom Reset/Center, Multi-select, Lock All, Snap, Grayscale, Arrange Grid
+                    // Row 2: Zoom Reset/Center, Multi-select, Lock All, Snap (Magnet), Grayscale, Eyedropper, Arrange Grid
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
@@ -3247,6 +3600,8 @@ fun PureRefBoardScreen(
                                     multiSelectedIds = emptySet()
                                 } else {
                                     selection = null
+                                    showAddMenuPopover = false
+                                    showFiltersPopover = false
                                 }
                             },
                             colors = if (multiSelectMode) {
@@ -3287,8 +3642,15 @@ fun PureRefBoardScreen(
                         }
 
                         IconButton(
-                            onClick = { snapEnabled = !snapEnabled },
-                            colors = if (snapEnabled) {
+                            onClick = {
+                                val next = !showSnapMenuPopover
+                                showSnapMenuPopover = next
+                                if (next) {
+                                    showAddMenuPopover = false
+                                    showFiltersPopover = false
+                                }
+                            },
+                            colors = if (anySnapEnabled || showSnapMenuPopover) {
                                 IconButtonDefaults.filledTonalIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primaryContainer,
                                     contentColor = MaterialTheme.colorScheme.primary
@@ -3298,7 +3660,7 @@ fun PureRefBoardScreen(
                             },
                             modifier = Modifier.testTag("board_snap_button")
                         ) {
-                            Icon(Icons.Rounded.GridOn, contentDescription = strings.boardSnapDesc)
+                            Icon(BoardSnapMagnetIcon, contentDescription = strings.boardSnapDesc)
                         }
 
                         IconButton(
@@ -3323,6 +3685,9 @@ fun PureRefBoardScreen(
                                     selection = null
                                     multiSelectMode = false
                                     multiSelectedIds = emptySet()
+                                    showAddMenuPopover = false
+                                    showFiltersPopover = false
+                                    showSnapMenuPopover = false
                                 } else {
                                     sampledBoardHex = null
                                 }
@@ -3358,6 +3723,136 @@ fun PureRefBoardScreen(
                             Icon(Icons.Rounded.GridView, contentDescription = strings.boardArrangeGridDesc)
                         }
                     }
+                }
+            }
+        }
+
+        if (!isFullscreen && showSnapMenuPopover) {
+            @OptIn(ExperimentalLayoutApi::class)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = if (isCompactLandscape) 60.dp else 116.dp,
+                        start = 12.dp,
+                        end = 12.dp
+                    )
+                    .widthIn(max = if (isCompactLandscape) 520.dp else 400.dp)
+                    .testTag("board_snap_popover"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 8.dp
+            ) {
+                FlowRow(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BoardMenuActionChip(
+                        icon = BoardSnapMagnetIcon,
+                        label = strings.boardSnapMoveLabel,
+                        selected = snapEnabled,
+                        onClick = { snapEnabled = !snapEnabled },
+                        modifier = Modifier.testTag("board_snap_move_chip")
+                    )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.OpenInFull,
+                        label = strings.boardSnapScaleLabel,
+                        selected = snapResizeEnabled,
+                        onClick = { snapResizeEnabled = !snapResizeEnabled },
+                        modifier = Modifier.testTag("board_snap_scale_chip")
+                    )
+                }
+            }
+        }
+
+        if (!isFullscreen && showAddMenuPopover) {
+            @OptIn(ExperimentalLayoutApi::class)
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(
+                        top = if (isCompactLandscape) 60.dp else 116.dp,
+                        start = 12.dp,
+                        end = 12.dp
+                    )
+                    .widthIn(max = if (isCompactLandscape) 620.dp else 440.dp)
+                    .testTag("board_add_menu_popover"),
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                shadowElevation = 8.dp
+            ) {
+                FlowRow(
+                    modifier = Modifier.padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.NoteAdd,
+                        label = strings.boardNewNoteTitle,
+                        onClick = {
+                            showAddMenuPopover = false
+                            showCreateNoteDialog = true
+                        },
+                        modifier = Modifier.testTag("board_add_note_button")
+                    )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.AddPhotoAlternate,
+                        label = strings.boardImagesBtn,
+                        onClick = {
+                            showAddMenuPopover = false
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        modifier = Modifier.testTag("board_import_button")
+                    )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.SmartDisplay,
+                        label = strings.boardAddYouTubeBtn,
+                        onClick = {
+                            showAddMenuPopover = false
+                            showYouTubeDialog = true
+                        },
+                        modifier = Modifier.testTag("board_add_youtube_button")
+                    )
+                    if (showFbxImport) {
+                        BoardMenuActionChip(
+                            icon = Icons.Rounded.ViewInAr,
+                            label = strings.importFbxBtn,
+                            onClick = {
+                                showAddMenuPopover = false
+                                fbxDocumentLauncher.launch(arrayOf("application/octet-stream", "*/*"))
+                            },
+                            modifier = Modifier.testTag("board_import_fbx_button")
+                        )
+                    }
+                    BoardMenuActionChip(
+                        icon = null,
+                        leadingContent = {
+                            PinterestLogoIcon(
+                                contentDescription = null,
+                                size = 18.dp
+                            )
+                        },
+                        label = strings.pinterestImportTitle,
+                        onClick = {
+                            showAddMenuPopover = false
+                            showPinterestDialog = true
+                        },
+                        modifier = Modifier.testTag("board_pinterest_import_button")
+                    )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.ContentPaste,
+                        label = strings.clipboardPasteImageBtn,
+                        onClick = {
+                            showAddMenuPopover = false
+                            pasteImagesFromClipboard()
+                        },
+                        modifier = Modifier.testTag("board_paste_button")
+                    )
                 }
             }
         }
@@ -3516,48 +4011,187 @@ fun PureRefBoardScreen(
             val isSelYouTube = selectedImage.isYouTubeCard
             val isSelFbx = selectedImage.isFbxModel
             val isSelYouTubePlaying = isSelYouTube && playingYouTubeItemId == selectedImage.id
+            val isPix = isValidPixelGridCode(selectedImage.pixelDim)
+            val isBlurred = selectedImage.blurRadius > 0.5f
+            val hasActiveImageFilters = (!isSelYouTube && !isSelFbx && (
+                selectedImage.isGrayscale ||
+                    isPix ||
+                    (showCardBlur && isBlurred)
+                )) || selectedImage.opacity < 0.99f
+
             Column(
                 modifier = dockModifier.widthIn(max = if (isCompactLandscape) 720.dp else 580.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(if (isCompactLandscape) 3.dp else 6.dp)
             ) {
-                if (showOpacitySlider) {
+                if (showFiltersPopover) {
+                    var blurSliderUndoRecorded by remember(selectedImage.id) { mutableStateOf(false) }
+                    var opacitySliderUndoRecorded by remember(selectedImage.id) { mutableStateOf(false) }
+                    val blurPercent = if (!isBlurred) {
+                        0
+                    } else {
+                        ((selectedImage.blurRadius.coerceIn(4f, 40f) / 40f) * 100f).roundToInt().coerceIn(5, 100)
+                    }
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        shadowElevation = 4.dp,
-                        modifier = Modifier.fillMaxWidth()
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("board_filters_popover")
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Opacity,
-                                contentDescription = strings.boardOpacityLabel,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "${(selectedImage.opacity * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            Slider(
-                                value = selectedImage.opacity.coerceIn(0.10f, 1f),
-                                onValueChange = { onSetItemOpacity(selectedImage.id, it, false) },
-                                onValueChangeFinished = {
-                                    onSetItemOpacity(selectedImage.id, selectedImage.opacity.coerceIn(0.10f, 1f), true)
-                                },
-                                valueRange = 0.10f..1f,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("board_item_opacity_slider")
-                            )
+                            if (!isSelYouTube && !isSelFbx) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    BoardMenuActionChip(
+                                        icon = Icons.Rounded.Contrast,
+                                        label = strings.cardsGrayscaleDesc,
+                                        selected = selectedImage.isGrayscale,
+                                        onClick = { onToggleGrayscale(selectedImage.id) },
+                                        modifier = Modifier.testTag("board_image_grayscale_button")
+                                    )
+                                    if (showCardBlur) {
+                                        BoardMenuActionChip(
+                                            icon = Icons.Rounded.BlurOn,
+                                            label = strings.blurChipLabel,
+                                            selected = isBlurred,
+                                            onClick = { onToggleBlur(selectedImage.id) },
+                                            modifier = Modifier.testTag("board_image_blur_button")
+                                        )
+                                        if (isBlurred && !hideFilterSavePngButtons) {
+                                            IconButton(
+                                                onClick = {
+                                                    exportBoardBlurPng(
+                                                        filePath = selectedImage.filePath,
+                                                        blurRadius = selectedImage.blurRadius,
+                                                        cropLeft = selectedImage.cropLeft,
+                                                        cropTop = selectedImage.cropTop,
+                                                        cropRight = selectedImage.cropRight,
+                                                        cropBottom = selectedImage.cropBottom
+                                                    )
+                                                },
+                                                modifier = Modifier.testTag("board_export_blur_png_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Download,
+                                                    contentDescription = strings.exportBlurPngDesc,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    BoardMenuActionChip(
+                                        icon = Icons.Rounded.GridOn,
+                                        label = if (isPix) formatPixelGridLabel(selectedImage.pixelDim) else strings.cardsPixelationDesc,
+                                        selected = isPix,
+                                        onClick = { onCyclePixelDim(selectedImage.id) },
+                                        modifier = Modifier.testTag("board_image_pixel_button")
+                                    )
+                                    if (isPix && !hideFilterSavePngButtons) {
+                                        IconButton(
+                                            onClick = { exportBoardPixelPng(selectedImage.filePath, selectedImage.pixelDim) },
+                                            modifier = Modifier.testTag("board_export_pixel_png_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Download,
+                                                contentDescription = strings.exportPixelPngDesc,
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                                if (showCardBlur) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.BlurOn,
+                                            contentDescription = strings.blurChipLabel,
+                                            tint = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "${blurPercent}%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.widthIn(min = 36.dp)
+                                        )
+                                        Slider(
+                                            value = blurPercent.toFloat(),
+                                            onValueChange = { pct ->
+                                                if (!blurSliderUndoRecorded) {
+                                                    onRecordDragSnapshot()
+                                                    blurSliderUndoRecorded = true
+                                                }
+                                                val nextRadius = if (pct <= 1f) {
+                                                    0f
+                                                } else {
+                                                    (pct / 100f * 40f).coerceIn(4f, 40f)
+                                                }
+                                                onSetItemBlur(selectedImage.id, nextRadius, false)
+                                            },
+                                            onValueChangeFinished = {
+                                                blurSliderUndoRecorded = false
+                                                onSetItemBlur(selectedImage.id, selectedImage.blurRadius, true)
+                                            },
+                                            valueRange = 0f..100f,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("board_item_blur_slider")
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Opacity,
+                                    contentDescription = strings.boardOpacityLabel,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "${(selectedImage.opacity * 100f).roundToInt()}%",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.widthIn(min = 36.dp)
+                                )
+                                Slider(
+                                    value = selectedImage.opacity.coerceIn(0.10f, 1f),
+                                    onValueChange = { nextOpacity ->
+                                        if (!opacitySliderUndoRecorded) {
+                                            onRecordDragSnapshot()
+                                            opacitySliderUndoRecorded = true
+                                        }
+                                        onSetItemOpacity(selectedImage.id, nextOpacity, false)
+                                    },
+                                    onValueChangeFinished = {
+                                        opacitySliderUndoRecorded = false
+                                        onSetItemOpacity(selectedImage.id, selectedImage.opacity.coerceIn(0.10f, 1f), true)
+                                    },
+                                    valueRange = 0.10f..1f,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("board_item_opacity_slider")
+                                )
+                            }
                         }
                     }
                 }
@@ -3660,92 +4294,29 @@ fun PureRefBoardScreen(
                                     tint = if (selectedImage.hasCrop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                 )
                             }
-                            IconButton(onClick = { onToggleGrayscale(selectedImage.id) }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Contrast,
-                                    contentDescription = strings.cardsGrayscaleDesc,
-                                    tint = if (selectedImage.isGrayscale) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            val isPix = isValidPixelGridCode(selectedImage.pixelDim)
-                            Surface(
-                                onClick = { onCyclePixelDim(selectedImage.id) },
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isPix) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                                modifier = Modifier.testTag("board_image_pixel_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.GridOn,
-                                        contentDescription = strings.cardsPixelationDesc,
-                                        tint = if (isPix) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(19.dp)
-                                    )
-                                    if (isPix) {
-                                        Text(
-                                            text = formatPixelGridLabel(selectedImage.pixelDim),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    }
-                                }
-                            }
-                            if (isPix && !hideFilterSavePngButtons) {
-                                IconButton(
-                                    onClick = { exportBoardPixelPng(selectedImage.filePath, selectedImage.pixelDim) },
-                                    modifier = Modifier.testTag("board_export_pixel_png_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Download,
-                                        contentDescription = strings.exportPixelPngDesc,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            if (showCardBlur) {
-                                val isBlurred = selectedImage.blurRadius > 0.5f
-                                IconButton(
-                                    onClick = { onToggleBlur(selectedImage.id) },
-                                    modifier = Modifier.testTag("board_image_blur_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.BlurOn,
-                                        contentDescription = strings.blurChipLabel,
-                                        tint = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                if (isBlurred && !hideFilterSavePngButtons) {
-                                    IconButton(
-                                        onClick = { exportBoardBlurPng(selectedImage.filePath, selectedImage.blurRadius) },
-                                        modifier = Modifier.testTag("board_export_blur_png_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Download,
-                                            contentDescription = strings.exportBlurPngDesc,
-                                            tint = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
-                                }
-                            }
                         }
                         IconButton(
-                            onClick = { showOpacitySlider = !showOpacitySlider },
-                            modifier = Modifier.testTag("board_item_opacity_button")
+                            onClick = {
+                                val next = !showFiltersPopover
+                                showFiltersPopover = next
+                                if (next) {
+                                    showAddMenuPopover = false
+                                    showSnapMenuPopover = false
+                                }
+                            },
+                            colors = if (showFiltersPopover || hasActiveImageFilters) {
+                                IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    contentColor = MaterialTheme.colorScheme.primary
+                                )
+                            } else {
+                                IconButtonDefaults.iconButtonColors()
+                            },
+                            modifier = Modifier.testTag("board_filters_menu_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Opacity,
-                                contentDescription = strings.boardOpacityLabel,
-                                tint = if (showOpacitySlider || selectedImage.opacity < 0.99f) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                }
+                                imageVector = Icons.Rounded.Tune,
+                                contentDescription = strings.boardFiltersMenuDesc
                             )
                         }
                         IconButton(
@@ -3756,6 +4327,17 @@ fun PureRefBoardScreen(
                                 imageVector = Icons.Rounded.CenterFocusStrong,
                                 contentDescription = strings.boardFocusSelectionDesc
                             )
+                        }
+                        if (!isSelYouTube && !isSelFbx) {
+                            IconButton(
+                                onClick = { floatSelectedBoardImage(selectedImage) },
+                                modifier = Modifier.testTag("board_float_selected_image_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureInPictureAlt,
+                                    contentDescription = strings.floatingImagesSendAction
+                                )
+                            }
                         }
                         IconButton(onClick = { onToggleLock(selectedImage.id) }) {
                             Icon(
@@ -3779,6 +4361,7 @@ fun PureRefBoardScreen(
                                 val id = selectedImage.id
                                 pendingDeleteAction = {
                                     selection = null
+                                    showFiltersPopover = false
                                     playingYouTubeItemId = null
                                     onDeleteItem(id)
                                 }
@@ -3961,6 +4544,99 @@ private fun computeSnap(
     }
 
     return SnapOutcome(x = bestX, y = bestY, guideX = guideX, guideY = guideY)
+}
+
+internal fun computeResizeSnap(
+    selfId: String,
+    rawWidthDp: Float,
+    x: Float,
+    y: Float,
+    aspectRatio: Float,
+    rotationDeg: Float,
+    isNote: Boolean,
+    minWidthDp: Float,
+    maxWidthDp: Float,
+    others: List<SnapBounds>,
+    thresholdDp: Float = 8f,
+    gapDp: Float = 8f
+): ResizeSnapOutcome {
+    val clampedRaw = rawWidthDp.coerceIn(minWidthDp, maxWidthDp)
+    val safeRatio = aspectRatio.coerceIn(0.20f, 5.0f)
+    var bestW = clampedRaw
+    var bestDiff = thresholdDp + 1f
+    var guideX: Float? = null
+    var guideY: Float? = null
+
+    fun considerCandidate(candW: Float, gX: Float?, gY: Float?) {
+        if (!candW.isFinite()) return
+        val clampedCand = candW.coerceIn(minWidthDp, maxWidthDp)
+        val diff = abs(clampedCand - clampedRaw)
+        if (diff <= thresholdDp && diff < bestDiff) {
+            bestDiff = diff
+            bestW = clampedCand
+            guideX = gX
+            guideY = gY
+        }
+    }
+
+    val rawH = clampedRaw / safeRatio
+    val (_, rawRotH) = if (isNote) clampedRaw to 0f else rotatedBoundsExtents(clampedRaw, rawH, rotationDeg)
+    val (unitRotW, unitRotH) = if (isNote) 1f to 0f else rotatedBoundsExtents(1f, 1f / safeRatio, rotationDeg)
+
+    for (other in others) {
+        if (other.id == selfId) continue
+        val oRight = other.x + other.w
+        val oBottom = other.y + other.h
+
+        if (isNote) {
+            // 1. Match note width to other image/note/group width
+            val edgeX = x + other.w
+            considerCandidate(other.w, edgeX, null)
+            // 2. Align note right edge to other's left, right, or gap-left
+            considerCandidate(other.x - x, other.x, null)
+            considerCandidate(oRight - x, oRight, null)
+            considerCandidate((other.x - gapDp) - x, other.x - gapDp, null)
+        } else {
+            val (rotW, rotH) = rotatedBoundsExtents(clampedRaw, rawH, rotationDeg)
+            val cx = x + clampedRaw * 0.5f
+            val cy = y + rawH * 0.5f
+            val curLeft = cx - rotW * 0.5f
+            val curTop = cy - rotH * 0.5f
+
+            // 1. Match visual width (or rotated extent) to other element's width
+            val candFromW = if (unitRotW > 0.05f) other.w / unitRotW else other.w
+            val (mwRotW, _) = rotatedBoundsExtents(candFromW, candFromW / safeRatio, rotationDeg)
+            val mwRight = x + candFromW * 0.5f + mwRotW * 0.5f
+            considerCandidate(candFromW, mwRight, null)
+
+            // 2. Match visual height to other element's height
+            val candFromH = if (unitRotH > 0.05f) other.h / unitRotH else other.h * safeRatio
+            val (_, mhRotH) = rotatedBoundsExtents(candFromH, candFromH / safeRatio, rotationDeg)
+            val mhBottom = y + (candFromH / safeRatio) * 0.5f + mhRotH * 0.5f
+            considerCandidate(candFromH, null, mhBottom)
+
+            // 3. Align right bounding edge with other's left/right/gap
+            val kX = (0.5f + unitRotW * 0.5f).coerceAtLeast(0.1f)
+            considerCandidate((other.x - x) / kX, other.x, null)
+            considerCandidate((oRight - x) / kX, oRight, null)
+            considerCandidate(((other.x - gapDp) - x) / kX, other.x - gapDp, null)
+
+            // 4. Align bottom bounding edge with other's top/bottom/gap
+            val kY = ((0.5f / safeRatio) + unitRotH * 0.5f).coerceAtLeast(0.1f)
+            considerCandidate((other.y - y) / kY, null, other.y)
+            considerCandidate((oBottom - y) / kY, null, oBottom)
+            considerCandidate(((other.y - gapDp) - y) / kY, null, other.y - gapDp)
+        }
+    }
+
+    if (guideX == null && guideY == null) {
+        val gridW = ((clampedRaw / 16f).roundToInt() * 16f).coerceIn(minWidthDp, maxWidthDp)
+        if (abs(gridW - clampedRaw) <= 4.0f) {
+            bestW = gridW
+        }
+    }
+
+    return ResizeSnapOutcome(widthDp = bestW, guideX = guideX, guideY = guideY)
 }
 
 private suspend fun PointerInputScope.detectBoardCanvasGestures(
@@ -4550,6 +5226,90 @@ internal fun computeBoardItemDecodePx(
     val target = (screenMaxPx * scaleFactor).roundToInt().coerceIn(floorPx.coerceAtMost(tierCap), tierCap)
     val bucket = COMPACT_PERCENT_BUCKETS.firstOrNull { it >= target } ?: COMPACT_PERCENT_BUCKETS.last()
     return bucket to "lod_px_$bucket"
+}
+
+@Composable
+private fun BoardMenuActionChip(
+    icon: ImageVector?,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    leadingContent: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier.heightIn(min = 48.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            if (leadingContent != null) {
+                leadingContent()
+            } else if (icon != null) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private val BoardSnapMagnetIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BoardSnapMagnet",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(5f, 4f)
+            lineTo(9f, 4f)
+            lineTo(9f, 7f)
+            lineTo(5f, 7f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(15f, 4f)
+            lineTo(19f, 4f)
+            lineTo(19f, 7f)
+            lineTo(15f, 7f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(5f, 8.2f)
+            lineTo(9f, 8.2f)
+            lineTo(9f, 13f)
+            curveTo(9f, 14.66f, 10.34f, 16f, 12f, 16f)
+            curveTo(13.66f, 16f, 15f, 14.66f, 15f, 13f)
+            lineTo(15f, 8.2f)
+            lineTo(19f, 8.2f)
+            lineTo(19f, 13f)
+            curveTo(19f, 16.87f, 15.87f, 20f, 12f, 20f)
+            curveTo(8.13f, 20f, 5f, 16.87f, 5f, 13f)
+            close()
+        }
+    }.build()
 }
 
 

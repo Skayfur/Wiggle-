@@ -90,7 +90,7 @@ class ExampleUnitTest {
         assertTrue(defaults.customTabNames.isEmpty())
         assertEquals(DEFAULT_PIXEL_DIMS, defaults.enabledPixelDims)
         assertTrue(9 <= ALL_AVAILABLE_PIXEL_DIMS.size)
-        assertFalse(defaults.showCardBlur)
+        assertTrue(defaults.showCardBlur)
         assertEquals(18, defaults.blurIntensity)
         assertTrue(defaults.rouletteShowDividers)
         assertEquals(RouletteShapeMode.WAVY, defaults.rouletteShape)
@@ -2206,7 +2206,8 @@ class ExampleUnitTest {
     fun v134Features_defaultsPerCardNsfwOpacityAndAllLanguageStrings_workCorrectly() {
         val defaults = StudioSettings()
         assertEquals(com.example.data.BoardZoomIndicatorMode.OFF, defaults.boardZoomIndicatorMode)
-        assertFalse(defaults.hideFilterSavePngButtons)
+        assertTrue(defaults.hideFilterSavePngButtons)
+        assertTrue(defaults.showCardBlur)
         assertEquals("REFERENCES", defaults.lastSelectedTabName)
 
         val customCard1 = ReferenceCard(id = "c1", filePath = "/tmp/1.jpg", label = "One", createdAtMillis = 1L, blurRadius = 18f)
@@ -2232,6 +2233,8 @@ class ExampleUnitTest {
             assertTrue(lang.name, s.boardOpacityLabel.isNotBlank())
             assertTrue(lang.name, s.settingsExpandAllBtn.isNotBlank())
             assertTrue(lang.name, s.settingsCollapseAllBtn.isNotBlank())
+            assertTrue(lang.name, s.boardAddMenuDesc.isNotBlank())
+            assertTrue(lang.name, s.boardFiltersMenuDesc.isNotBlank())
         }
     }
 }

@@ -479,6 +479,7 @@ class CharactersAndSettingsUiTest {
             }
         }
 
+        composeTestRule.onAllNodesWithTag("settings_quick_chip_performance").assertCountEquals(0)
         // Board & Filters section starts collapsed; tapping header expands zoom indicator & NSFW/filter controls
         composeTestRule.onAllNodesWithTag("settings_hide_filter_save_png_switch").assertCountEquals(0)
         composeTestRule.onNodeWithTag("settings_main_list")
@@ -511,6 +512,6 @@ class CharactersAndSettingsUiTest {
             .performScrollTo()
             .assertIsOff()
             .performClick()
-        assertTrue(settingsState.hideFilterSavePngButtons)
+        assertFalse(settingsState.hideFilterSavePngButtons)
     }
 }

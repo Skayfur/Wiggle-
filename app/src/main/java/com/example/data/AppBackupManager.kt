@@ -60,7 +60,7 @@ object AppBackupManager {
     suspend fun exportBackupZip(
         context: Context,
         destinationUri: Uri,
-        appVersionName: String = "1.3.4"
+        appVersionName: String = "1.3.5"
     ): Result<BackupExportResult> = runCatching {
         withContext(Dispatchers.IO) {
             val filesDir = context.filesDir

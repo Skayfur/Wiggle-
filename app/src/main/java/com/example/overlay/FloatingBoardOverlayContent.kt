@@ -20,6 +20,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -39,10 +41,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddBox
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.BlurOn
-import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Colorize
@@ -52,6 +54,7 @@ import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DoNotTouch
 import androidx.compose.material.icons.rounded.EditNote
+import androidx.compose.material.icons.rounded.FitScreen
 import androidx.compose.material.icons.rounded.Flip
 import androidx.compose.material.icons.rounded.FormatBold
 import androidx.compose.material.icons.rounded.GridOn
@@ -63,10 +66,9 @@ import androidx.compose.material.icons.rounded.NoteAdd
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Rotate90DegreesCw
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,6 +102,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.LocalContext
@@ -130,6 +133,7 @@ import com.example.model.BoardNoteItem
 import com.example.model.BoardWorkspace
 import com.example.model.CharacterPaletteGenerator
 import com.example.model.contrastingTextColor
+import com.example.model.formatPixelGridLabel
 import com.example.model.isValidPixelGridCode
 import com.example.model.toComposeColorOrNull
 import com.example.ui.components.EricaAsteriskIcon
@@ -222,6 +226,8 @@ internal fun FloatingBoardWindowRoot(
     var selection by remember(activeBoard.id) { mutableStateOf<FloatingBoardSelection?>(null) }
     var showOpacitySlider by remember { mutableStateOf(false) }
     var showBoardSwitcher by remember { mutableStateOf(false) }
+    var showAddMenuPopover by remember { mutableStateOf(false) }
+    var showFiltersPopover by remember { mutableStateOf(false) }
     var eyedropperActive by remember(activeBoard.id) { mutableStateOf(false) }
     var sampledHex by remember(activeBoard.id) { mutableStateOf<String?>(null) }
 
@@ -239,6 +245,10 @@ internal fun FloatingBoardWindowRoot(
         }
     }
 
+    LaunchedEffect(selection) {
+        showFiltersPopover = false
+    }
+
     LaunchedEffect(noteModalOpen) {
         onSetKeyboardFocusable(noteModalOpen)
     }
@@ -250,6 +260,8 @@ internal fun FloatingBoardWindowRoot(
         if (isTouchLocked || hideChrome) {
             showOpacitySlider = false
             showBoardSwitcher = false
+            showAddMenuPopover = false
+            showFiltersPopover = false
             eyedropperActive = false
             sampledHex = null
             selection = null
@@ -371,31 +383,177 @@ internal fun FloatingBoardWindowRoot(
     val shadowPad = FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP.dp
     val cornerRadius = 18.dp
     val windowShape = RoundedCornerShape(cornerRadius)
+    val showExternalHandleBar = hideChrome && !isTouchLocked
+    var showExternalControls by remember { mutableStateOf(true) }
+    var externalControlsActivityTick by remember { mutableIntStateOf(0) }
+    var isDraggingExternalHandle by remember { mutableStateOf(false) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawSoftRoundedShadow(
-                inset = shadowPad,
-                cornerRadius = cornerRadius,
-                spread = 6.dp,
-                yOffset = 1.5.dp,
-                baseAlpha = 0.26f
-            )
-            .padding(shadowPad)
+    LaunchedEffect(showExternalHandleBar) {
+        if (showExternalHandleBar) {
+            showExternalControls = true
+            externalControlsActivityTick++
+        } else {
+            isDraggingExternalHandle = false
+        }
+    }
+
+    LaunchedEffect(
+        showExternalHandleBar,
+        showExternalControls,
+        externalControlsActivityTick,
+        isDraggingExternalHandle
     ) {
-        Surface(
+        if (showExternalHandleBar && showExternalControls && !isDraggingExternalHandle) {
+            kotlinx.coroutines.delay(2800L)
+            showExternalControls = false
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Eye/canvas-only mode: external drag handle bar + restore button outside the floating frame
+        if (showExternalHandleBar) {
+            var fsDragStartRawX by remember { mutableFloatStateOf(0f) }
+            var fsDragStartRawY by remember { mutableFloatStateOf(0f) }
+            var fsDragStartWinX by remember { mutableIntStateOf(0) }
+            var fsDragStartWinY by remember { mutableIntStateOf(0) }
+            var fsDraggedBeyondSlop by remember { mutableStateOf(false) }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = shadowPad)
+                    .padding(top = 4.dp)
+                    .height(22.dp)
+            ) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = showExternalControls,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(180))
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .widthIn(min = 56.dp, max = 96.dp)
+                                .height(18.dp)
+                                .semantics { contentDescription = strings.boardFloatingWindowDesc }
+                                .pointerInteropFilter { ev ->
+                                    when (ev.actionMasked) {
+                                        MotionEvent.ACTION_DOWN -> {
+                                            isDraggingExternalHandle = true
+                                            showExternalControls = true
+                                            externalControlsActivityTick++
+                                            val r = latestGetRect()
+                                            fsDragStartRawX = ev.rawX
+                                            fsDragStartRawY = ev.rawY
+                                            fsDragStartWinX = r.x
+                                            fsDragStartWinY = r.y
+                                            fsDraggedBeyondSlop = false
+                                            true
+                                        }
+                                        MotionEvent.ACTION_MOVE -> {
+                                            val dx = ev.rawX - fsDragStartRawX
+                                            val dy = ev.rawY - fsDragStartRawY
+                                            if (!fsDraggedBeyondSlop && hypot(dx, dy) > touchSlop) {
+                                                fsDraggedBeyondSlop = true
+                                            }
+                                            if (fsDraggedBeyondSlop) {
+                                                latestMoveWindow(
+                                                    fsDragStartWinX + dx.roundToInt(),
+                                                    fsDragStartWinY + dy.roundToInt()
+                                                )
+                                            }
+                                            true
+                                        }
+                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                            isDraggingExternalHandle = false
+                                            externalControlsActivityTick++
+                                            true
+                                        }
+                                        else -> false
+                                    }
+                                }
+                                .testTag("floating_board_fullscreen_drag_bar")
+                        ) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(34.dp)
+                                        .height(4.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onToggleHideChrome,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .size(22.dp)
+                                .testTag("floating_board_show_ui_btn")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Visibility,
+                                    contentDescription = strings.boardFloatingShowUiDesc,
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .testTag("floating_board_window"),
-            shape = windowShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 1f),
-            border = BorderStroke(
-                width = 1.25.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 1f)
-            ),
-            shadowElevation = 0.dp
+                .fillMaxWidth()
+                .weight(1f)
+                .drawSoftRoundedShadow(
+                    inset = shadowPad,
+                    cornerRadius = cornerRadius,
+                    spread = 6.dp,
+                    yOffset = 1.5.dp,
+                    baseAlpha = 0.26f
+                )
+                .padding(shadowPad)
         ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(showExternalHandleBar) {
+                        if (showExternalHandleBar) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (event.changes.any { it.pressed || it.changedToDownIgnoreConsumed() }) {
+                                        showExternalControls = true
+                                        externalControlsActivityTick++
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .testTag("floating_board_window"),
+                shape = windowShape,
+                color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 1f),
+                border = BorderStroke(
+                    width = 1.25.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 1f)
+                ),
+                shadowElevation = 0.dp
+            ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Sleek Compact Top Chrome Bar (hidden in touch-lock and canvas-only modes)
             if (showChrome) {
@@ -453,6 +611,7 @@ internal fun FloatingBoardWindowRoot(
                                             if (!draggedBeyondSlop && boards.size > 1) {
                                                 showBoardSwitcher = !showBoardSwitcher
                                                 showOpacitySlider = false
+                                                showAddMenuPopover = false
                                             }
                                             true
                                         }
@@ -508,7 +667,7 @@ internal fun FloatingBoardWindowRoot(
                         )
                     }
 
-                    // Row B1 (Tools Row 1, mirroring normal Board): Undo, Redo, Add Note, Add Image, Eyedropper, Hide UI
+                    // Row B1 (Tools Row 1, mirroring normal Board): Undo, Redo, Grouped Add (+), Eyedropper, Hide UI
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -537,54 +696,19 @@ internal fun FloatingBoardWindowRoot(
                         }
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
                             CompactOverlayIconBtn(
-                                icon = Icons.Rounded.NoteAdd,
-                                contentDescription = strings.boardNewNoteTitle,
+                                icon = Icons.Rounded.Add,
+                                contentDescription = strings.boardAddMenuDesc,
+                                active = showAddMenuPopover,
                                 onClick = {
-                                    eyedropperActive = false
-                                    showOpacitySlider = false
-                                    showBoardSwitcher = false
-                                    editingNote = null
-                                    creatingNote = true
-                                },
-                                testTag = "floating_board_add_note_btn"
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            CompactOverlayIconBtn(
-                                icon = Icons.Rounded.AddPhotoAlternate,
-                                contentDescription = strings.boardImagesBtn,
-                                onClick = {
-                                    showBoardSwitcher = false
-                                    showOpacitySlider = false
-                                    val (cx, cy) = viewportCenterBoardDp()
-                                    onAddImages(cx, cy)
-                                },
-                                testTag = "floating_board_add_image_btn"
-                            )
-                        }
-                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                            CompactOverlayIconBtn(
-                                icon = Icons.Rounded.ContentPaste,
-                                contentDescription = strings.clipboardPasteImageBtn,
-                                onClick = {
-                                    showBoardSwitcher = false
-                                    showOpacitySlider = false
-                                    val uris = ClipboardImageHelper.extractImageUris(context)
-                                    if (uris.isEmpty()) {
-                                        showFeedback(strings.clipboardNoImageMsg)
-                                    } else {
-                                        val (cx, cy) = viewportCenterBoardDp()
-                                        scope.launch {
-                                            repository.importImages(
-                                                uris = uris,
-                                                lockNewImages = effectiveLockActive,
-                                                centerX = cx,
-                                                centerY = cy
-                                            )
-                                        }
+                                    val next = !showAddMenuPopover
+                                    showAddMenuPopover = next
+                                    if (next) {
+                                        showBoardSwitcher = false
+                                        showOpacitySlider = false
+                                        showFiltersPopover = false
                                     }
                                 },
-                                testTag = "floating_board_paste_btn"
+                                testTag = "floating_board_add_menu_btn"
                             )
                         }
                         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
@@ -598,6 +722,8 @@ internal fun FloatingBoardWindowRoot(
                                         selection = null
                                         showBoardSwitcher = false
                                         showOpacitySlider = false
+                                        showAddMenuPopover = false
+                                        showFiltersPopover = false
                                     } else {
                                         sampledHex = null
                                     }
@@ -615,14 +741,15 @@ internal fun FloatingBoardWindowRoot(
                         }
                     }
 
-                    // Row B2 (Tools Row 2, mirroring normal Board): Fixed-width Zoom/Fit, Lock All, Grayscale, Opacity, Touch-Lock
+                    // Row B2 (Tools Row 2, mirroring normal Board): Center/Zoom, Lock All, Grayscale, Opacity, Touch-Lock
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(27.dp)
-                            .padding(start = 6.dp, end = 4.dp, bottom = 1.dp),
+                            .padding(horizontal = 4.dp)
+                            .padding(bottom = 1.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
                         val zoomMode = settings.boardZoomIndicatorMode
                         val showZoomPctText = zoomMode != BoardZoomIndicatorMode.OFF
@@ -640,40 +767,45 @@ internal fun FloatingBoardWindowRoot(
                             fontSize = 10.sp,
                             fontFeatureSettings = "tnum"
                         )
-                        Surface(
-                            onClick = { fitToContent() },
-                            shape = RoundedCornerShape(7.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .width(zoomPillWidth)
-                                .height(22.dp)
-                                .testTag("floating_board_fit_btn")
-                        ) {
-                            Row(
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                            Surface(
+                                onClick = { fitToContent() },
+                                shape = RoundedCornerShape(7.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
                                 modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(horizontal = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CenterFocusStrong,
-                                    contentDescription = strings.charactersResetZoomDesc,
-                                    tint = MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.size(11.dp)
-                                )
-                                if (showZoomPctText) {
-                                    Spacer(Modifier.width(2.dp))
-                                    Text(
-                                        text = "${zoomPctValue}%",
-                                        style = zoomTextStyle,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        overflow = TextOverflow.Clip
+                                    .widthIn(
+                                        min = if (showZoomPctText) 42.dp else 28.dp,
+                                        max = zoomPillWidth
                                     )
+                                    .height(22.dp)
+                                    .testTag("floating_board_fit_btn")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.FitScreen,
+                                        contentDescription = strings.charactersResetZoomDesc,
+                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    if (showZoomPctText) {
+                                        Spacer(Modifier.width(2.dp))
+                                        Text(
+                                            text = "${zoomPctValue}%",
+                                            style = zoomTextStyle,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            overflow = TextOverflow.Clip
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -719,6 +851,7 @@ internal fun FloatingBoardWindowRoot(
                                 onClick = {
                                     showOpacitySlider = !showOpacitySlider
                                     showBoardSwitcher = false
+                                    showAddMenuPopover = false
                                 },
                                 testTag = "floating_board_opacity_btn"
                             )
@@ -812,11 +945,12 @@ internal fun FloatingBoardWindowRoot(
                     },
                     viewportSize = viewportSize,
                     onViewportSizeChanged = { viewportSize = it },
-                    selection = if (effectiveLockActive) null else selection,
+                    selection = selection,
                     onSelectionChange = { next ->
-                        if (!effectiveLockActive || next == null) {
-                            selection = next
-                            if (next != null) showBoardSwitcher = false
+                        selection = next
+                        if (next != null) {
+                            showBoardSwitcher = false
+                            showAddMenuPopover = false
                         }
                     },
                     cardsLocked = effectiveLockActive,
@@ -866,90 +1000,7 @@ internal fun FloatingBoardWindowRoot(
                     perfDisableCanvasEffects = settings.perfDisableCanvasEffects
                 )
 
-                // Canvas-only mode: draggable top handle bar + corner restore button
-                if (hideChrome && !isTouchLocked) {
-                    var fsDragStartRawX by remember { mutableFloatStateOf(0f) }
-                    var fsDragStartRawY by remember { mutableFloatStateOf(0f) }
-                    var fsDragStartWinX by remember { mutableIntStateOf(0) }
-                    var fsDragStartWinY by remember { mutableIntStateOf(0) }
-                    var fsDraggedBeyondSlop by remember { mutableStateOf(false) }
-
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 5.dp, start = 42.dp, end = 42.dp)
-                            .widthIn(min = 56.dp, max = 96.dp)
-                            .height(18.dp)
-                            .semantics { contentDescription = strings.boardFloatingWindowDesc }
-                            .pointerInteropFilter { ev ->
-                                when (ev.actionMasked) {
-                                    MotionEvent.ACTION_DOWN -> {
-                                        val r = latestGetRect()
-                                        fsDragStartRawX = ev.rawX
-                                        fsDragStartRawY = ev.rawY
-                                        fsDragStartWinX = r.x
-                                        fsDragStartWinY = r.y
-                                        fsDraggedBeyondSlop = false
-                                        true
-                                    }
-                                    MotionEvent.ACTION_MOVE -> {
-                                        val dx = ev.rawX - fsDragStartRawX
-                                        val dy = ev.rawY - fsDragStartRawY
-                                        if (!fsDraggedBeyondSlop && hypot(dx, dy) > touchSlop) {
-                                            fsDraggedBeyondSlop = true
-                                        }
-                                        if (fsDraggedBeyondSlop) {
-                                            latestMoveWindow(
-                                                fsDragStartWinX + dx.roundToInt(),
-                                                fsDragStartWinY + dy.roundToInt()
-                                            )
-                                        }
-                                        true
-                                    }
-                                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> true
-                                    else -> false
-                                }
-                            }
-                            .testTag("floating_board_fullscreen_drag_bar")
-                    ) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(34.dp)
-                                    .height(4.dp)
-                                    .clip(RoundedCornerShape(999.dp))
-                                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f))
-                            )
-                        }
-                    }
-
-                    Surface(
-                        onClick = onToggleHideChrome,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.72f),
-                        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)),
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(6.dp)
-                            .size(24.dp)
-                            .testTag("floating_board_show_ui_btn")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.Visibility,
-                                contentDescription = strings.boardFloatingShowUiDesc,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                modifier = Modifier.size(13.dp)
-                            )
-                        }
-                    }
-                }
+                // External drag handle & restore button are rendered above the window frame when showExternalHandleBar = true
 
                 // Opaque touch-lock gesture barrier: absorbs all pointer input when opacity > 80%
                 // so the window stays 100% solid opaque without FLAG_NOT_TOUCHABLE dimming.
@@ -1021,6 +1072,78 @@ internal fun FloatingBoardWindowRoot(
                                     )
                                 }
                             }
+                        }
+                    }
+                }
+
+                // Inline grouped Add menu popover (Note, Image, Paste)
+                if (showAddMenuPopover && showChrome) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    Surface(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 6.dp, start = 10.dp, end = 10.dp)
+                            .widthIn(max = 260.dp)
+                            .testTag("floating_board_add_menu_popover"),
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shadowElevation = 6.dp
+                    ) {
+                        FlowRow(
+                            modifier = Modifier.padding(7.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            CompactOverlayMenuChip(
+                                icon = Icons.Rounded.NoteAdd,
+                                label = strings.boardNewNoteTitle,
+                                onClick = {
+                                    showAddMenuPopover = false
+                                    eyedropperActive = false
+                                    showOpacitySlider = false
+                                    showBoardSwitcher = false
+                                    editingNote = null
+                                    creatingNote = true
+                                },
+                                modifier = Modifier.testTag("floating_board_add_note_btn")
+                            )
+                            CompactOverlayMenuChip(
+                                icon = Icons.Rounded.AddPhotoAlternate,
+                                label = strings.boardImagesBtn,
+                                onClick = {
+                                    showAddMenuPopover = false
+                                    showBoardSwitcher = false
+                                    showOpacitySlider = false
+                                    val (cx, cy) = viewportCenterBoardDp()
+                                    onAddImages(cx, cy)
+                                },
+                                modifier = Modifier.testTag("floating_board_add_image_btn")
+                            )
+                            CompactOverlayMenuChip(
+                                icon = Icons.Rounded.ContentPaste,
+                                label = strings.clipboardPasteImageBtn,
+                                onClick = {
+                                    showAddMenuPopover = false
+                                    showBoardSwitcher = false
+                                    showOpacitySlider = false
+                                    val uris = ClipboardImageHelper.extractImageUris(context)
+                                    if (uris.isEmpty()) {
+                                        showFeedback(strings.clipboardNoImageMsg)
+                                    } else {
+                                        val (cx, cy) = viewportCenterBoardDp()
+                                        scope.launch {
+                                            repository.importImages(
+                                                uris = uris,
+                                                lockNewImages = effectiveLockActive,
+                                                centerX = cx,
+                                                centerY = cy
+                                            )
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.testTag("floating_board_paste_btn")
+                            )
                         }
                     }
                 }
@@ -1155,160 +1278,265 @@ internal fun FloatingBoardWindowRoot(
                             }
                         }
                     } else if (selectedImage != null) {
-                        Surface(
-                            modifier = bottomDockMod.testTag("floating_board_image_dock"),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            shadowElevation = 6.dp
+                        val isSelYouTube = selectedImage.isYouTubeCard
+                        val isSelFbx = selectedImage.isFbxModel
+                        val isPix = isValidPixelGridCode(selectedImage.pixelDim)
+                        val isBlurred = selectedImage.blurRadius > 0.5f
+                        val hasActiveImageFilters = (!isSelYouTube && !isSelFbx && (
+                            selectedImage.isGrayscale ||
+                                (settings.showCardBlur && isBlurred) ||
+                                (settings.showCardPixelation && isPix)
+                            )) || selectedImage.opacity < 0.99f
+
+                        Column(
+                            modifier = bottomDockMod,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            if (showFiltersPopover) {
+                                var blurSliderUndoRecorded by remember(selectedImage.id) { mutableStateOf(false) }
+                                var opacitySliderUndoRecorded by remember(selectedImage.id) { mutableStateOf(false) }
+                                val blurPercent = if (!isBlurred) {
+                                    0
+                                } else {
+                                    ((selectedImage.blurRadius.coerceIn(4f, 40f) / 40f) * 100f).roundToInt().coerceIn(5, 100)
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.98f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .widthIn(max = 290.dp)
+                                        .testTag("floating_board_filters_popover")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
+                                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        if (!isSelYouTube && !isSelFbx) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState()),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                CompactOverlayMenuChip(
+                                                    icon = Icons.Rounded.Contrast,
+                                                    label = strings.cardsGrayscaleDesc,
+                                                    selected = selectedImage.isGrayscale,
+                                                    onClick = {
+                                                        scope.launch {
+                                                            repository.updateImageAndPersist(selectedImage.id) {
+                                                                it.copy(isGrayscale = !it.isGrayscale)
+                                                            }
+                                                        }
+                                                    },
+                                                    modifier = Modifier.testTag("floating_board_img_grayscale_btn")
+                                                )
+                                                if (settings.showCardBlur) {
+                                                    CompactOverlayMenuChip(
+                                                        icon = Icons.Rounded.BlurOn,
+                                                        label = strings.blurChipLabel,
+                                                        selected = isBlurred,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                repository.updateImageAndPersist(selectedImage.id) {
+                                                                    val next = if (it.blurRadius > 0.5f) 0f else settings.blurIntensity.toFloat().coerceIn(6f, 40f)
+                                                                    it.copy(blurRadius = next)
+                                                                }
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("floating_board_img_blur_btn")
+                                                    )
+                                                }
+                                                if (settings.showCardPixelation) {
+                                                    CompactOverlayMenuChip(
+                                                        icon = Icons.Rounded.GridOn,
+                                                        label = if (isPix) formatPixelGridLabel(selectedImage.pixelDim) else strings.cardsPixelationDesc,
+                                                        selected = isPix,
+                                                        onClick = {
+                                                            scope.launch {
+                                                                repository.updateImageAndPersist(selectedImage.id) {
+                                                                    it.copy(pixelDim = it.nextPixelDim(settings.enabledPixelDims))
+                                                                }
+                                                            }
+                                                        },
+                                                        modifier = Modifier.testTag("floating_board_img_pixel_btn")
+                                                    )
+                                                }
+                                            }
+                                            if (settings.showCardBlur) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.BlurOn,
+                                                        contentDescription = strings.blurChipLabel,
+                                                        tint = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.size(15.dp)
+                                                    )
+                                                    Text(
+                                                        text = "${blurPercent}%",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (isBlurred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.widthIn(min = 30.dp)
+                                                    )
+                                                    Slider(
+                                                        value = blurPercent.toFloat(),
+                                                        onValueChange = { pct ->
+                                                            if (!blurSliderUndoRecorded) {
+                                                                repository.recordUndoSnapshotForGesture()
+                                                                blurSliderUndoRecorded = true
+                                                            }
+                                                            val nextRadius = if (pct <= 1f) 0f else (pct / 100f * 40f).coerceIn(4f, 40f)
+                                                            repository.setItemBlurInMemory(selectedImage.id, nextRadius)
+                                                        },
+                                                        onValueChangeFinished = {
+                                                            blurSliderUndoRecorded = false
+                                                            scope.launch { repository.persistCurrent() }
+                                                        },
+                                                        valueRange = 0f..100f,
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .height(26.dp)
+                                                            .testTag("floating_board_img_blur_slider")
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Opacity,
+                                                contentDescription = strings.boardOpacityLabel,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                            Text(
+                                                text = "${(selectedImage.opacity * 100f).roundToInt()}%",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.widthIn(min = 30.dp)
+                                            )
+                                            Slider(
+                                                value = selectedImage.opacity.coerceIn(0.10f, 1f),
+                                                onValueChange = { nextOpacity ->
+                                                    if (!opacitySliderUndoRecorded) {
+                                                        repository.recordUndoSnapshotForGesture()
+                                                        opacitySliderUndoRecorded = true
+                                                    }
+                                                    repository.setItemOpacityInMemory(selectedImage.id, nextOpacity)
+                                                },
+                                                onValueChangeFinished = {
+                                                    opacitySliderUndoRecorded = false
+                                                    scope.launch { repository.persistCurrent() }
+                                                },
+                                                valueRange = 0.10f..1f,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(26.dp)
+                                                    .testTag("floating_board_img_opacity_slider")
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                modifier = Modifier.testTag("floating_board_image_dock"),
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                shadowElevation = 6.dp
                             ) {
-                                if (!selectedImage.isLocked && !cardsLocked) {
+                                Row(
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     CompactOverlayIconBtn(
-                                        icon = Icons.Rounded.ZoomOut,
-                                        contentDescription = strings.boardFloatingResizeDesc,
-                                        onClick = {
-                                            repository.recordUndoSnapshotForGesture()
-                                            val step = -(selectedImage.widthDp * 0.14f).coerceIn(14f, 90f)
-                                            repository.resizeItemByInMemory(selectedImage.id, step)
-                                            scope.launch { repository.persistCurrent() }
-                                        },
-                                        testTag = "floating_board_img_scale_down_btn"
-                                    )
-                                    CompactOverlayIconBtn(
-                                        icon = Icons.Rounded.ZoomIn,
-                                        contentDescription = strings.boardFloatingResizeDesc,
-                                        onClick = {
-                                            repository.recordUndoSnapshotForGesture()
-                                            val step = (selectedImage.widthDp * 0.16f).coerceIn(14f, 110f)
-                                            repository.resizeItemByInMemory(selectedImage.id, step)
-                                            scope.launch { repository.persistCurrent() }
-                                        },
-                                        testTag = "floating_board_img_scale_up_btn"
-                                    )
-                                }
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.Flip,
-                                    contentDescription = strings.cardsMirrorDesc,
-                                    active = selectedImage.isMirrored,
-                                    onClick = {
-                                        scope.launch {
-                                            repository.updateImageAndPersist(selectedImage.id) {
-                                                it.copy(isMirrored = !it.isMirrored)
-                                            }
-                                        }
-                                    }
-                                )
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.Rotate90DegreesCw,
-                                    contentDescription = strings.cardsRotateDesc,
-                                    onClick = {
-                                        scope.launch {
-                                            repository.updateImageAndPersist(selectedImage.id) {
-                                                it.copy(rotationDeg = (it.rotationDeg + 90f) % 360f)
-                                            }
-                                        }
-                                    }
-                                )
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.Contrast,
-                                    contentDescription = strings.cardsGrayscaleDesc,
-                                    active = selectedImage.isGrayscale,
-                                    onClick = {
-                                        scope.launch {
-                                            repository.updateImageAndPersist(selectedImage.id) {
-                                                it.copy(isGrayscale = !it.isGrayscale)
-                                            }
-                                        }
-                                    }
-                                )
-                                if (settings.showCardPixelation) {
-                                    CompactOverlayIconBtn(
-                                        icon = Icons.Rounded.GridOn,
-                                        contentDescription = strings.pixelPaletteLabel,
-                                        active = isValidPixelGridCode(selectedImage.pixelDim),
+                                        icon = Icons.Rounded.Flip,
+                                        contentDescription = strings.cardsMirrorDesc,
+                                        active = selectedImage.isMirrored,
                                         onClick = {
                                             scope.launch {
                                                 repository.updateImageAndPersist(selectedImage.id) {
-                                                    it.copy(pixelDim = it.nextPixelDim(settings.enabledPixelDims))
+                                                    it.copy(isMirrored = !it.isMirrored)
                                                 }
                                             }
                                         }
                                     )
-                                }
-                                if (settings.showCardBlur) {
                                     CompactOverlayIconBtn(
-                                        icon = Icons.Rounded.BlurOn,
-                                        contentDescription = strings.blurChipLabel,
-                                        active = selectedImage.blurRadius > 0.5f,
+                                        icon = Icons.Rounded.Rotate90DegreesCw,
+                                        contentDescription = strings.cardsRotateDesc,
                                         onClick = {
                                             scope.launch {
                                                 repository.updateImageAndPersist(selectedImage.id) {
-                                                    val next = if (it.blurRadius > 0.5f) 0f else settings.blurIntensity.toFloat().coerceIn(6f, 40f)
-                                                    it.copy(blurRadius = next)
+                                                    it.copy(rotationDeg = (it.rotationDeg + 90f) % 360f)
                                                 }
                                             }
                                         }
                                     )
-                                }
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.Opacity,
-                                    contentDescription = strings.boardOpacityLabel,
-                                    active = selectedImage.opacity < 0.98f,
-                                    onClick = {
-                                        scope.launch {
-                                            repository.updateImageAndPersist(selectedImage.id) {
-                                                val nextOpacity = when {
-                                                    it.opacity > 0.90f -> 0.70f
-                                                    it.opacity > 0.55f -> 0.45f
-                                                    it.opacity > 0.30f -> 0.25f
-                                                    else -> 1f
+                                    CompactOverlayIconBtn(
+                                        icon = Icons.Rounded.Tune,
+                                        contentDescription = strings.boardFiltersMenuDesc,
+                                        active = showFiltersPopover || hasActiveImageFilters,
+                                        onClick = {
+                                            val next = !showFiltersPopover
+                                            showFiltersPopover = next
+                                            if (next) {
+                                                showAddMenuPopover = false
+                                                showBoardSwitcher = false
+                                            }
+                                        },
+                                        testTag = "floating_board_filters_menu_btn"
+                                    )
+                                    CompactOverlayIconBtn(
+                                        icon = if (selectedImage.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                        contentDescription = if (selectedImage.isLocked) strings.unlockShortBtn else strings.lockedBadge,
+                                        active = selectedImage.isLocked,
+                                        onClick = {
+                                            scope.launch {
+                                                repository.updateImageAndPersist(selectedImage.id) {
+                                                    it.copy(isLocked = !it.isLocked)
                                                 }
-                                                it.copy(opacity = nextOpacity)
                                             }
                                         }
-                                    }
-                                )
-                                CompactOverlayIconBtn(
-                                    icon = if (selectedImage.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
-                                    contentDescription = if (selectedImage.isLocked) strings.unlockShortBtn else strings.lockedBadge,
-                                    active = selectedImage.isLocked,
-                                    onClick = {
-                                        scope.launch {
-                                            repository.updateImageAndPersist(selectedImage.id) {
-                                                it.copy(isLocked = !it.isLocked)
+                                    )
+                                    CompactOverlayIconBtn(
+                                        icon = Icons.Rounded.ContentCopy,
+                                        contentDescription = strings.duplicateLabel,
+                                        onClick = {
+                                            scope.launch {
+                                                val ids = repository.duplicateItems(setOf(selectedImage.id))
+                                                ids.firstOrNull()?.let { selection = FloatingBoardSelection.Image(it) }
                                             }
                                         }
-                                    }
-                                )
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.ContentCopy,
-                                    contentDescription = strings.duplicateLabel,
-                                    onClick = {
-                                        scope.launch {
-                                            val ids = repository.duplicateItems(setOf(selectedImage.id))
-                                            ids.firstOrNull()?.let { selection = FloatingBoardSelection.Image(it) }
+                                    )
+                                    CompactOverlayIconBtn(
+                                        icon = Icons.Rounded.DeleteOutline,
+                                        contentDescription = strings.deleteBtn,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        onClick = {
+                                            val id = selectedImage.id
+                                            pendingDeleteAction = {
+                                                selection = null
+                                                showFiltersPopover = false
+                                                scope.launch { repository.deleteItem(id) }
+                                            }
                                         }
-                                    }
-                                )
-                                CompactOverlayIconBtn(
-                                    icon = Icons.Rounded.DeleteOutline,
-                                    contentDescription = strings.deleteBtn,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    onClick = {
-                                        val id = selectedImage.id
-                                        pendingDeleteAction = {
-                                            selection = null
-                                            scope.launch { repository.deleteItem(id) }
-                                        }
-                                    }
-                                )
+                                    )
+                                }
                             }
                         }
                     } else if (selectedNote != null) {
@@ -1482,6 +1710,48 @@ internal fun FloatingBoardWindowRoot(
                 },
                 onDismiss = { pendingDeleteAction = null },
                 modifier = Modifier.clip(windowShape)
+            )
+        }
+        }
+    }
+}
+
+@Composable
+private fun CompactOverlayMenuChip(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(
+            width = 0.75.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier.heightIn(min = 32.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }

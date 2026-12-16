@@ -117,7 +117,9 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -546,40 +548,41 @@ internal fun FloatingBoardCanvas(
             }
     }
 
-    val visibleBoundsWindow by remember(viewportSize, strictCulling) {
+    val visibleBoundsWindow by remember(viewportSize, strictCulling, densityPx) {
         derivedStateOf {
             if (viewportSize.width <= 0 || viewportSize.height <= 0) {
                 null
             } else {
+                val d = densityPx.coerceAtLeast(0.5f)
+                val scale = (latestZoom * d).coerceAtLeast(0.001f)
+                val marginPx = if (strictCulling) {
+                    36f * d
+                } else {
+                    max(viewportSize.width, viewportSize.height) * 0.25f + 120f
+                }
                 val curPanX = latestPanX
                 val curPanY = latestPanY
-                val curZoom = latestZoom
-                val panStep = if (strictCulling) 48f else 120f
-                val qPanX = (curPanX / panStep).roundToInt() * panStep
-                val qPanY = (curPanY / panStep).roundToInt() * panStep
-                val qZoom = if (curZoom < 0.30f) {
-                    (curZoom * 50f).roundToInt().coerceAtLeast(1) / 50f
-                } else {
-                    (curZoom * 16f).roundToInt().coerceAtLeast(1) / 16f
-                }
-                val margin = if (strictCulling) {
-                    12f
-                } else {
-                    max(viewportSize.width, viewportSize.height) * 0.22f + 110f
-                }
-                floatArrayOf(qPanX, qPanY, qZoom, -margin, viewportSize.width + margin, -margin, viewportSize.height + margin)
+                val rawWorldMinX = (-marginPx - curPanX) / scale
+                val rawWorldMaxX = (viewportSize.width + marginPx - curPanX) / scale
+                val rawWorldMinY = (-marginPx - curPanY) / scale
+                val rawWorldMaxY = (viewportSize.height + marginPx - curPanY) / scale
+                val worldStep = ((if (strictCulling) 48f else 120f) / scale).coerceAtLeast(12f)
+                val worldMinX = floor(rawWorldMinX / worldStep) * worldStep
+                val worldMaxX = ceil(rawWorldMaxX / worldStep) * worldStep
+                val worldMinY = floor(rawWorldMinY / worldStep) * worldStep
+                val worldMaxY = ceil(rawWorldMaxY / worldStep) * worldStep
+                floatArrayOf(worldMinX, worldMaxX, worldMinY, worldMaxY)
             }
         }
     }
 
-    val visibleItemIds by remember(items, visibleBoundsWindow, densityPx) {
+    val visibleItemIds by remember(items, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 items.mapTo(HashSet(items.size)) { it.id }
             } else {
-                val qPanX = win[0]; val qPanY = win[1]; val qZoom = win[2]
-                val minX = win[3]; val maxX = win[4]; val minY = win[5]; val maxY = win[6]
+                val minX = win[0]; val maxX = win[1]; val minY = win[2]; val maxY = win[3]
                 val out = HashSet<String>(items.size)
                 for (it in items) {
                     val safeRatio = it.aspectRatio.coerceIn(0.20f, 5.0f)
@@ -587,11 +590,9 @@ internal fun FloatingBoardCanvas(
                     val (rotW, rotH) = rotatedBoundsExtents(it.widthDp, unrotH, it.rotationDeg)
                     val cx = it.x + it.widthDp * 0.5f
                     val cy = it.y + unrotH * 0.5f
-                    val xPx = (cx - rotW * 0.5f) * qZoom * densityPx + qPanX
-                    val yPx = (cy - rotH * 0.5f) * qZoom * densityPx + qPanY
-                    val wPx = rotW * qZoom * densityPx
-                    val hPx = rotH * qZoom * densityPx
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    val left = cx - rotW * 0.5f
+                    val top = cy - rotH * 0.5f
+                    if (left + rotW >= minX && left <= maxX && top + rotH >= minY && top <= maxY) {
                         out.add(it.id)
                     }
                 }
@@ -600,22 +601,17 @@ internal fun FloatingBoardCanvas(
         }
     }
 
-    val visibleNoteIds by remember(notes, visibleBoundsWindow, densityPx) {
+    val visibleNoteIds by remember(notes, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 notes.mapTo(HashSet(notes.size)) { it.id }
             } else {
-                val qPanX = win[0]; val qPanY = win[1]; val qZoom = win[2]
-                val minX = win[3]; val maxX = win[4]; val minY = win[5]; val maxY = win[6]
+                val minX = win[0]; val maxX = win[1]; val minY = win[2]; val maxY = win[3]
                 val out = HashSet<String>(notes.size)
                 for (note in notes) {
                     val estH = max(note.widthDp * 0.85f, 180f)
-                    val xPx = note.x * qZoom * densityPx + qPanX
-                    val yPx = note.y * qZoom * densityPx + qPanY
-                    val wPx = note.widthDp * qZoom * densityPx
-                    val hPx = estH * qZoom * densityPx
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    if (note.x + note.widthDp >= minX && note.x <= maxX && note.y + estH >= minY && note.y <= maxY) {
                         out.add(note.id)
                     }
                 }
@@ -624,21 +620,16 @@ internal fun FloatingBoardCanvas(
         }
     }
 
-    val visibleGroupIds by remember(groups, visibleBoundsWindow, densityPx) {
+    val visibleGroupIds by remember(groups, visibleBoundsWindow) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 groups.mapTo(HashSet(groups.size)) { it.id }
             } else {
-                val qPanX = win[0]; val qPanY = win[1]; val qZoom = win[2]
-                val minX = win[3]; val maxX = win[4]; val minY = win[5]; val maxY = win[6]
+                val minX = win[0]; val maxX = win[1]; val minY = win[2]; val maxY = win[3]
                 val out = HashSet<String>(groups.size)
                 for (grp in groups) {
-                    val xPx = grp.x * qZoom * densityPx + qPanX
-                    val yPx = grp.y * qZoom * densityPx + qPanY
-                    val wPx = grp.widthDp * qZoom * densityPx
-                    val hPx = grp.heightDp * qZoom * densityPx
-                    if (xPx + wPx >= minX && xPx <= maxX && yPx + hPx >= minY && yPx <= maxY) {
+                    if (grp.x + grp.widthDp >= minX && grp.x <= maxX && grp.y + grp.heightDp >= minY && grp.y <= maxY) {
                         out.add(grp.id)
                     }
                 }
@@ -688,34 +679,34 @@ internal fun FloatingBoardCanvas(
                     detectOverlaySingleTap(
                         pointerState = pointerState,
                         onTap = { tapPos ->
-                            if (!latestCardsLocked) {
-                                val hit = FloatingBoardHitTest.findTopHit(
-                                    tapXPx = tapPos.x,
-                                    tapYPx = tapPos.y,
-                                    panXPx = latestPanX,
-                                    panYPx = latestPanY,
-                                    zoom = latestZoom,
-                                    densityPx = densityPx,
-                                    sortedItems = latestSortedItems,
-                                    sortedNotes = latestSortedNotes,
-                                    sortedGroups = latestSortedGroups
-                                )
-                                when (hit) {
-                                    is FloatingBoardSelection.Image -> {
-                                        latestOnSelectionChange(hit)
+                            val hit = FloatingBoardHitTest.findTopHit(
+                                tapXPx = tapPos.x,
+                                tapYPx = tapPos.y,
+                                panXPx = latestPanX,
+                                panYPx = latestPanY,
+                                zoom = latestZoom,
+                                densityPx = densityPx,
+                                sortedItems = latestSortedItems,
+                                sortedNotes = latestSortedNotes,
+                                sortedGroups = latestSortedGroups
+                            )
+                            when (hit) {
+                                is FloatingBoardSelection.Image -> {
+                                    latestOnSelectionChange(hit)
+                                    if (!latestCardsLocked) {
                                         latestOnBringItemToFront(hit.id)
                                     }
-                                    is FloatingBoardSelection.Note -> {
-                                        latestOnSelectionChange(hit)
+                                }
+                                is FloatingBoardSelection.Note -> {
+                                    latestOnSelectionChange(hit)
+                                    if (!latestCardsLocked) {
                                         latestOnBringNoteToFront(hit.id)
                                     }
-                                    is FloatingBoardSelection.Group -> {
-                                        latestOnSelectionChange(hit)
-                                    }
-                                    null -> latestOnSelectionChange(null)
                                 }
-                            } else {
-                                latestOnSelectionChange(null)
+                                is FloatingBoardSelection.Group -> {
+                                    latestOnSelectionChange(hit)
+                                }
+                                null -> latestOnSelectionChange(null)
                             }
                         },
                         onDoubleTap = if (onEmptyDoubleTap != null) {
@@ -859,35 +850,37 @@ internal fun FloatingBoardCanvas(
                                         ).coerceAtLeast(0.01f)
                                     },
                                     onTap = { tapLocal ->
-                                        if (!latestCardsLocked) {
-                                            val curGroup = latestGroup
-                                            val bx = curGroup.x + tapLocal.x * dpPerLocalX
-                                            val by = curGroup.y + tapLocal.y * dpPerLocalY
-                                            val scale = latestZoom * densityPx
-                                            val vx = bx * scale + latestPanX
-                                            val vy = by * scale + latestPanY
-                                            val hit = FloatingBoardHitTest.findTopHit(
-                                                tapXPx = vx,
-                                                tapYPx = vy,
-                                                panXPx = latestPanX,
-                                                panYPx = latestPanY,
-                                                zoom = latestZoom,
-                                                densityPx = densityPx,
-                                                sortedItems = latestSortedItems,
-                                                sortedNotes = latestSortedNotes,
-                                                sortedGroups = latestSortedGroups
-                                            )
-                                            when (hit) {
-                                                is FloatingBoardSelection.Image -> {
-                                                    latestOnSelectionChange(hit)
+                                        val curGroup = latestGroup
+                                        val bx = curGroup.x + tapLocal.x * dpPerLocalX
+                                        val by = curGroup.y + tapLocal.y * dpPerLocalY
+                                        val scale = latestZoom * densityPx
+                                        val vx = bx * scale + latestPanX
+                                        val vy = by * scale + latestPanY
+                                        val hit = FloatingBoardHitTest.findTopHit(
+                                            tapXPx = vx,
+                                            tapYPx = vy,
+                                            panXPx = latestPanX,
+                                            panYPx = latestPanY,
+                                            zoom = latestZoom,
+                                            densityPx = densityPx,
+                                            sortedItems = latestSortedItems,
+                                            sortedNotes = latestSortedNotes,
+                                            sortedGroups = latestSortedGroups
+                                        )
+                                        when (hit) {
+                                            is FloatingBoardSelection.Image -> {
+                                                latestOnSelectionChange(hit)
+                                                if (!latestCardsLocked) {
                                                     latestOnBringItemToFront(hit.id)
                                                 }
-                                                is FloatingBoardSelection.Note -> {
-                                                    latestOnSelectionChange(hit)
+                                            }
+                                            is FloatingBoardSelection.Note -> {
+                                                latestOnSelectionChange(hit)
+                                                if (!latestCardsLocked) {
                                                     latestOnBringNoteToFront(hit.id)
                                                 }
-                                                else -> latestOnSelectionChange(FloatingBoardSelection.Group(curGroup.id))
                                             }
+                                            else -> latestOnSelectionChange(FloatingBoardSelection.Group(curGroup.id))
                                         }
                                     }
                                 )
@@ -1019,14 +1012,15 @@ internal fun FloatingBoardCanvas(
                                         ).coerceAtLeast(0.01f)
                                     },
                                     onTap = {
-                                        if (!latestCardsLocked) {
-                                            latestOnSelectionChange(FloatingBoardSelection.Image(latestItem.id))
+                                        latestOnSelectionChange(FloatingBoardSelection.Image(latestItem.id))
+                                        if (!latestCardsLocked && !latestItem.isLocked) {
                                             latestOnBringItemToFront(latestItem.id)
                                         }
                                     }
                                 )
                             }
-                            .then(dragMod),
+                            .then(dragMod)
+                            .testTag("floating_board_item_${item.id}"),
                         contentAlignment = Alignment.Center
                     ) {
                         val visualRot = if (item.isYouTubeCard) 0f else item.rotationDeg
@@ -1167,13 +1161,40 @@ internal fun FloatingBoardCanvas(
                                     Box(imgTransformMod.background(Color(0xFF0E0F12)))
                                 }
                             } else if (isBlurred) {
-                                val initBmp = remember(item.filePath, item.blurRadius) {
-                                    PixelatedImageHelper.getCachedBlurredFromFile(item.filePath, item.blurRadius)
-                                        ?.asImageBitmap()
+                                val initBmp = remember(
+                                    item.filePath,
+                                    item.blurRadius,
+                                    item.cropLeft,
+                                    item.cropTop,
+                                    item.cropRight,
+                                    item.cropBottom
+                                ) {
+                                    PixelatedImageHelper.getCachedBlurredFromFile(
+                                        filePath = item.filePath,
+                                        radius = item.blurRadius,
+                                        cropLeft = item.cropLeft,
+                                        cropTop = item.cropTop,
+                                        cropRight = item.cropRight,
+                                        cropBottom = item.cropBottom
+                                    )?.asImageBitmap()
                                 }
-                                val bmp by produceState<ImageBitmap?>(initBmp, item.filePath, item.blurRadius) {
-                                    value = PixelatedImageHelper.loadBlurredFromFile(item.filePath, item.blurRadius)
-                                        ?.asImageBitmap()
+                                val bmp by produceState<ImageBitmap?>(
+                                    initBmp,
+                                    item.filePath,
+                                    item.blurRadius,
+                                    item.cropLeft,
+                                    item.cropTop,
+                                    item.cropRight,
+                                    item.cropBottom
+                                ) {
+                                    value = PixelatedImageHelper.loadBlurredFromFile(
+                                        filePath = item.filePath,
+                                        radius = item.blurRadius,
+                                        cropLeft = item.cropLeft,
+                                        cropTop = item.cropTop,
+                                        cropRight = item.cropRight,
+                                        cropBottom = item.cropBottom
+                                    )?.asImageBitmap()
                                 }
                                 if (bmp != null) {
                                     Image(
@@ -1605,9 +1626,7 @@ internal fun FloatingBoardCanvas(
                                         (if (lz > 0f) latestZoom / lz else 1f).coerceAtLeast(0.01f)
                                     },
                                     onTap = {
-                                        if (!latestCardsLocked) {
-                                            latestOnSelectionChange(FloatingBoardSelection.Group(latestGroup.id))
-                                        }
+                                        latestOnSelectionChange(FloatingBoardSelection.Group(latestGroup.id))
                                     }
                                 )
                             }
@@ -1719,8 +1738,8 @@ internal fun FloatingBoardCanvas(
                                         (if (lz > 0f) latestZoom / lz else 1f).coerceAtLeast(0.01f)
                                     },
                                     onTap = {
-                                        if (!latestCardsLocked) {
-                                            latestOnSelectionChange(FloatingBoardSelection.Note(latestNote.id))
+                                        latestOnSelectionChange(FloatingBoardSelection.Note(latestNote.id))
+                                        if (!latestCardsLocked && !latestNote.isLocked) {
                                             latestOnBringNoteToFront(latestNote.id)
                                         }
                                     },
@@ -1774,7 +1793,8 @@ internal fun FloatingBoardCanvas(
                                         Modifier
                                     }
                                 }
-                            ),
+                            )
+                            .testTag("floating_board_note_${note.id}"),
                         shape = RoundedCornerShape(noteCornerDp),
                         color = noteBg,
                         border = BorderStroke(

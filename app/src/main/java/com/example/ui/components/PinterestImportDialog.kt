@@ -54,6 +54,12 @@ fun PinterestImportDialog(
 
     AlertDialog(
         onDismissRequest = { if (!isImporting) onDismiss() },
+        icon = {
+            PinterestLogoIcon(
+                contentDescription = null,
+                size = 28.dp
+            )
+        },
         title = { Text(strings.pinterestImportTitle) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

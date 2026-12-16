@@ -7,6 +7,8 @@ import com.example.model.POMODORO_STACK_ID
 import com.example.model.ReferenceCard
 import com.example.model.ReferenceStackWorkspace
 import com.example.model.TextCardItem
+import com.example.model.isValidPixelGridCode
+import com.example.model.nextPixelDimInList
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -493,6 +495,34 @@ class ReferenceCardsRepository(context: Context) {
         }
     }
 
+    suspend fun cycleCardPixelDim(cardId: String, enabledDims: List<Int> = listOf(5)) {
+        loadIfNeeded()
+        mutex.withLock {
+            var changed = false
+            _stacks.value = _stacks.value.map { stack ->
+                var stackChanged = false
+                val updatedCards = stack.cards.map { c ->
+                    if (c.id == cardId) {
+                        val nextDim = nextPixelDimInList(c.pixelDim, enabledDims)
+                        if (nextDim != c.pixelDim) {
+                            stackChanged = true
+                            changed = true
+                            c.copy(pixelDim = nextDim)
+                        } else {
+                            c
+                        }
+                    } else {
+                        c
+                    }
+                }
+                if (stackChanged) stack.copy(cards = updatedCards, updatedAtMillis = System.currentTimeMillis()) else stack
+            }
+            if (changed) {
+                writeLibrary(_stacks.value, _activeStackId.value)
+            }
+        }
+    }
+
     suspend fun saveCardPaneFraming(
         cardId: String,
         isSecondary: Boolean,
@@ -762,7 +792,8 @@ class ReferenceCardsRepository(context: Context) {
                         secondaryPanFracX = sFraming?.optDouble("panFracX", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
                         secondaryPanFracY = sFraming?.optDouble("panFracY", 0.0)?.toFloat()?.coerceIn(-2f, 2f) ?: 0f,
                         secondaryCropFill = sFraming?.optBoolean("cropFill", false) ?: false,
-                        blurRadius = obj.optDouble("blurRadius", 0.0).toFloat().coerceIn(0f, 45f)
+                        blurRadius = obj.optDouble("blurRadius", 0.0).toFloat().coerceIn(0f, 45f),
+                        pixelDim = obj.optInt("pixelDim", 0).let { if (isValidPixelGridCode(it)) it else 0 }
                     )
                 )
             }
@@ -785,6 +816,7 @@ class ReferenceCardsRepository(context: Context) {
                         card.youtubeVideoId?.let { yt -> put("youtubeVideoId", yt) }
                         if (card.dualViewMode != 2) put("dualViewMode", card.dualViewMode.coerceIn(0, 2))
                         if (card.blurRadius > 0.5f) put("blurRadius", card.blurRadius.toDouble())
+                        if (isValidPixelGridCode(card.pixelDim)) put("pixelDim", card.pixelDim)
                         if (kotlin.math.abs(card.primaryZoom - 1f) > 0.01f ||
                             kotlin.math.abs(card.primaryPanFracX) > 0.001f ||
                             kotlin.math.abs(card.primaryPanFracY) > 0.001f ||

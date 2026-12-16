@@ -989,10 +989,24 @@ fun BoardFullscreenDialog(
             }
         }
 
-        val initialBlur = remember(currentItem.filePath, currentItem.blurRadius, isBlurred) {
+        val initialBlur = remember(
+            currentItem.filePath,
+            currentItem.blurRadius,
+            currentItem.cropLeft,
+            currentItem.cropTop,
+            currentItem.cropRight,
+            currentItem.cropBottom,
+            isBlurred
+        ) {
             if (isBlurred) {
-                PixelatedImageHelper.getCachedBlurredFromFile(currentItem.filePath, currentItem.blurRadius)
-                    ?.asImageBitmap()
+                PixelatedImageHelper.getCachedBlurredFromFile(
+                    filePath = currentItem.filePath,
+                    radius = currentItem.blurRadius,
+                    cropLeft = currentItem.cropLeft,
+                    cropTop = currentItem.cropTop,
+                    cropRight = currentItem.cropRight,
+                    cropBottom = currentItem.cropBottom
+                )?.asImageBitmap()
             } else {
                 null
             }
@@ -1001,11 +1015,21 @@ fun BoardFullscreenDialog(
             initialValue = initialBlur,
             currentItem.filePath,
             currentItem.blurRadius,
+            currentItem.cropLeft,
+            currentItem.cropTop,
+            currentItem.cropRight,
+            currentItem.cropBottom,
             isBlurred
         ) {
             value = if (isBlurred) {
-                PixelatedImageHelper.loadBlurredFromFile(currentItem.filePath, currentItem.blurRadius)
-                    ?.asImageBitmap()
+                PixelatedImageHelper.loadBlurredFromFile(
+                    filePath = currentItem.filePath,
+                    radius = currentItem.blurRadius,
+                    cropLeft = currentItem.cropLeft,
+                    cropTop = currentItem.cropTop,
+                    cropRight = currentItem.cropRight,
+                    cropBottom = currentItem.cropBottom
+                )?.asImageBitmap()
             } else {
                 null
             }

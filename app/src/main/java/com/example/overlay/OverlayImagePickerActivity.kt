@@ -30,6 +30,12 @@ class OverlayImagePickerActivity : ComponentActivity() {
             finish()
             return@registerForActivityResult
         }
+        val mode = intent?.getStringExtra(EXTRA_MODE) ?: MODE_BOARD
+        if (mode == MODE_FLOATING_IMAGES) {
+            FloatingImagesService.startWithUris(this, uris)
+            finish()
+            return@registerForActivityResult
+        }
         val hasCenter = intent?.getBooleanExtra(EXTRA_HAS_CENTER, false) == true
         val cx = if (hasCenter) intent.getFloatExtra(EXTRA_CENTER_X, 0f) else null
         val cy = if (hasCenter) intent.getFloatExtra(EXTRA_CENTER_Y, 0f) else null
@@ -74,6 +80,9 @@ class OverlayImagePickerActivity : ComponentActivity() {
         private const val EXTRA_HAS_CENTER = "extra_has_center"
         private const val EXTRA_CENTER_X = "extra_center_x"
         private const val EXTRA_CENTER_Y = "extra_center_y"
+        private const val EXTRA_MODE = "extra_picker_mode"
+        private const val MODE_BOARD = "board"
+        private const val MODE_FLOATING_IMAGES = "floating_images"
 
         fun launch(context: Context, centerX: Float?, centerY: Float?) {
             val intent = Intent(context.applicationContext, OverlayImagePickerActivity::class.java).apply {
@@ -81,11 +90,23 @@ class OverlayImagePickerActivity : ComponentActivity() {
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
                 )
+                putExtra(EXTRA_MODE, MODE_BOARD)
                 if (centerX != null && centerY != null) {
                     putExtra(EXTRA_HAS_CENTER, true)
                     putExtra(EXTRA_CENTER_X, centerX)
                     putExtra(EXTRA_CENTER_Y, centerY)
                 }
+            }
+            runCatching { context.applicationContext.startActivity(intent) }
+        }
+
+        fun launchFloatingImages(context: Context) {
+            val intent = Intent(context.applicationContext, OverlayImagePickerActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                )
+                putExtra(EXTRA_MODE, MODE_FLOATING_IMAGES)
             }
             runCatching { context.applicationContext.startActivity(intent) }
         }

@@ -11,8 +11,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -21,16 +26,27 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppLanguage
 import com.example.data.BoardRepository
+import com.example.data.DEFAULT_PIXEL_DIMS
 import com.example.data.LocalStudioStrings
 import com.example.data.PinterestUrlValidator
+import com.example.data.ReferenceCardsRepository
+import com.example.data.StudioSettings
+import com.example.data.StudioSettingsStore
 import com.example.data.moveBoardGroupInWorkspace
 import com.example.data.stringsForLanguage
 import com.example.model.BoardGroupFrame
 import com.example.model.BoardImageItem
+import com.example.model.BoardNoteItem
 import com.example.model.BoardWorkspace
+import com.example.model.ReferenceCard
 import com.example.model.advanceBoardRotationDeg
 import com.example.model.computeBoardItemCenterLocalPx
+import com.example.overlay.FloatingBoardWindowRoot
+import com.example.overlay.FloatingWindowRect
+import com.example.ui.components.PixelatedImageHelper
 import com.example.ui.screens.PureRefBoardScreen
+import com.example.ui.screens.SnapBounds
+import com.example.ui.screens.computeResizeSnap
 import com.example.ui.viewmodel.BoardViewportState
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
@@ -660,18 +676,31 @@ class BoardAndDriveRegressionTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_free_transform_dialog").assertExists()
 
+        // Crop dialog must be roughly vertically centered inside the viewport (not hugging bottom edge)
+        val rootBounds = composeTestRule.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
+        val dialogBounds = composeTestRule.onNodeWithTag("board_free_transform_dialog").getUnclippedBoundsInRoot()
+        val rootCenterY = (rootBounds.top.value + rootBounds.bottom.value) * 0.5f
+        val dialogCenterY = (dialogBounds.top.value + dialogBounds.bottom.value) * 0.5f
+        assertTrue(
+            "Expected crop dialog near vertical center (root=$rootCenterY, dialog=$dialogCenterY)",
+            kotlin.math.abs(dialogCenterY - rootCenterY) < 60f
+        )
+
         // Rotate tab and stretch aspect slider must be removed (moved rotation to on-canvas handle)
         composeTestRule.onNodeWithTag("board_transform_tab_rotate").assertDoesNotExist()
         composeTestRule.onNodeWithTag("board_stretch_aspect_slider").assertDoesNotExist()
 
-        // Apply crop on default Crop tab
+        // Apply crop on default Crop tab -> auto-closes dialog
         composeTestRule.onNodeWithTag("board_transform_tab_crop").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_apply_crop_button").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         assertTrue(cropApplied)
+        composeTestRule.onAllNodesWithTag("board_free_transform_dialog").assertCountEquals(0)
 
-        // Switch to Compress tab and trigger compress
+        // Reopen dialog, switch to Compress tab and trigger compress
+        composeTestRule.onNodeWithTag("board_free_transform_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_transform_tab_compress").performScrollTo().performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_compress_file_button").performScrollTo().performClick()
@@ -1005,5 +1034,790 @@ class BoardAndDriveRegressionTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_item_onscreen").assertExists()
         composeTestRule.onNodeWithTag("board_item_offscreen").assertDoesNotExist()
+    }
+
+    @Test
+    fun boardRepository_dragOutsideGroupUnlinks_arrangeGridPreservesGroups_andSingleUndoRevertsRotation() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = BoardRepository(context)
+        repo.loadIfNeeded()
+        repo.createBoard("V135Groups")
+        val boardId = repo.activeBoardId.first()
+
+        val srcA = java.io.File(context.cacheDir, "v135_a.png")
+        val srcB = java.io.File(context.cacheDir, "v135_b.png")
+        listOf(srcA, srcB).forEach { file ->
+            val bmp = android.graphics.Bitmap.createBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
+            file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        repo.importImageFiles(
+            listOf(srcA.absolutePath, srcB.absolutePath),
+            centerX = 120f,
+            centerY = 120f
+        )
+        srcA.delete()
+        srcB.delete()
+
+        val initialItems = repo.boards.first().first { it.id == boardId }.items
+        assertEquals(2, initialItems.size)
+        val firstId = initialItems[0].id
+        val secondId = initialItems[1].id
+
+        repo.groupSelection("Refs", setOf(firstId, secondId), "#38A3D1")
+        val groupedBoard = repo.boards.first().first { it.id == boardId }
+        val group = groupedBoard.groups.single()
+        assertEquals(setOf(firstId, secondId), group.memberIds.toSet())
+
+        // Drag second item far outside the group frame and persist
+        repo.recordUndoSnapshotForGesture()
+        repo.setItemPositionInMemory(secondId, group.x + group.widthDp + 240f, group.y + group.heightDp + 200f)
+        repo.persistCurrent()
+
+        val afterDetach = repo.boards.first().first { it.id == boardId }
+        val remainingGroup = afterDetach.groups.single()
+        assertFalse(secondId in remainingGroup.memberIds)
+        assertTrue(firstId in remainingGroup.memberIds)
+
+        // Moving group must move first item ONLY, not the unlinked second item
+        val secondBeforeMove = afterDetach.items.first { it.id == secondId }
+        repo.moveGroupByInMemory(remainingGroup.id, 60f, 40f)
+        val afterGroupMove = repo.boards.first().first { it.id == boardId }
+        assertEquals(secondBeforeMove.x, afterGroupMove.items.first { it.id == secondId }.x, 0.01f)
+        assertEquals(secondBeforeMove.y, afterGroupMove.items.first { it.id == secondId }.y, 0.01f)
+
+        // Dragging the unlinked second item back inside the unlocked group frame re-attaches it automatically
+        val movedGroup = afterGroupMove.groups.single()
+        repo.recordUndoSnapshotForGesture()
+        repo.setItemPositionInMemory(secondId, movedGroup.x + 20f, movedGroup.y + 32f)
+        repo.persistCurrent()
+        val afterReattach = repo.boards.first().first { it.id == boardId }
+        assertTrue(
+            "Expected item dragged into unlocked group frame to auto-attach",
+            secondId in afterReattach.groups.single().memberIds
+        )
+        repo.undo()
+
+        // Single undo restores the detached item position and group membership
+        repo.undo()
+        val afterUndoDetach = repo.boards.first().first { it.id == boardId }
+        assertEquals(setOf(firstId, secondId), afterUndoDetach.groups.single().memberIds.toSet())
+
+        // Arrange grid must preserve group boxes instead of deleting them
+        repo.arrangeGrid(columns = 2)
+        val afterArrange = repo.boards.first().first { it.id == boardId }
+        assertEquals(1, afterArrange.groups.size)
+        val arrangedGroup = afterArrange.groups.single()
+        assertEquals(setOf(firstId, secondId), arrangedGroup.memberIds.toSet())
+        afterArrange.items.forEach { item ->
+            val h = item.widthDp / item.aspectRatio
+            val cx = item.x + item.widthDp * 0.5f
+            val cy = item.y + h * 0.5f
+            assertTrue(cx in arrangedGroup.x..(arrangedGroup.x + arrangedGroup.widthDp))
+            assertTrue(cy in arrangedGroup.y..(arrangedGroup.y + arrangedGroup.heightDp))
+        }
+
+        // Rotate handle flow: single record + in-memory updates + persistCurrent() must revert in ONE undo()
+        val rotBefore = afterArrange.items.first { it.id == firstId }.rotationDeg
+        repo.recordUndoSnapshotForGesture()
+        repo.setItemRotationInMemory(firstId, rotBefore + 25f)
+        repo.setItemRotationInMemory(firstId, rotBefore + 48f)
+        repo.persistCurrent()
+        assertEquals(
+            rotBefore + 48f,
+            repo.boards.first().first { it.id == boardId }.items.first { it.id == firstId }.rotationDeg,
+            0.01f
+        )
+        repo.undo()
+        assertEquals(
+            rotBefore,
+            repo.boards.first().first { it.id == boardId }.items.first { it.id == firstId }.rotationDeg,
+            0.01f
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w640dp-h360dp")
+    fun pureRefBoardScreen_landscapeCropDialog_staysInsideViewportBounds() {
+        val img = BoardImageItem(
+            id = "img_land",
+            filePath = "/tmp/nonexistent_land.jpg",
+            x = 120f,
+            y = 100f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val board = BoardWorkspace(
+            id = "b_land",
+            name = "Landscape Crop",
+            updatedAtMillis = 1L,
+            items = listOf(img),
+            notes = emptyList(),
+            groups = emptyList()
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                PureRefBoardScreen(
+                    boards = listOf(board),
+                    activeBoard = board,
+                    isFullscreen = false,
+                    canUndo = false,
+                    canRedo = false,
+                    onToggleFullscreen = {},
+                    onUndo = {},
+                    onRedo = {},
+                    onRecordDragSnapshot = {},
+                    onCancelDragSnapshot = {},
+                    onSelectBoard = {},
+                    onCreateBoard = {},
+                    onRenameBoard = { _, _ -> },
+                    onDeleteBoard = {},
+                    onImportUris = { _, _, _, _ -> },
+                    onSetItemPosition = { _, _, _ -> },
+                    onMoveSelectionBy = { _, _, _ -> },
+                    onMoveGroupBy = { _, _, _ -> },
+                    onResizeItemBy = { _, _ -> },
+                    onSetNotePosition = { _, _, _ -> },
+                    onResizeNoteBy = { _, _ -> },
+                    onPersistBoard = {},
+                    onBringItemToFront = {},
+                    onToggleMirror = {},
+                    onRotateItem = {},
+                    onToggleGrayscale = {},
+                    onToggleLock = {},
+                    onToggleLockAll = {},
+                    onDeleteItem = {},
+                    onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                    onBringNoteToFront = {},
+                    onToggleNoteLock = {},
+                    onDeleteNote = {},
+                    onGroupSelection = { _, _, _ -> },
+                    onUpdateGroup = { _, _, _, _ -> },
+                    onToggleGroupLock = {},
+                    onUngroup = {},
+                    onArrangeGrid = {},
+                    onSaveViewport = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_item_img_land").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("board_free_transform_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        val rootBounds = composeTestRule.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
+        val cropBounds = composeTestRule.onNodeWithTag("board_crop_canvas").getUnclippedBoundsInRoot()
+        val applyBounds = composeTestRule.onNodeWithTag("board_apply_crop_button").getUnclippedBoundsInRoot()
+        val closeBounds = composeTestRule.onNodeWithTag("board_free_transform_close").getUnclippedBoundsInRoot()
+        composeTestRule.onNodeWithTag("board_free_transform_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_crop_canvas").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_apply_crop_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_free_transform_close").assertIsDisplayed()
+        assertTrue(cropBounds.left.value >= rootBounds.left.value - 1f)
+        assertTrue(cropBounds.right.value <= rootBounds.right.value + 1f)
+        assertTrue(cropBounds.bottom.value <= rootBounds.bottom.value + 1f)
+        assertTrue(applyBounds.right.value <= rootBounds.right.value + 1f)
+        assertTrue(applyBounds.bottom.value <= rootBounds.bottom.value + 1f)
+        assertTrue(closeBounds.right.value <= rootBounds.right.value + 1f)
+        assertTrue(closeBounds.top.value >= rootBounds.top.value - 1f)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun pureRefBoardScreen_groupedMenusAndNsfwBlurSlider_toggleAndUpdateState() {
+        val img = BoardImageItem(
+            id = "img_menu",
+            filePath = "/tmp/nonexistent_menu.jpg",
+            x = 100f,
+            y = 140f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        var board by mutableStateOf(
+            BoardWorkspace(
+                id = "b_menu",
+                name = "Grouped Menus",
+                updatedAtMillis = 1L,
+                items = listOf(img),
+                notes = emptyList(),
+                groups = emptyList()
+            )
+        )
+        var toggleBlurCalled = false
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                PureRefBoardScreen(
+                    boards = listOf(board),
+                    activeBoard = board,
+                    isFullscreen = false,
+                    canUndo = false,
+                    canRedo = false,
+                    onToggleFullscreen = {},
+                    onUndo = {},
+                    onRedo = {},
+                    onRecordDragSnapshot = {},
+                    onCancelDragSnapshot = {},
+                    onSelectBoard = {},
+                    onCreateBoard = {},
+                    onRenameBoard = { _, _ -> },
+                    onDeleteBoard = {},
+                    onImportUris = { _, _, _, _ -> },
+                    onSetItemPosition = { _, _, _ -> },
+                    onMoveSelectionBy = { _, _, _ -> },
+                    onMoveGroupBy = { _, _, _ -> },
+                    onResizeItemBy = { _, _ -> },
+                    onSetNotePosition = { _, _, _ -> },
+                    onResizeNoteBy = { _, _ -> },
+                    onPersistBoard = {},
+                    onBringItemToFront = {},
+                    onToggleMirror = {},
+                    onRotateItem = {},
+                    onToggleGrayscale = {},
+                    onToggleBlur = { toggleBlurCalled = true },
+                    onSetItemBlur = { id, radius, _ ->
+                        board = board.copy(
+                            items = board.items.map { if (it.id == id) it.copy(blurRadius = radius) else it }
+                        )
+                    },
+                    onToggleLock = {},
+                    onToggleLockAll = {},
+                    onDeleteItem = {},
+                    onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                    onBringNoteToFront = {},
+                    onToggleNoteLock = {},
+                    onDeleteNote = {},
+                    onGroupSelection = { _, _, _ -> },
+                    onUpdateGroup = { _, _, _, _ -> },
+                    onToggleGroupLock = {},
+                    onUngroup = {},
+                    onArrangeGrid = {},
+                    onSaveViewport = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Add buttons are collapsed under board_add_menu_button initially
+        composeTestRule.onAllNodesWithTag("board_add_note_button").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("board_snap_button").assertExists()
+        composeTestRule.onNodeWithTag("board_add_menu_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_add_menu_popover").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_add_note_button").assertExists()
+        assertEquals("Nueva nota", stringsForLanguage(AppLanguage.ES).boardNewNoteTitle)
+        assertEquals("New note", stringsForLanguage(AppLanguage.EN).boardNewNoteTitle)
+        assertEquals("Nova nota", stringsForLanguage(AppLanguage.PT_BR).boardNewNoteTitle)
+        composeTestRule.onNodeWithTag("board_import_button").assertExists()
+        composeTestRule.onNodeWithTag("board_add_youtube_button").assertExists()
+        composeTestRule.onNodeWithTag("board_pinterest_import_button").assertExists()
+        composeTestRule.onNodeWithTag("board_paste_button").assertExists()
+
+        // Selecting an image reveals Filters menu button while filter controls stay inside popover
+        composeTestRule.onNodeWithTag("board_item_img_menu").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onAllNodesWithTag("board_filters_popover").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("board_filters_menu_button").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("board_filters_popover").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_image_grayscale_button").assertExists()
+        composeTestRule.onNodeWithTag("board_image_pixel_button").assertExists()
+        composeTestRule.onNodeWithTag("board_image_blur_button").assertExists()
+        composeTestRule.onNodeWithTag("board_item_blur_slider").assertExists()
+        composeTestRule.onNodeWithTag("board_item_opacity_slider").assertExists()
+        composeTestRule.onAllNodesWithTag("board_export_blur_png_button").assertCountEquals(0)
+
+        // Filter order: 1st Grayscale, 2nd NSFW Blur, 3rd Pixelate
+        val grayBounds = composeTestRule.onNodeWithTag("board_image_grayscale_button").getUnclippedBoundsInRoot()
+        val blurBounds = composeTestRule.onNodeWithTag("board_image_blur_button").getUnclippedBoundsInRoot()
+        val pixelBounds = composeTestRule.onNodeWithTag("board_image_pixel_button").getUnclippedBoundsInRoot()
+        assertTrue(grayBounds.left.value < blurBounds.left.value)
+        assertTrue(blurBounds.left.value < pixelBounds.left.value)
+
+        composeTestRule.onNodeWithTag("board_image_blur_button").performClick()
+        assertTrue(toggleBlurCalled)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun floatingBoardOverlay_groupedMenusFilterOrderAndExternalEyeDragBar() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = BoardRepository(context)
+        val img = BoardImageItem(
+            id = "fb_img_1",
+            filePath = "/tmp/nonexistent_fb.jpg",
+            x = 40f,
+            y = 40f,
+            widthDp = 160f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val board = BoardWorkspace(
+            id = "fb_board",
+            name = "Floating Test",
+            updatedAtMillis = 1L,
+            items = listOf(img),
+            notes = emptyList(),
+            groups = emptyList()
+        )
+        var hideChrome by mutableStateOf(false)
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    FloatingBoardWindowRoot(
+                        boards = listOf(board),
+                        activeBoardId = board.id,
+                        canUndo = false,
+                        canRedo = false,
+                        settings = StudioSettings(),
+                        repository = repo,
+                        opacity = 1f,
+                        onOpacityChange = {},
+                        cardsLocked = false,
+                        onCardsLockedChange = {},
+                        globalGrayscale = false,
+                        onGlobalGrayscaleChange = {},
+                        hideChrome = hideChrome,
+                        onToggleHideChrome = { hideChrome = !hideChrome },
+                        onAddImages = { _, _ -> },
+                        getSavedViewport = { null },
+                        onSaveViewport = { _, _, _, _ -> },
+                        isTouchLocked = false,
+                        onEnableTouchLock = {},
+                        onSetKeyboardFocusable = {},
+                        onGetWindowRect = { FloatingWindowRect(0, 0, 360, 420) },
+                        onMoveWindowTo = { _, _ -> },
+                        onResizeWindowFromBottomEnd = { _, _, _ -> },
+                        onMinimize = {},
+                        onOpenFullApp = {},
+                        onClose = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Add buttons are grouped under floating_board_add_menu_btn initially
+        composeTestRule.onAllNodesWithTag("floating_board_add_note_btn").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("floating_board_add_menu_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_add_menu_popover").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("floating_board_add_note_btn").assertExists()
+        composeTestRule.onNodeWithTag("floating_board_add_image_btn").assertExists()
+        composeTestRule.onNodeWithTag("floating_board_paste_btn").assertExists()
+
+        // Tap image item to select it and verify resize buttons were removed + grouped Filters popover order
+        composeTestRule.onNodeWithTag("floating_board_item_fb_img_1").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onAllNodesWithTag("floating_board_img_scale_down_btn").assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("floating_board_img_scale_up_btn").assertCountEquals(0)
+
+        // Fit button in Row B2 should be centered in its weighted slot rather than pinned flush left
+        val fitBounds = composeTestRule.onNodeWithTag("floating_board_fit_btn").getUnclippedBoundsInRoot()
+        val lockBounds = composeTestRule.onNodeWithTag("floating_board_lock_cards_btn").getUnclippedBoundsInRoot()
+        val undoBounds = composeTestRule.onNodeWithTag("floating_board_undo_btn").getUnclippedBoundsInRoot()
+        val fitCenterX = (fitBounds.left.value + fitBounds.right.value) * 0.5f
+        val undoCenterX = (undoBounds.left.value + undoBounds.right.value) * 0.5f
+        assertTrue(fitBounds.right.value <= lockBounds.left.value + 1f)
+        assertEquals(undoCenterX, fitCenterX, 16f)
+
+        composeTestRule.onNodeWithTag("floating_board_filters_menu_btn").performScrollTo().performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_filters_popover").assertIsDisplayed()
+        val fbGray = composeTestRule.onNodeWithTag("floating_board_img_grayscale_btn").getUnclippedBoundsInRoot()
+        val fbBlur = composeTestRule.onNodeWithTag("floating_board_img_blur_btn").getUnclippedBoundsInRoot()
+        val fbPix = composeTestRule.onNodeWithTag("floating_board_img_pixel_btn").getUnclippedBoundsInRoot()
+        assertTrue(fbGray.left.value < fbBlur.left.value)
+        assertTrue(fbBlur.left.value < fbPix.left.value)
+        composeTestRule.onNodeWithTag("floating_board_img_blur_slider").assertExists()
+        composeTestRule.onNodeWithTag("floating_board_img_opacity_slider").assertExists()
+
+        // Eye mode places drag bar outside ABOVE the floating window frame, auto-hides after inactivity, and reappears on touch
+        hideChrome = true
+        composeTestRule.waitForIdle()
+        val dragBounds = composeTestRule.onNodeWithTag("floating_board_fullscreen_drag_bar").getUnclippedBoundsInRoot()
+        val windowBounds = composeTestRule.onNodeWithTag("floating_board_window").getUnclippedBoundsInRoot()
+        assertTrue(
+            "Expected external drag bar above floating window (dragBottom=${dragBounds.bottom.value}, windowTop=${windowBounds.top.value})",
+            dragBounds.bottom.value <= windowBounds.top.value + 1f
+        )
+        composeTestRule.onNodeWithTag("floating_board_show_ui_btn").assertExists()
+
+        composeTestRule.mainClock.advanceTimeBy(3100L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onAllNodesWithTag("floating_board_fullscreen_drag_bar").assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("floating_board_show_ui_btn").assertCountEquals(0)
+
+        composeTestRule.onNodeWithTag("floating_board_window").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_fullscreen_drag_bar").assertExists()
+        composeTestRule.onNodeWithTag("floating_board_show_ui_btn").assertExists()
+    }
+
+    @Test
+    fun pixelationDefaultsTo5x5_andReferenceCardsTrackPixelDimIndependently() = runTest {
+        assertEquals(listOf(5), DEFAULT_PIXEL_DIMS)
+        assertEquals(listOf(5), StudioSettings().enabledPixelDims)
+
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val settingsFile = java.io.File(context.filesDir, "wiggle_settings.json")
+        settingsFile.writeText("""{"enabledPixelDims":[2,3,4,5]}""")
+        val migrated = StudioSettingsStore(context).settings.value
+        assertEquals(listOf(5), migrated.enabledPixelDims)
+
+        settingsFile.writeText("""{"enabledPixelDims":[3,5],"pixelDimsSchemaVersion":1}""")
+        val customPreserved = StudioSettingsStore(context).settings.value
+        assertEquals(listOf(3, 5), customPreserved.enabledPixelDims)
+        settingsFile.delete()
+
+        val imgA = java.io.File(context.cacheDir, "ref_pix_a.png")
+        val imgB = java.io.File(context.cacheDir, "ref_pix_b.png")
+        listOf(imgA, imgB).forEach { file ->
+            val bmp = android.graphics.Bitmap.createBitmap(24, 24, android.graphics.Bitmap.Config.ARGB_8888)
+            file.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            bmp.recycle()
+        }
+        val refRepo = ReferenceCardsRepository(context)
+        refRepo.importCardFiles(listOf(imgA.absolutePath, imgB.absolutePath))
+        imgA.delete()
+        imgB.delete()
+
+        val initialCards = refRepo.cards.first()
+        assertEquals(2, initialCards.size)
+        val firstCardId = initialCards[0].id
+        val secondCardId = initialCards[1].id
+        assertEquals(0, initialCards[0].pixelDim)
+        assertEquals(0, initialCards[1].pixelDim)
+
+        refRepo.cycleCardPixelDim(firstCardId, DEFAULT_PIXEL_DIMS)
+        val afterToggleFirst = refRepo.cards.first()
+        assertEquals(5, afterToggleFirst.first { it.id == firstCardId }.pixelDim)
+        assertEquals(0, afterToggleFirst.first { it.id == secondCardId }.pixelDim)
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun floatingBoardOverlay_lockedCanvasStillSelectsItemsAndNotes() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val repo = BoardRepository(context)
+        val img = BoardImageItem(
+            id = "fb_lock_img",
+            filePath = "/tmp/nonexistent_fb_lock.jpg",
+            x = 20f,
+            y = 20f,
+            widthDp = 120f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val note = BoardNoteItem(
+            id = "fb_lock_note",
+            text = "Nota Bloqueada",
+            x = 160f,
+            y = 20f,
+            widthDp = 140f,
+            zIndex = 2
+        )
+        val board = BoardWorkspace(
+            id = "fb_lock_board",
+            name = "Locked Select",
+            updatedAtMillis = 1L,
+            items = listOf(img),
+            notes = listOf(note),
+            groups = emptyList()
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    FloatingBoardWindowRoot(
+                        boards = listOf(board),
+                        activeBoardId = board.id,
+                        canUndo = false,
+                        canRedo = false,
+                        settings = StudioSettings(),
+                        repository = repo,
+                        opacity = 1f,
+                        onOpacityChange = {},
+                        cardsLocked = true,
+                        onCardsLockedChange = {},
+                        globalGrayscale = false,
+                        onGlobalGrayscaleChange = {},
+                        hideChrome = false,
+                        onToggleHideChrome = {},
+                        onAddImages = { _, _ -> },
+                        getSavedViewport = { Triple(0f, 0f, 1f) },
+                        onSaveViewport = { _, _, _, _ -> },
+                        isTouchLocked = false,
+                        onEnableTouchLock = {},
+                        onSetKeyboardFocusable = {},
+                        onGetWindowRect = { FloatingWindowRect(0, 0, 380, 460) },
+                        onMoveWindowTo = { _, _ -> },
+                        onResizeWindowFromBottomEnd = { _, _, _ -> },
+                        onMinimize = {},
+                        onOpenFullApp = {},
+                        onClose = {}
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_item_fb_lock_img").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_image_dock").assertIsDisplayed()
+
+        composeTestRule.onNodeWithTag("floating_board_note_fb_lock_note").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_board_note_dock").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w412dp-h840dp")
+    fun pureRefBoardScreen_dragThenTapOutsideKeepsImageMounted_andScaleSnappingWorksForImagesAndNotes() {
+        val draggedImg = BoardImageItem(
+            id = "img_drag",
+            filePath = "/tmp/nonexistent_drag.jpg",
+            x = 24f,
+            y = 140f,
+            widthDp = 150f,
+            aspectRatio = 1f,
+            zIndex = 1
+        )
+        val anchorNote = BoardNoteItem(
+            id = "note_anchor",
+            text = "Anchor",
+            x = 220f,
+            y = 140f,
+            widthDp = 170f,
+            zIndex = 2
+        )
+        var board by mutableStateOf(
+            BoardWorkspace(
+                id = "b_snap_cull",
+                name = "Snap & Cull",
+                updatedAtMillis = 1L,
+                items = listOf(draggedImg),
+                notes = listOf(anchorNote),
+                groups = emptyList()
+            )
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides stringsForLanguage(AppLanguage.ES)) {
+                PureRefBoardScreen(
+                    boards = listOf(board),
+                    activeBoard = board,
+                    isFullscreen = false,
+                    canUndo = false,
+                    canRedo = false,
+                    onToggleFullscreen = {},
+                    onUndo = {},
+                    onRedo = {},
+                    onRecordDragSnapshot = {},
+                    onCancelDragSnapshot = {},
+                    onSelectBoard = {},
+                    onCreateBoard = {},
+                    onRenameBoard = { _, _ -> },
+                    onDeleteBoard = {},
+                    onImportUris = { _, _, _, _ -> },
+                    onSetItemPosition = { id, nx, ny ->
+                        board = board.copy(items = board.items.map { if (it.id == id) it.copy(x = nx, y = ny) else it })
+                    },
+                    onMoveSelectionBy = { _, _, _ -> },
+                    onMoveGroupBy = { _, _, _ -> },
+                    onResizeItemBy = { id, dw ->
+                        board = board.copy(items = board.items.map { if (it.id == id) it.copy(widthDp = (it.widthDp + dw).coerceIn(56f, 2200f)) else it })
+                    },
+                    onSetNotePosition = { _, _, _ -> },
+                    onResizeNoteBy = { id, dw ->
+                        board = board.copy(notes = board.notes.map { if (it.id == id) it.copy(widthDp = (it.widthDp + dw).coerceIn(110f, 640f)) else it })
+                    },
+                    onPersistBoard = {},
+                    onBringItemToFront = {},
+                    onToggleMirror = {},
+                    onRotateItem = {},
+                    onToggleGrayscale = {},
+                    onToggleLock = {},
+                    onToggleLockAll = {},
+                    onDeleteItem = {},
+                    onAddNote = { _, _, _, _, _, _, _, _, _ -> },
+                    onUpdateNote = { _, _, _, _, _, _, _, _ -> },
+                    onBringNoteToFront = {},
+                    onToggleNoteLock = {},
+                    onDeleteNote = {},
+                    onGroupSelection = { _, _, _ -> },
+                    onUpdateGroup = { _, _, _, _ -> },
+                    onToggleGroupLock = {},
+                    onUngroup = {},
+                    onArrangeGrid = {},
+                    ultraPerformanceMode = true,
+                    perfStrictViewportCulling = true,
+                    getSavedViewport = { BoardViewportState(panX = 0f, panY = 0f, zoom = 0.8f) },
+                    onSaveViewport = { _, _, _, _ -> }
+                )
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Tap -> drag -> tap outside: image must stay visible and not disappear!
+        composeTestRule.onNodeWithTag("board_item_img_drag").performTouchInput {
+            down(0, center)
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+
+        composeTestRule.onNodeWithTag("board_item_img_drag").performTouchInput {
+            down(0, center)
+            advanceEventTime(110L)
+            moveBy(0, Offset(36f, 28f))
+            advanceEventTime(25L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        val movedX = board.items.first().x
+        assertTrue("Expected image to move cleanly during drag (x=$movedX)", movedX > 25f)
+
+        composeTestRule.onNodeWithTag("board_canvas").performTouchInput {
+            down(0, Offset(width * 0.5f, height * 0.85f))
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.mainClock.advanceTimeBy(350L)
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_item_img_drag").assertExists().assertIsDisplayed()
+        assertEquals(movedX, board.items.first().x, 0.01f)
+
+        // Snap button opens popover with toggleable Move and Scale chips
+        composeTestRule.onNodeWithTag("board_snap_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("board_snap_popover").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("board_snap_move_chip").assertExists()
+        composeTestRule.onNodeWithTag("board_snap_scale_chip").assertExists().performClick()
+        composeTestRule.waitForIdle()
+
+        // Scale snapping math works for both images (same width / right-edge align) and notes
+        val snapAnchor = SnapBounds(id = "other", x = 300f, y = 100f, w = 200f, h = 200f)
+        val imageSnap = computeResizeSnap(
+            selfId = "img_drag",
+            rawWidthDp = 197f, // close to 200f width
+            x = 20f,
+            y = 100f,
+            aspectRatio = 1f,
+            rotationDeg = 0f,
+            isNote = false,
+            minWidthDp = 56f,
+            maxWidthDp = 2200f,
+            others = listOf(snapAnchor)
+        )
+        assertEquals(200f, imageSnap.widthDp, 0.05f)
+
+        val noteSnap = computeResizeSnap(
+            selfId = "note_1",
+            rawWidthDp = 196f, // note at x=100 -> right edge 296f vs anchor left-gap 292f or same width 200f
+            x = 40f,
+            y = 320f,
+            aspectRatio = 1f,
+            rotationDeg = 0f,
+            isNote = true,
+            minWidthDp = 110f,
+            maxWidthDp = 640f,
+            others = listOf(snapAnchor)
+        )
+        assertEquals(200f, noteSnap.widthDp, 0.05f)
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    fun nsfwBlurFilter_appliesToCroppedRegionOnly_forDisplayAndExport() = runTest {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val splitFile = java.io.File(context.cacheDir, "nsfw_crop_split.png")
+        val bmp = android.graphics.Bitmap.createBitmap(120, 80, android.graphics.Bitmap.Config.ARGB_8888)
+        for (y in 0 until 80) {
+            for (x in 0 until 120) {
+                bmp.setPixel(x, y, if (x < 60) android.graphics.Color.RED else android.graphics.Color.BLUE)
+            }
+        }
+        splitFile.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+
+        try {
+            val preview = PixelatedImageHelper.loadBlurredFromFile(
+                filePath = splitFile.absolutePath,
+                radius = 16f,
+                cropLeft = 0.55f,
+                cropTop = 0f,
+                cropRight = 1f,
+                cropBottom = 1f
+            )!!
+            val exported = PixelatedImageHelper.renderBlurredExportBitmap(
+                sourceFilePath = splitFile.absolutePath,
+                radius = 16f,
+                cropLeft = 0.55f,
+                cropTop = 0f,
+                cropRight = 1f,
+                cropBottom = 1f
+            )!!
+
+            listOf(preview, exported).forEach { resultBmp ->
+                val centerPx = resultBmp.getPixel(resultBmp.width / 2, resultBmp.height / 2)
+                val edgePx = resultBmp.getPixel(1, resultBmp.height / 2)
+                assertTrue("Expected blue channel > 200 after cropping right half", android.graphics.Color.blue(centerPx) > 200)
+                assertTrue("Expected zero red bleed from cropped-out half (center red=${android.graphics.Color.red(centerPx)})", android.graphics.Color.red(centerPx) < 15)
+                assertTrue("Expected zero red bleed near left edge of crop (edge red=${android.graphics.Color.red(edgePx)})", android.graphics.Color.red(edgePx) < 15)
+            }
+            preview.recycle()
+            exported.recycle()
+        } finally {
+            splitFile.delete()
+        }
     }
 }

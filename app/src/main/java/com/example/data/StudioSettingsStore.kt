@@ -192,6 +192,7 @@ val ALL_DEFAULT_TABS: Set<String> = setOf(
     "CHARACTERS",
     "SKETCHBOOK",
     "ORGANIZER",
+    "COMMISSIONS",
     "SETTINGS"
 )
 
@@ -203,6 +204,7 @@ val DEFAULT_TAB_ORDER: List<String> = listOf(
     "COLOR",
     "SKETCHBOOK",
     "ORGANIZER",
+    "COMMISSIONS",
     "ROULETTE",
     "SETTINGS"
 )
@@ -221,7 +223,7 @@ fun normalizeTabOrder(
     return filtered + missing
 }
 
-val DEFAULT_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5)
+val DEFAULT_PIXEL_DIMS: List<Int> = listOf(5)
 val ALL_AVAILABLE_PIXEL_DIMS: List<Int> = listOf(2, 3, 4, 5, 6, 8, 12, 16, 24)
 
 enum class BoardZoomIndicatorMode {
@@ -252,9 +254,9 @@ data class StudioSettings(
     val soundEnabled: Boolean = true,
     val showCardPixelation: Boolean = true,
     val enabledPixelDims: List<Int> = DEFAULT_PIXEL_DIMS,
-    val showCardBlur: Boolean = false,
+    val showCardBlur: Boolean = true,
     val blurIntensity: Int = 18,
-    val hideFilterSavePngButtons: Boolean = false,
+    val hideFilterSavePngButtons: Boolean = true,
     val isAppFullscreen: Boolean = false,
     val enabledTabs: Set<String> = ALL_DEFAULT_TABS,
     val tabOrder: List<String> = DEFAULT_TAB_ORDER,
@@ -326,6 +328,9 @@ class StudioSettingsStore(context: Context) {
                     if (schemaVersion < 4) {
                         add("CHARACTERS")
                     }
+                    if (schemaVersion < 6) {
+                        add("COMMISSIONS")
+                    }
                     add("SETTINGS")
                 }
             } else {
@@ -352,8 +357,9 @@ class StudioSettingsStore(context: Context) {
             } else {
                 DEFAULT_TAB_ORDER
             }
+            val pixelDimsSchemaVersion = obj.optInt("pixelDimsSchemaVersion", 1)
             val dimsArr = obj.optJSONArray("enabledPixelDims")
-            val parsedDims = if (dimsArr != null) {
+            val rawParsedDims = if (dimsArr != null) {
                 buildList {
                     for (i in 0 until dimsArr.length()) {
                         val v = dimsArr.optInt(i, -1)
@@ -362,6 +368,11 @@ class StudioSettingsStore(context: Context) {
                 }.distinct().ifEmpty { DEFAULT_PIXEL_DIMS }
             } else {
                 DEFAULT_PIXEL_DIMS
+            }
+            val parsedDims = if (pixelDimsSchemaVersion < 2 && rawParsedDims == listOf(2, 3, 4, 5)) {
+                DEFAULT_PIXEL_DIMS
+            } else {
+                rawParsedDims
             }
             val savedObj = obj.optJSONObject("savedAdaptivePalette")
             val parsedSavedPalette = savedObj?.let { s ->
@@ -397,6 +408,7 @@ class StudioSettingsStore(context: Context) {
             }
             val fontSchemaVersion = obj.optInt("fontSchemaVersion", 1)
             val blurSchemaVersion = obj.optInt("blurSchemaVersion", 1)
+            val filterPngSchemaVersion = obj.optInt("filterPngSchemaVersion", 1)
             val legacyFont = obj.optString("appFont", AppFontChoice.RAPIDARROWS.name)
             val rawPrimaryKey = obj.optString("primaryFontKey", "").ifBlank { legacyFont }
             val primaryKey = if (fontSchemaVersion < 2 && rawPrimaryKey == AppFontChoice.ERICA_ONE.name) {
@@ -416,10 +428,15 @@ class StudioSettingsStore(context: Context) {
             } else {
                 rawTimerKey
             }
-            val parsedShowCardBlur = if (blurSchemaVersion < 2) {
-                false
+            val parsedShowCardBlur = if (blurSchemaVersion < 3) {
+                true
             } else {
-                obj.optBoolean("showCardBlur", false)
+                obj.optBoolean("showCardBlur", true)
+            }
+            val parsedHideFilterSavePngButtons = if (filterPngSchemaVersion < 2) {
+                true
+            } else {
+                obj.optBoolean("hideFilterSavePngButtons", true)
             }
             val themeSchemaVersion = obj.optInt("themeSchemaVersion", 1)
             val rawThemeMode = obj.optString("themeMode", AppThemeMode.ADAPTIVE_CARD_AUTO.name)
@@ -459,7 +476,7 @@ class StudioSettingsStore(context: Context) {
                 enabledPixelDims = parsedDims,
                 showCardBlur = parsedShowCardBlur,
                 blurIntensity = obj.optInt("blurIntensity", 18).coerceIn(6, 40),
-                hideFilterSavePngButtons = obj.optBoolean("hideFilterSavePngButtons", false),
+                hideFilterSavePngButtons = parsedHideFilterSavePngButtons,
                 isAppFullscreen = obj.optBoolean("isAppFullscreen", false),
                 enabledTabs = parsedTabs,
                 tabOrder = parsedTabOrder,
@@ -572,11 +589,13 @@ class StudioSettingsStore(context: Context) {
                 put("perfDeferDecodeWhileMoving", settings.perfDeferDecodeWhileMoving)
                 put("perfDisableCanvasEffects", settings.perfDisableCanvasEffects)
                 put("perfReduceAppAnimations", settings.perfReduceAppAnimations)
-                put("tabsSchemaVersion", 5)
+                put("tabsSchemaVersion", 6)
                 put("themeSchemaVersion", 2)
                 put("languageSchemaVersion", 2)
                 put("fontSchemaVersion", 3)
-                put("blurSchemaVersion", 2)
+                put("blurSchemaVersion", 3)
+                put("filterPngSchemaVersion", 2)
+                put("pixelDimsSchemaVersion", 2)
             }
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeText(obj.toString())

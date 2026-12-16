@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,15 +19,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -72,8 +76,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.zIndex
 import com.example.data.FileMetaCache
 import com.example.data.LocalStudioStrings
 import com.example.model.BoardImageItem
@@ -253,300 +259,377 @@ fun BoardCropCompressDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    BackHandler(onBack = onDismiss)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .zIndex(40f)
+            .background(Color.Black.copy(alpha = 0.60f))
+            .pointerInput(Unit) {
+                detectTapGestures { onDismiss() }
+            }
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.94f)
-                .widthIn(max = 540.dp)
-                .heightIn(max = 680.dp)
-                .testTag("board_free_transform_dialog"),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val isCompactLandscape = maxHeight < 480.dp || (maxWidth > maxHeight * 1.15f && maxHeight < 540.dp)
+            val dialogMaxW = if (isCompactLandscape) (maxWidth * 0.96f).coerceAtMost(700.dp) else (maxWidth * 0.94f).coerceAtMost(540.dp)
+            val dialogMaxH = if (isCompactLandscape) (maxHeight * 0.96f).coerceAtLeast(220.dp) else (maxHeight * 0.92f).coerceAtMost(680.dp)
+
+            Surface(
                 modifier = Modifier
-                    .padding(horizontal = 18.dp, vertical = 14.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .widthIn(max = dialogMaxW)
+                    .fillMaxWidth()
+                    .heightIn(max = dialogMaxH)
+                    .pointerInput(Unit) {
+                        detectTapGestures { /* Swallow taps inside dialog surface without merging semantics */ }
+                    }
+                    .testTag("board_free_transform_dialog"),
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                val previewBmp = naturalInfo?.third
+                val primaryColor = MaterialTheme.colorScheme.primary
+
+                @Composable
+                fun CropPreviewCanvas(
+                    availW: androidx.compose.ui.unit.Dp,
+                    availH: androidx.compose.ui.unit.Dp
                 ) {
-                    Text(
-                        text = strings.boardFreeTransformBtn,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.testTag("board_free_transform_close")
+                    val safeW = availW.coerceAtLeast(100.dp)
+                    val safeH = availH.coerceAtLeast(100.dp)
+                    val boxRatio = if (safeH.value > 0f) safeW.value / safeH.value else 1f
+                    val fitW = if (boxRatio > natAspect) safeH * natAspect else safeW
+                    val fitH = if (boxRatio > natAspect) safeH else safeW / natAspect
+
+                    Box(
+                        modifier = Modifier
+                            .size(width = fitW, height = fitH)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E0F12))
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                        if (previewBmp != null) {
+                            Image(
+                                bitmap = previewBmp,
+                                contentDescription = strings.boardCropTab,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                        var activeHandle by remember { mutableStateOf<CropDragHandle?>(null) }
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("board_crop_canvas")
+                                .pointerInput(item.id) {
+                                    detectDragGestures(
+                                        onDragStart = { start ->
+                                            val w = size.width.toFloat().coerceAtLeast(1f)
+                                            val h = size.height.toFloat().coerceAtLeast(1f)
+                                            val lx = cropLeft * w
+                                            val rx = cropRight * w
+                                            val ty = cropTop * h
+                                            val by = cropBottom * h
+                                            val hitRadius = 42.dp.toPx()
+                                            val corners = listOf(
+                                                CropDragHandle.TOP_LEFT to hypot(start.x - lx, start.y - ty),
+                                                CropDragHandle.TOP_RIGHT to hypot(start.x - rx, start.y - ty),
+                                                CropDragHandle.BOTTOM_LEFT to hypot(start.x - lx, start.y - by),
+                                                CropDragHandle.BOTTOM_RIGHT to hypot(start.x - rx, start.y - by)
+                                            )
+                                            val nearest = corners.minByOrNull { it.second }
+                                            activeHandle = when {
+                                                nearest != null && nearest.second <= hitRadius -> nearest.first
+                                                start.x in lx..rx && start.y in ty..by -> CropDragHandle.MOVE_BOX
+                                                else -> nearest?.first
+                                            }
+                                        },
+                                        onDragEnd = { activeHandle = null },
+                                        onDragCancel = { activeHandle = null }
+                                    ) { change, dragAmount ->
+                                        change.consume()
+                                        val w = size.width.toFloat().coerceAtLeast(1f)
+                                        val h = size.height.toFloat().coerceAtLeast(1f)
+                                        val dx = dragAmount.x / w
+                                        val dy = dragAmount.y / h
+                                        val minSpan = 0.12f
+                                        when (activeHandle) {
+                                            CropDragHandle.TOP_LEFT -> {
+                                                cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
+                                                cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
+                                            }
+                                            CropDragHandle.TOP_RIGHT -> {
+                                                cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
+                                                cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
+                                            }
+                                            CropDragHandle.BOTTOM_LEFT -> {
+                                                cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
+                                                cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
+                                            }
+                                            CropDragHandle.BOTTOM_RIGHT -> {
+                                                cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
+                                                cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
+                                            }
+                                            CropDragHandle.MOVE_BOX -> {
+                                                val cw = cropRight - cropLeft
+                                                val ch = cropBottom - cropTop
+                                                val nl = (cropLeft + dx).coerceIn(0f, (1f - cw).coerceAtLeast(0f))
+                                                val nt = (cropTop + dy).coerceIn(0f, (1f - ch).coerceAtLeast(0f))
+                                                cropLeft = nl
+                                                cropRight = (nl + cw).coerceAtMost(1f)
+                                                cropTop = nt
+                                                cropBottom = (nt + ch).coerceAtMost(1f)
+                                            }
+                                            null -> Unit
+                                        }
+                                    }
+                                }
+                        ) {
+                            val w = size.width
+                            val h = size.height
+                            val lx = cropLeft * w
+                            val ty = cropTop * h
+                            val rx = cropRight * w
+                            val by = cropBottom * h
+                            val shade = Color.Black.copy(alpha = 0.56f)
+
+                            drawRect(shade, Offset.Zero, Size(w, ty))
+                            drawRect(shade, Offset(0f, by), Size(w, (h - by).coerceAtLeast(0f)))
+                            drawRect(shade, Offset(0f, ty), Size(lx, (by - ty).coerceAtLeast(0f)))
+                            drawRect(shade, Offset(rx, ty), Size((w - rx).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
+
+                            val boxW = (rx - lx).coerceAtLeast(1f)
+                            val boxH = (by - ty).coerceAtLeast(1f)
+                            drawRect(
+                                color = primaryColor,
+                                topLeft = Offset(lx, ty),
+                                size = Size(boxW, boxH),
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                            val handleRadius = 8.dp.toPx()
+                            listOf(
+                                Offset(lx, ty),
+                                Offset(rx, ty),
+                                Offset(lx, by),
+                                Offset(rx, by)
+                            ).forEach { corner ->
+                                drawCircle(color = Color.White, radius = handleRadius, center = corner)
+                                drawCircle(color = primaryColor, radius = handleRadius * 0.72f, center = corner)
+                            }
+                        }
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilterChip(
-                        selected = activeTab == BoardTransformTab.CROP,
-                        onClick = { activeTab = BoardTransformTab.CROP },
-                        label = { Text(strings.boardCropTab, maxLines = 1, softWrap = false) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        modifier = Modifier.testTag("board_transform_tab_crop")
-                    )
-                    FilterChip(
-                        selected = activeTab == BoardTransformTab.COMPRESS,
-                        onClick = { activeTab = BoardTransformTab.COMPRESS },
-                        label = { Text(strings.boardCompressTab, maxLines = 1, softWrap = false) },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                        },
-                        modifier = Modifier.testTag("board_transform_tab_compress")
-                    )
+                @Composable
+                fun CropActionButtons() {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                ensureSnapshot()
+                                cropLeft = 0f
+                                cropTop = 0f
+                                cropRight = 1f
+                                cropBottom = 1f
+                                onApplyCrop(0f, 0f, 1f, 1f, natAspect)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("board_reset_crop_button")
+                        ) {
+                            Text(strings.boardResetCropBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Button(
+                            onClick = {
+                                ensureSnapshot()
+                                val cropNormW = (cropRight - cropLeft).coerceIn(0.05f, 1f)
+                                val cropNormH = (cropBottom - cropTop).coerceIn(0.05f, 1f)
+                                val nextAspect = ((natW * cropNormW) / (natH * cropNormH)).coerceIn(0.20f, 5.0f)
+                                onApplyCrop(cropLeft, cropTop, cropRight, cropBottom, nextAspect)
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("board_apply_crop_button")
+                        ) {
+                            Text(strings.boardApplyCropBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                 }
 
-                when (activeTab) {
-                    BoardTransformTab.CROP -> {
-                        val previewBmp = naturalInfo?.third
-                        val primaryColor = MaterialTheme.colorScheme.primary
-                        BoxWithConstraints(
+                @Composable
+                fun CompressPanelContent() {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 180.dp, max = 320.dp),
-                            contentAlignment = Alignment.Center
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
+                            Text(
+                                text = "${strings.boardCompressQualityLabel}: $compressQuality%",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Slider(
+                                value = compressQuality.toFloat(),
+                                onValueChange = { compressQuality = it.roundToInt().coerceIn(20, 95) },
+                                valueRange = 20f..95f,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(natAspect, matchHeightConstraintsFirst = natAspect < 1f)
-                                    .heightIn(max = 310.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0xFF0E0F12))
+                                    .testTag("board_compress_quality_slider")
+                            )
+                            Text(
+                                text = strings.boardCompressMaxResLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                if (previewBmp != null) {
-                                    Image(
-                                        bitmap = previewBmp,
-                                        contentDescription = strings.boardCropTab,
-                                        contentScale = ContentScale.FillBounds,
-                                        modifier = Modifier.fillMaxSize()
+                                listOf(
+                                    720 to "720p",
+                                    1280 to "1280p",
+                                    2048 to "2048p",
+                                    4096 to strings.boardCompressOriginalRes
+                                ).forEach { (dim, label) ->
+                                    FilterChip(
+                                        selected = compressMaxDim == dim,
+                                        onClick = { compressMaxDim = dim },
+                                        label = { Text(label, maxLines = 1, softWrap = false) }
                                     )
                                 }
-                                var activeHandle by remember { mutableStateOf<CropDragHandle?>(null) }
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("board_crop_canvas")
-                                        .pointerInput(item.id) {
-                                            detectDragGestures(
-                                                onDragStart = { start ->
-                                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                                    val h = size.height.toFloat().coerceAtLeast(1f)
-                                                    val lx = cropLeft * w
-                                                    val rx = cropRight * w
-                                                    val ty = cropTop * h
-                                                    val by = cropBottom * h
-                                                    val hitRadius = 42.dp.toPx()
-                                                    val corners = listOf(
-                                                        CropDragHandle.TOP_LEFT to hypot(start.x - lx, start.y - ty),
-                                                        CropDragHandle.TOP_RIGHT to hypot(start.x - rx, start.y - ty),
-                                                        CropDragHandle.BOTTOM_LEFT to hypot(start.x - lx, start.y - by),
-                                                        CropDragHandle.BOTTOM_RIGHT to hypot(start.x - rx, start.y - by)
-                                                    )
-                                                    val nearest = corners.minByOrNull { it.second }
-                                                    activeHandle = when {
-                                                        nearest != null && nearest.second <= hitRadius -> nearest.first
-                                                        start.x in lx..rx && start.y in ty..by -> CropDragHandle.MOVE_BOX
-                                                        else -> nearest?.first
-                                                    }
-                                                },
-                                                onDragEnd = { activeHandle = null },
-                                                onDragCancel = { activeHandle = null }
-                                            ) { change, dragAmount ->
-                                                change.consume()
-                                                val w = size.width.toFloat().coerceAtLeast(1f)
-                                                val h = size.height.toFloat().coerceAtLeast(1f)
-                                                val dx = dragAmount.x / w
-                                                val dy = dragAmount.y / h
-                                                val minSpan = 0.12f
-                                                when (activeHandle) {
-                                                    CropDragHandle.TOP_LEFT -> {
-                                                        cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
-                                                        cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
-                                                    }
-                                                    CropDragHandle.TOP_RIGHT -> {
-                                                        cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
-                                                        cropTop = (cropTop + dy).coerceIn(0f, cropBottom - minSpan)
-                                                    }
-                                                    CropDragHandle.BOTTOM_LEFT -> {
-                                                        cropLeft = (cropLeft + dx).coerceIn(0f, cropRight - minSpan)
-                                                        cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
-                                                    }
-                                                    CropDragHandle.BOTTOM_RIGHT -> {
-                                                        cropRight = (cropRight + dx).coerceIn(cropLeft + minSpan, 1f)
-                                                        cropBottom = (cropBottom + dy).coerceIn(cropTop + minSpan, 1f)
-                                                    }
-                                                    CropDragHandle.MOVE_BOX -> {
-                                                        val cw = cropRight - cropLeft
-                                                        val ch = cropBottom - cropTop
-                                                        val nl = (cropLeft + dx).coerceIn(0f, (1f - cw).coerceAtLeast(0f))
-                                                        val nt = (cropTop + dy).coerceIn(0f, (1f - ch).coerceAtLeast(0f))
-                                                        cropLeft = nl
-                                                        cropRight = (nl + cw).coerceAtMost(1f)
-                                                        cropTop = nt
-                                                        cropBottom = (nt + ch).coerceAtMost(1f)
-                                                    }
-                                                    null -> Unit
-                                                }
-                                            }
-                                        }
-                                ) {
-                                    val w = size.width
-                                    val h = size.height
-                                    val lx = cropLeft * w
-                                    val ty = cropTop * h
-                                    val rx = cropRight * w
-                                    val by = cropBottom * h
-                                    val shade = Color.Black.copy(alpha = 0.56f)
-
-                                    drawRect(shade, Offset.Zero, Size(w, ty))
-                                    drawRect(shade, Offset(0f, by), Size(w, (h - by).coerceAtLeast(0f)))
-                                    drawRect(shade, Offset(0f, ty), Size(lx, (by - ty).coerceAtLeast(0f)))
-                                    drawRect(shade, Offset(rx, ty), Size((w - rx).coerceAtLeast(0f), (by - ty).coerceAtLeast(0f)))
-
-                                    val boxW = (rx - lx).coerceAtLeast(1f)
-                                    val boxH = (by - ty).coerceAtLeast(1f)
-                                    drawRect(
-                                        color = primaryColor,
-                                        topLeft = Offset(lx, ty),
-                                        size = Size(boxW, boxH),
-                                        style = Stroke(width = 2.dp.toPx())
-                                    )
-                                    val handleRadius = 8.dp.toPx()
-                                    listOf(
-                                        Offset(lx, ty),
-                                        Offset(rx, ty),
-                                        Offset(lx, by),
-                                        Offset(rx, by)
-                                    ).forEach { corner ->
-                                        drawCircle(color = Color.White, radius = handleRadius, center = corner)
-                                        drawCircle(color = primaryColor, radius = handleRadius * 0.72f, center = corner)
-                                    }
-                                }
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            OutlinedButton(
-                                onClick = {
-                                    ensureSnapshot()
-                                    cropLeft = 0f
-                                    cropTop = 0f
-                                    cropRight = 1f
-                                    cropBottom = 1f
-                                    onApplyCrop(0f, 0f, 1f, 1f, natAspect)
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("board_reset_crop_button")
-                            ) {
-                                Text(strings.boardResetCropBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Button(
                                 onClick = {
                                     ensureSnapshot()
-                                    val cropNormW = (cropRight - cropLeft).coerceIn(0.05f, 1f)
-                                    val cropNormH = (cropBottom - cropTop).coerceIn(0.05f, 1f)
-                                    val nextAspect = ((natW * cropNormW) / (natH * cropNormH)).coerceIn(0.20f, 5.0f)
-                                    onApplyCrop(cropLeft, cropTop, cropRight, cropBottom, nextAspect)
+                                    onCompressFile(compressQuality, compressMaxDim)
                                 },
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("board_apply_crop_button")
+                                    .fillMaxWidth()
+                                    .testTag("board_compress_file_button")
                             ) {
-                                Text(strings.boardApplyCropBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Icon(Icons.Rounded.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(strings.boardCompressFileBtn)
                             }
                         }
                     }
+                }
 
-                    BoardTransformTab.COMPRESS -> {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                @Composable
+                fun HeaderAndTabs(compact: Boolean) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.boardFreeTransformBtn,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("board_free_transform_close")
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text(
-                                    text = "${strings.boardCompressQualityLabel}: $compressQuality%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                Slider(
-                                    value = compressQuality.toFloat(),
-                                    onValueChange = { compressQuality = it.roundToInt().coerceIn(20, 95) },
-                                    valueRange = 20f..95f,
+                            Icon(Icons.Rounded.Close, contentDescription = strings.closeBtn)
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterChip(
+                            selected = activeTab == BoardTransformTab.CROP,
+                            onClick = { activeTab = BoardTransformTab.CROP },
+                            label = { Text(strings.boardCropTab, maxLines = 1, softWrap = false) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Crop, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier.testTag("board_transform_tab_crop")
+                        )
+                        FilterChip(
+                            selected = activeTab == BoardTransformTab.COMPRESS,
+                            onClick = { activeTab = BoardTransformTab.COMPRESS },
+                            label = { Text(strings.boardCompressTab, maxLines = 1, softWrap = false) },
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
+                            },
+                            modifier = Modifier.testTag("board_transform_tab_compress")
+                        )
+                    }
+                }
+
+                if (isCompactLandscape && activeTab == BoardTransformTab.CROP) {
+                    val landscapePreviewMaxH = (dialogMaxH - 28.dp).coerceIn(130.dp, 290.dp)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .heightIn(min = 130.dp, max = landscapePreviewMaxH),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CropPreviewCanvas(availW = maxWidth, availH = maxHeight)
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            HeaderAndTabs(compact = true)
+                            CropActionButtons()
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .padding(horizontal = 18.dp, vertical = 14.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        HeaderAndTabs(compact = false)
+                        when (activeTab) {
+                            BoardTransformTab.CROP -> {
+                                val portraitPreviewMaxH = (dialogMaxH - 180.dp).coerceIn(160.dp, 320.dp)
+                                BoxWithConstraints(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .testTag("board_compress_quality_slider")
-                                )
-                                Text(
-                                    text = strings.boardCompressMaxResLabel,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium
-                                )
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        .heightIn(min = 160.dp, max = portraitPreviewMaxH),
+                                    contentAlignment = Alignment.Center
                                 ) {
-                                    listOf(
-                                        720 to "720p",
-                                        1280 to "1280p",
-                                        2048 to "2048p",
-                                        4096 to strings.boardCompressOriginalRes
-                                    ).forEach { (dim, label) ->
-                                        FilterChip(
-                                            selected = compressMaxDim == dim,
-                                            onClick = { compressMaxDim = dim },
-                                            label = { Text(label, maxLines = 1, softWrap = false) }
-                                        )
-                                    }
+                                    CropPreviewCanvas(availW = maxWidth, availH = maxHeight)
                                 }
-                                Button(
-                                    onClick = {
-                                        ensureSnapshot()
-                                        onCompressFile(compressQuality, compressMaxDim)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("board_compress_file_button")
-                                ) {
-                                    Icon(Icons.Rounded.Compress, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(strings.boardCompressFileBtn)
-                                }
+                                CropActionButtons()
+                            }
+                            BoardTransformTab.COMPRESS -> {
+                                CompressPanelContent()
                             }
                         }
                     }

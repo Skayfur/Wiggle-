@@ -721,6 +721,17 @@ class BoardRepository(context: Context) {
         }
     }
 
+    fun setItemBlurInMemory(id: String, blurRadius: Float) {
+        val clamped = if (blurRadius <= 0.5f) 0f else blurRadius.coerceIn(4f, 40f)
+        updateActiveBoardInMemory { board ->
+            board.copy(
+                items = board.items.map {
+                    if (it.id == id) it.copy(blurRadius = clamped) else it
+                }
+            )
+        }
+    }
+
     suspend fun setItemCrop(
         id: String,
         cropLeft: Float,
@@ -840,7 +851,9 @@ class BoardRepository(context: Context) {
             activeGestureBoardId = null
             pendingRollbackSnapshot = null
             pendingRollbackBoardId = null
-            updateActiveBoardLocked { it.copy(updatedAtMillis = System.currentTimeMillis()) }
+            updateActiveBoardLocked { board ->
+                detachOutsideGroupMembers(board).copy(updatedAtMillis = System.currentTimeMillis())
+            }
             writeLibrary(_boards.value, _activeBoardId.value)
         }
     }
@@ -1104,49 +1117,8 @@ class BoardRepository(context: Context) {
             val board = currentBoard()
             if (board.items.isEmpty() && board.notes.isEmpty()) return
             pushUndoLocked(board)
-            val colCount = columns.coerceIn(1, 6)
-            val colWidth = 148f
-            val gap = 8f
-            val colHeights = FloatArray(colCount) { 20f }
-            var nextZ = 1
-
-            val arrangedItems = board.items.sortedBy { it.zIndex }.map { item ->
-                val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
-                val colLeft = 20f + targetCol * (colWidth + gap)
-                val colTop = colHeights[targetCol]
-                val rawH = colWidth / item.aspectRatio.coerceIn(0.20f, 5.0f)
-                val (rotW, rotH) = rotatedBoundsExtents(colWidth, rawH, item.rotationDeg)
-                val x = colLeft + (rotW - colWidth) * 0.5f
-                val y = colTop + (rotH - rawH) * 0.5f
-                colHeights[targetCol] = colTop + rotH + gap
-                item.copy(
-                    x = x,
-                    y = y,
-                    widthDp = colWidth,
-                    zIndex = nextZ++
-                )
-            }
-
-            val arrangedNotes = board.notes.sortedBy { it.zIndex }.map { note ->
-                val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
-                val x = 20f + targetCol * (colWidth + gap)
-                val y = colHeights[targetCol]
-                colHeights[targetCol] = y + 112f + gap
-                note.copy(
-                    x = x,
-                    y = y,
-                    widthDp = colWidth,
-                    zIndex = nextZ++
-                )
-            }
-
             updateActiveBoardLocked { b ->
-                b.copy(
-                    items = arrangedItems,
-                    notes = arrangedNotes,
-                    groups = emptyList(),
-                    updatedAtMillis = System.currentTimeMillis()
-                )
+                arrangeBoardGridWorkspace(b, columns).copy(updatedAtMillis = System.currentTimeMillis())
             }
             writeLibrary(_boards.value, _activeBoardId.value)
         }
@@ -1569,6 +1541,264 @@ internal fun moveBoardGroupInWorkspace(
         notes = board.notes.map {
             if (it.id in members) it.copy(x = it.x + dxDp, y = it.y + dyDp) else it
         }
+    )
+}
+
+internal fun detachOutsideGroupMembers(board: BoardWorkspace): BoardWorkspace {
+    if (board.groups.isEmpty()) return board
+    val itemsById = board.items.associateBy { it.id }
+    val notesById = board.notes.associateBy { it.id }
+
+    fun centerForId(id: String): Pair<Float, Float>? {
+        val item = itemsById[id]
+        if (item != null) {
+            val rawH = item.widthDp / item.aspectRatio.coerceIn(0.20f, 5.0f)
+            return (item.x + item.widthDp * 0.5f) to (item.y + rawH * 0.5f)
+        }
+        val note = notesById[id]
+        if (note != null) {
+            return (note.x + note.widthDp * 0.5f) to (note.y + 50f)
+        }
+        return null
+    }
+
+    fun isInsideGroup(group: BoardGroupFrame, cx: Float, cy: Float): Boolean =
+        cx in group.x..(group.x + group.widthDp) && cy in group.y..(group.y + group.heightDp)
+
+    // 1. Keep members that are still inside their group's bounds (and all members of locked groups)
+    val lockedOwnedIds = HashSet<String>()
+    val retainedByGroupId = LinkedHashMap<String, MutableList<String>>(board.groups.size)
+    val assignedUnlockedIds = HashSet<String>()
+
+    board.groups.forEach { group ->
+        if (group.isLocked) {
+            val validLocked = group.memberIds.filter { id -> id in itemsById || id in notesById }
+            lockedOwnedIds.addAll(validLocked)
+            retainedByGroupId[group.id] = validLocked.toMutableList()
+        } else {
+            val kept = group.memberIds.filter { id ->
+                val center = centerForId(id) ?: return@filter false
+                isInsideGroup(group, center.first, center.second)
+            }.toMutableList()
+            assignedUnlockedIds.addAll(kept)
+            retainedByGroupId[group.id] = kept
+        }
+    }
+
+    // 2. Auto-attach any unowned item/note whose center lies inside an unlocked group (topmost zIndex wins)
+    val unlockedByTopZ = board.groups
+        .filter { !it.isLocked }
+        .sortedWith(compareByDescending<BoardGroupFrame> { it.zIndex })
+
+    if (unlockedByTopZ.isNotEmpty()) {
+        val allElementIds = board.items.asSequence().map { it.id } + board.notes.asSequence().map { it.id }
+        allElementIds.forEach { id ->
+            if (id !in lockedOwnedIds && id !in assignedUnlockedIds) {
+                val center = centerForId(id) ?: return@forEach
+                val targetGroup = unlockedByTopZ.firstOrNull { g -> isInsideGroup(g, center.first, center.second) }
+                if (targetGroup != null) {
+                    retainedByGroupId[targetGroup.id]?.add(id)
+                    assignedUnlockedIds.add(id)
+                }
+            }
+        }
+    }
+
+    var changed = false
+    val updatedGroups = board.groups.mapNotNull { group ->
+        val nextMembers = retainedByGroupId[group.id].orEmpty()
+        if (group.isLocked) {
+            if (nextMembers.size != group.memberIds.size) {
+                changed = true
+                group.copy(memberIds = nextMembers)
+            } else {
+                group
+            }
+        } else {
+            if (nextMembers != group.memberIds) {
+                changed = true
+            }
+            if (nextMembers.isEmpty()) null else if (nextMembers == group.memberIds) group else group.copy(memberIds = nextMembers)
+        }
+    }
+    return if (changed || updatedGroups.size != board.groups.size) {
+        board.copy(groups = updatedGroups)
+    } else {
+        board
+    }
+}
+
+internal fun arrangeBoardGridWorkspace(
+    board: BoardWorkspace,
+    columns: Int = 2
+): BoardWorkspace {
+    val colCount = columns.coerceIn(1, 6)
+    val colWidth = 148f
+    val gap = 8f
+    var nextZ = 1
+
+    val groupedIds = board.groups.flatMap { it.memberIds }.toSet()
+    val colHeights = FloatArray(colCount) { 20f }
+
+    val ungroupedItems = board.items
+        .filterNot { it.id in groupedIds }
+        .sortedBy { it.zIndex }
+        .map { item ->
+            val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
+            val colLeft = 20f + targetCol * (colWidth + gap)
+            val colTop = colHeights[targetCol]
+            val rawH = colWidth / item.aspectRatio.coerceIn(0.20f, 5.0f)
+            val (rotW, rotH) = rotatedBoundsExtents(colWidth, rawH, item.rotationDeg)
+            val x = colLeft + (rotW - colWidth) * 0.5f
+            val y = colTop + (rotH - rawH) * 0.5f
+            colHeights[targetCol] = colTop + rotH + gap
+            item.copy(
+                x = x,
+                y = y,
+                widthDp = colWidth,
+                zIndex = nextZ++
+            )
+        }
+
+    val ungroupedNotes = board.notes
+        .filterNot { it.id in groupedIds }
+        .sortedBy { it.zIndex }
+        .map { note ->
+            val targetCol = colHeights.indices.minByOrNull { colHeights[it] } ?: 0
+            val x = 20f + targetCol * (colWidth + gap)
+            val y = colHeights[targetCol]
+            colHeights[targetCol] = y + 112f + gap
+            note.copy(
+                x = x,
+                y = y,
+                widthDp = colWidth,
+                zIndex = nextZ++
+            )
+        }
+
+    if (board.groups.isEmpty()) {
+        return board.copy(
+            items = ungroupedItems,
+            notes = ungroupedNotes,
+            groups = emptyList()
+        )
+    }
+
+    val itemsById = board.items.associateBy { it.id }
+    val notesById = board.notes.associateBy { it.id }
+    val hasUngrouped = ungroupedItems.isNotEmpty() || ungroupedNotes.isNotEmpty()
+    val maxRowWidth = colCount * (colWidth + gap) + 40f
+    var cursorX = 20f
+    var cursorY = if (hasUngrouped) (colHeights.maxOrNull() ?: 20f) + 20f else 20f
+    var rowMaxH = 0f
+
+    val arrangedGroupedItems = mutableListOf<BoardImageItem>()
+    val arrangedGroupedNotes = mutableListOf<BoardNoteItem>()
+    val arrangedGroups = mutableListOf<BoardGroupFrame>()
+    val assignedMemberIds = mutableSetOf<String>()
+
+    board.groups.sortedBy { it.zIndex }.forEach { group ->
+        val memberItems = group.memberIds.asSequence()
+            .filter { it !in assignedMemberIds }
+            .mapNotNull { itemsById[it] }
+            .sortedBy { it.zIndex }
+            .toList()
+        val memberNotes = group.memberIds.asSequence()
+            .filter { it !in assignedMemberIds }
+            .mapNotNull { notesById[it] }
+            .sortedBy { it.zIndex }
+            .toList()
+        val totalMembers = memberItems.size + memberNotes.size
+        if (totalMembers == 0) return@forEach
+
+        memberItems.forEach { assignedMemberIds.add(it.id) }
+        memberNotes.forEach { assignedMemberIds.add(it.id) }
+
+        val subCols = ceil(sqrt(totalMembers.toDouble())).toInt().coerceIn(1, colCount)
+        val subHeights = FloatArray(subCols) { 0f }
+
+        val localItems = memberItems.map { item ->
+            val targetCol = subHeights.indices.minByOrNull { subHeights[it] } ?: 0
+            val colLeft = targetCol * (colWidth + gap)
+            val colTop = subHeights[targetCol]
+            val rawH = colWidth / item.aspectRatio.coerceIn(0.20f, 5.0f)
+            val (rotW, rotH) = rotatedBoundsExtents(colWidth, rawH, item.rotationDeg)
+            val lx = colLeft + (rotW - colWidth) * 0.5f
+            val ly = colTop + (rotH - rawH) * 0.5f
+            subHeights[targetCol] = colTop + rotH + gap
+            item.copy(
+                x = lx,
+                y = ly,
+                widthDp = colWidth,
+                zIndex = nextZ++
+            )
+        }
+        val localNotes = memberNotes.map { note ->
+            val targetCol = subHeights.indices.minByOrNull { subHeights[it] } ?: 0
+            val lx = targetCol * (colWidth + gap)
+            val ly = subHeights[targetCol]
+            subHeights[targetCol] = ly + 112f + gap
+            note.copy(
+                x = lx,
+                y = ly,
+                widthDp = colWidth,
+                zIndex = nextZ++
+            )
+        }
+
+        var minX = Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        localItems.forEach { item ->
+            val rawH = item.widthDp / item.aspectRatio.coerceIn(0.20f, 5.0f)
+            val (rotW, rotH) = rotatedBoundsExtents(item.widthDp, rawH, item.rotationDeg)
+            val cx = item.x + item.widthDp * 0.5f
+            val cy = item.y + rawH * 0.5f
+            minX = min(minX, cx - rotW * 0.5f)
+            minY = min(minY, cy - rotH * 0.5f)
+            maxX = max(maxX, cx + rotW * 0.5f)
+            maxY = max(maxY, cy + rotH * 0.5f)
+        }
+        localNotes.forEach { note ->
+            minX = min(minX, note.x)
+            minY = min(minY, note.y)
+            maxX = max(maxX, note.x + note.widthDp)
+            maxY = max(maxY, note.y + 100f)
+        }
+
+        val padX = 18f
+        val padTop = 42f
+        val padBottom = 18f
+        val frameW = (maxX - minX + padX * 2f).coerceAtLeast(160f)
+        val frameH = (maxY - minY + padTop + padBottom).coerceAtLeast(120f)
+
+        if (cursorX > 20f && cursorX + frameW > maxRowWidth) {
+            cursorX = 20f
+            cursorY += rowMaxH + 20f
+            rowMaxH = 0f
+        }
+
+        val shiftX = cursorX + padX - minX
+        val shiftY = cursorY + padTop - minY
+        localItems.forEach { arrangedGroupedItems += it.copy(x = it.x + shiftX, y = it.y + shiftY) }
+        localNotes.forEach { arrangedGroupedNotes += it.copy(x = it.x + shiftX, y = it.y + shiftY) }
+        arrangedGroups += group.copy(
+            x = cursorX,
+            y = cursorY,
+            widthDp = frameW,
+            heightDp = frameH,
+            memberIds = localItems.map { it.id } + localNotes.map { it.id }
+        )
+
+        cursorX += frameW + 20f
+        rowMaxH = max(rowMaxH, frameH)
+    }
+
+    return board.copy(
+        items = ungroupedItems + arrangedGroupedItems,
+        notes = ungroupedNotes + arrangedGroupedNotes,
+        groups = arrangedGroups
     )
 }
 

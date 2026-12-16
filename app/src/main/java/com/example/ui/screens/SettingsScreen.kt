@@ -161,12 +161,12 @@ import kotlin.math.roundToInt
 private val WiggleSettingsLogoFontFamily = FontFamily(Font(R.font.erica_one))
 
 private enum class SettingsSectionId {
-    PERFORMANCE,
     APPEARANCE,
+    TABS,
     TYPOGRAPHY,
     BOARD_FILTERS,
     CARDS_AUDIO,
-    TABS,
+    PERFORMANCE,
     BACKUP_DEV
 }
 
@@ -307,12 +307,6 @@ fun SettingsScreen(
             expandedSections - id.name
         } else {
             expandedSections + id.name
-        }
-    }
-    fun openAndScrollToSection(id: SettingsSectionId, itemIndex: Int) {
-        expandedSections = expandedSections + id.name
-        scope.launch {
-            listState.animateScrollToItem(itemIndex)
         }
     }
 
@@ -781,263 +775,7 @@ fun SettingsScreen(
             }
         }
 
-        // Quick mini-section jump bar
-        item(key = "settings_quick_nav") {
-            val quickTabs = remember(strings) {
-                listOf(
-                    Triple(SettingsSectionId.PERFORMANCE, strings.settingsCatPerformance, 3),
-                    Triple(SettingsSectionId.APPEARANCE, strings.settingsCatAppearance, 4),
-                    Triple(SettingsSectionId.TYPOGRAPHY, strings.settingsCatTypographyLang, 5),
-                    Triple(SettingsSectionId.BOARD_FILTERS, strings.settingsCatBoardFilters, 6),
-                    Triple(SettingsSectionId.CARDS_AUDIO, strings.settingsCatCardsRoulette, 7),
-                    Triple(SettingsSectionId.TABS, strings.settingsCatTabs, 8),
-                    Triple(SettingsSectionId.BACKUP_DEV, strings.settingsCatBackupUpdates, 9)
-                )
-            }
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(quickTabs, key = { it.first.name }) { (sectionId, label, index) ->
-                    FilterChip(
-                        selected = isSectionExpanded(sectionId),
-                        onClick = { openAndScrollToSection(sectionId, index) },
-                        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        modifier = Modifier.testTag("settings_quick_chip_${sectionId.name.lowercase()}")
-                    )
-                }
-            }
-        }
-
-        // Mini-section 1: Performance
-        item(key = "sec_performance") {
-            CollapsibleSettingsCard(
-                sectionKey = "performance",
-                icon = Icons.Rounded.Speed,
-                title = strings.settingsCatPerformance,
-                badge = if (settings.ultraPerformanceMode) "ON" else null,
-                expanded = isSectionExpanded(SettingsSectionId.PERFORMANCE),
-                highlighted = settings.ultraPerformanceMode,
-                onToggleExpand = { toggleSection(SettingsSectionId.PERFORMANCE) },
-                animateTransitions = !settings.perfReduceAppAnimations,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 680.dp)
-                    .testTag("settings_ultra_performance_card")
-            ) {
-                val rendererSummary = remember(context, strings.perfRendererLabel) {
-                    val hasVulkan = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
-                        runCatching {
-                            context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
-                        }.getOrDefault(false)
-                    val glEs = runCatching {
-                        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
-                            ?.deviceConfigurationInfo?.glEsVersion
-                    }.getOrNull().orEmpty().ifBlank { "3.0" }
-                    val backend = if (hasVulkan) "HWUI GPU (Vulkan / OpenGL ES $glEs)" else "HWUI GPU (OpenGL ES $glEs)"
-                    "${strings.perfRendererLabel}: $backend"
-                }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("settings_perf_renderer_info")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Info,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = rendererSummary,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Bolt,
-                    title = strings.ultraPerfModeTitle,
-                    subtitle = strings.ultraPerfModeSubtitle,
-                    checked = settings.ultraPerformanceMode,
-                    onCheckedChange = onToggleUltraPerformanceMode,
-                    testTag = "settings_ultra_performance_switch"
-                )
-                if (settings.ultraPerformanceMode) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.BlurOn,
-                        title = strings.perfAntialiasingTitle,
-                        subtitle = strings.perfAntialiasingSubtitle,
-                        checked = settings.perfImageAntialiasing,
-                        onCheckedChange = onTogglePerfImageAntialiasing,
-                        testTag = "settings_perf_antialiasing_switch"
-                    )
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Compress,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.perfDistantCompressionTitle,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Text(
-                                    text = strings.perfDistantCompressionSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Spacer(Modifier.width(8.dp))
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Text(
-                                    text = "${settings.perfCompressionPercent}%",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                    modifier = Modifier
-                                        .padding(horizontal = 10.dp, vertical = 4.dp)
-                                        .testTag("settings_perf_compression_value")
-                                )
-                            }
-                        }
-                        Slider(
-                            value = settings.perfCompressionPercent.toFloat(),
-                            onValueChange = { onUpdatePerfCompressionPercent(it.roundToInt().coerceIn(0, 100)) },
-                            valueRange = 0f..100f,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("settings_perf_compression_slider")
-                        )
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(0, 25, 50, 75, 90, 100).forEach { pct ->
-                                FilterChip(
-                                    selected = settings.perfCompressionPercent == pct,
-                                    onClick = { onUpdatePerfCompressionPercent(pct) },
-                                    label = { Text("$pct%", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.testTag("settings_perf_compression_preset_$pct")
-                                )
-                            }
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.AspectRatio,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.perfMaxTextureTitle,
-                                    style = MaterialTheme.typography.bodyLarge
-                                )
-                                Text(
-                                    text = strings.perfMaxTextureSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            listOf(512, 768, 1024, 1440, 2048).forEach { capPx ->
-                                FilterChip(
-                                    selected = settings.perfMaxTexturePx == capPx,
-                                    onClick = { onSelectPerfMaxTexturePx(capPx) },
-                                    label = { Text("${capPx}px", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    modifier = Modifier.testTag("settings_perf_max_tex_$capPx")
-                                )
-                            }
-                        }
-                    }
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.VisibilityOff,
-                        title = strings.perfStrictCullingTitle,
-                        subtitle = strings.perfStrictCullingSubtitle,
-                        checked = settings.perfStrictViewportCulling,
-                        onCheckedChange = onTogglePerfStrictCulling,
-                        testTag = "settings_perf_strict_culling_switch"
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.TimerOff,
-                        title = strings.perfPauseGifsTitle,
-                        subtitle = strings.perfPauseGifsSubtitle,
-                        checked = settings.perfPauseAnimatedBoardItems,
-                        onCheckedChange = onTogglePerfPauseAnimated,
-                        testTag = "settings_perf_pause_gifs_switch"
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.Palette,
-                        title = strings.perfForceRgb565Title,
-                        subtitle = strings.perfForceRgb565Subtitle,
-                        checked = settings.perfForceRgb565,
-                        onCheckedChange = onTogglePerfForceRgb565,
-                        testTag = "settings_perf_rgb565_switch"
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.Speed,
-                        title = strings.perfDeferDecodeTitle,
-                        subtitle = strings.perfDeferDecodeSubtitle,
-                        checked = settings.perfDeferDecodeWhileMoving,
-                        onCheckedChange = onTogglePerfDeferDecode,
-                        testTag = "settings_perf_defer_decode_switch"
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.LayersClear,
-                        title = strings.perfDisableEffectsTitle,
-                        subtitle = strings.perfDisableEffectsSubtitle,
-                        checked = settings.perfDisableCanvasEffects,
-                        onCheckedChange = onTogglePerfDisableEffects,
-                        testTag = "settings_perf_disable_effects_switch"
-                    )
-                    SettingsSwitchRow(
-                        icon = Icons.Rounded.Bolt,
-                        title = strings.perfReduceAnimsTitle,
-                        subtitle = strings.perfReduceAnimsSubtitle,
-                        checked = settings.perfReduceAppAnimations,
-                        onCheckedChange = onTogglePerfReduceAnims,
-                        testTag = "settings_perf_reduce_anims_switch"
-                    )
-                }
-            }
-        }
-
-        // Mini-section 2: Appearance & UI
+        // Mini-section 1: Appearance & Screen (moved first, logical UI grouping)
         item(key = "sec_appearance") {
             CollapsibleSettingsCard(
                 sectionKey = "appearance",
@@ -1274,28 +1012,6 @@ fun SettingsScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
                 SettingsSwitchRow(
-                    icon = Icons.Rounded.VisibilityOff,
-                    title = strings.hideTabLabelsTitle,
-                    subtitle = strings.hideTabLabelsSubtitle,
-                    checked = settings.hideTabLabels,
-                    onCheckedChange = onToggleHideTabLabels,
-                    testTag = "settings_hide_tab_labels_switch"
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SettingsSwitchRow(
-                    icon = Icons.Rounded.Palette,
-                    title = strings.asteriskTabIconsTitle,
-                    subtitle = strings.asteriskTabIconsSubtitle,
-                    checked = settings.asteriskTabIcons,
-                    onCheckedChange = onToggleAsteriskTabIcons,
-                    testTag = "settings_asterisk_tabs_switch"
-                )
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                SettingsSwitchRow(
                     icon = Icons.Rounded.AutoAwesome,
                     title = strings.headerAsteriskWatermarkTitle,
                     subtitle = strings.headerAsteriskWatermarkSubtitle,
@@ -1314,6 +1030,143 @@ fun SettingsScreen(
                         onCheckedChange = onToggleAnimateHeaderAsterisk,
                         testTag = "settings_animate_header_asterisk_switch"
                     )
+                }
+            }
+        }
+
+        // Mini-section 2: Navigation & Tabs (tab bar style + order/rename/enable unified)
+        item(key = "sec_tabs") {
+            CollapsibleSettingsCard(
+                sectionKey = "tabs",
+                icon = Icons.Rounded.ViewCarousel,
+                title = strings.settingsCatTabs,
+                badge = "${settings.enabledTabs.size}",
+                expanded = isSectionExpanded(SettingsSectionId.TABS),
+                onToggleExpand = { toggleSection(SettingsSectionId.TABS) },
+                animateTransitions = !settings.perfReduceAppAnimations,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 680.dp)
+            ) {
+                SectionHeader(icon = Icons.Rounded.Palette, title = strings.settingsSubTabsStyle)
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.VisibilityOff,
+                    title = strings.hideTabLabelsTitle,
+                    subtitle = strings.hideTabLabelsSubtitle,
+                    checked = settings.hideTabLabels,
+                    onCheckedChange = onToggleHideTabLabels,
+                    testTag = "settings_hide_tab_labels_switch"
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.AutoAwesome,
+                    title = strings.asteriskTabIconsTitle,
+                    subtitle = strings.asteriskTabIconsSubtitle,
+                    checked = settings.asteriskTabIcons,
+                    onCheckedChange = onToggleAsteriskTabIcons,
+                    testTag = "settings_asterisk_tabs_switch"
+                )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                SectionHeader(icon = Icons.Rounded.ViewCarousel, title = strings.settingsSubTabsOrder)
+
+                val orderedTabs = remember(settings.tabOrder) {
+                    val byName = StudioTab.entries.associateBy { it.name }
+                    normalizeTabOrder(settings.tabOrder).mapNotNull { byName[it] }
+                }
+                orderedTabs.forEachIndexed { idx, tab ->
+                    val defaultLabel = tab.labelFor(strings)
+                    val tabLabel = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() } ?: defaultLabel
+                    val isSettingsTab = tab == StudioTab.SETTINGS
+                    val isChecked = isSettingsTab || tab.name in settings.enabledTabs
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isSettingsTab) {
+                                onToggleTabEnabled(tab, !isChecked)
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = tab.selectedIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tabLabel,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isSettingsTab) {
+                                Text(
+                                    text = strings.alwaysVisible,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onMoveTabOrder(tab, -1) },
+                            enabled = idx > 0,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("move_tab_up_${tab.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowUpward,
+                                contentDescription = strings.tabMoveUpDesc,
+                                tint = if (idx > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { onMoveTabOrder(tab, 1) },
+                            enabled = idx < orderedTabs.lastIndex,
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("move_tab_down_${tab.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ArrowDownward,
+                                contentDescription = strings.tabMoveDownDesc,
+                                tint = if (idx < orderedTabs.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                renameTabDraft = settings.customTabNames[tab.name].orEmpty().ifBlank { defaultLabel }
+                                renamingTab = tab
+                            },
+                            modifier = Modifier
+                                .size(36.dp)
+                                .testTag("rename_tab_${tab.name.lowercase()}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = strings.renameTabTitle,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Switch(
+                            checked = isChecked,
+                            enabled = !isSettingsTab,
+                            onCheckedChange = { checked -> onToggleTabEnabled(tab, checked) },
+                            modifier = Modifier.testTag("toggle_tab_${tab.name.lowercase()}")
+                        )
+                    }
+
+                    if (idx < orderedTabs.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 }
             }
         }
@@ -1489,8 +1342,12 @@ fun SettingsScreen(
                     }
                 }
 
-                if (tabVisibility.showCardBlurSettings) {
+                if (tabVisibility.showCardBlurSettings || tabVisibility.showCardPixelationToggle) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SectionHeader(icon = Icons.Rounded.BlurOn, title = strings.settingsSubFilters)
+                }
+
+                if (tabVisibility.showCardBlurSettings) {
                     SettingsSwitchRow(
                         icon = Icons.Rounded.BlurOn,
                         title = strings.blurSettingTitle,
@@ -1660,14 +1517,16 @@ fun SettingsScreen(
                     icon = Icons.Rounded.Download,
                     title = strings.hideFilterSavePngTitle,
                     subtitle = strings.hideFilterSavePngSubtitle,
-                    checked = settings.hideFilterSavePngButtons,
-                    onCheckedChange = onToggleHideFilterSavePngButtons,
+                    checked = !settings.hideFilterSavePngButtons,
+                    onCheckedChange = { showSaveButtons ->
+                        onToggleHideFilterSavePngButtons(!showSaveButtons)
+                    },
                     testTag = "settings_hide_filter_save_png_switch"
                 )
             }
         }
 
-        // Mini-section 5: Cards, Roulette, Audio & Tools
+        // Mini-section 5: Practice Cards, Audio & Roulette (grouped with subheaders)
         item(key = "sec_cards_audio") {
             CollapsibleSettingsCard(
                 sectionKey = "cards_audio",
@@ -1680,6 +1539,12 @@ fun SettingsScreen(
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
             ) {
+                val hasPracticeSection = tabVisibility.showDoubleReferenceCards ||
+                    tabVisibility.showReferenceBlackMargin ||
+                    tabVisibility.showRefCustomTimer
+                if (hasPracticeSection) {
+                    SectionHeader(icon = Icons.Rounded.Compare, title = strings.settingsSubPracticeCards)
+                }
                 if (tabVisibility.showDoubleReferenceCards) {
                     SettingsSwitchRow(
                         icon = Icons.Rounded.Compare,
@@ -1802,7 +1667,10 @@ fun SettingsScreen(
                 }
 
                 if (tabVisibility.showSoundEffects) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    if (hasPracticeSection) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                    SectionHeader(icon = Icons.Rounded.VolumeUp, title = strings.studioAudioSection)
                     SettingsSwitchRow(
                         icon = Icons.Rounded.VolumeUp,
                         title = strings.soundEffectsTitle,
@@ -1813,8 +1681,12 @@ fun SettingsScreen(
                     )
                 }
 
-                if (tabVisibility.showAsteriskRoulettePointer) {
+                if (tabVisibility.showRouletteStudioOptions || tabVisibility.showAsteriskRoulettePointer || tabVisibility.showRestoreStarterDecks) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SectionHeader(icon = Icons.Rounded.PieChart, title = strings.tabRoulette)
+                }
+
+                if (tabVisibility.showAsteriskRoulettePointer) {
                     SettingsSwitchRow(
                         icon = Icons.Rounded.PieChart,
                         title = strings.asteriskRouletteTitle,
@@ -1880,9 +1752,8 @@ fun SettingsScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
                 if (tabVisibility.showRestoreStarterDecks) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     OutlinedButton(
                         onClick = { pendingResetAction = strings.restoreStarterDecks to onRestoreStarterDecks },
                         shape = RoundedCornerShape(14.dp),
@@ -1894,131 +1765,231 @@ fun SettingsScreen(
                         Text(strings.restoreStarterDecks)
                     }
                 }
-
-                OutlinedButton(
-                    onClick = { pendingResetAction = strings.resetAppearance to onResetPreferences },
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.resetAppearance)
-                }
             }
         }
 
-        // Mini-section 6: Tabs Management
-        item(key = "sec_tabs") {
+        // Mini-section 6: Performance & Graphics (kept expanded by default for instant access)
+        item(key = "sec_performance") {
             CollapsibleSettingsCard(
-                sectionKey = "tabs",
-                icon = Icons.Rounded.ViewCarousel,
-                title = strings.settingsCatTabs,
-                badge = "${settings.enabledTabs.size}",
-                expanded = isSectionExpanded(SettingsSectionId.TABS),
-                onToggleExpand = { toggleSection(SettingsSectionId.TABS) },
+                sectionKey = "performance",
+                icon = Icons.Rounded.Speed,
+                title = strings.settingsCatPerformance,
+                badge = if (settings.ultraPerformanceMode) "ON" else null,
+                expanded = isSectionExpanded(SettingsSectionId.PERFORMANCE),
+                highlighted = settings.ultraPerformanceMode,
+                onToggleExpand = { toggleSection(SettingsSectionId.PERFORMANCE) },
                 animateTransitions = !settings.perfReduceAppAnimations,
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 680.dp)
+                    .testTag("settings_ultra_performance_card")
             ) {
-                val orderedTabs = remember(settings.tabOrder) {
-                    val byName = StudioTab.entries.associateBy { it.name }
-                    normalizeTabOrder(settings.tabOrder).mapNotNull { byName[it] }
+                val rendererSummary = remember(context, strings.perfRendererLabel) {
+                    val hasVulkan = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                        runCatching {
+                            context.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
+                        }.getOrDefault(false)
+                    val glEs = runCatching {
+                        (context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)
+                            ?.deviceConfigurationInfo?.glEsVersion
+                    }.getOrNull().orEmpty().ifBlank { "3.0" }
+                    val backend = if (hasVulkan) "HWUI GPU (Vulkan / OpenGL ES $glEs)" else "HWUI GPU (OpenGL ES $glEs)"
+                    "${strings.perfRendererLabel}: $backend"
                 }
-                orderedTabs.forEachIndexed { idx, tab ->
-                    val defaultLabel = tab.labelFor(strings)
-                    val tabLabel = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() } ?: defaultLabel
-                    val isSettingsTab = tab == StudioTab.SETTINGS
-                    val isChecked = isSettingsTab || tab.name in settings.enabledTabs
-
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_perf_renderer_info")
+                ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = !isSettingsTab) {
-                                onToggleTabEnabled(tab, !isChecked)
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = tab.selectedIcon,
+                            imageVector = Icons.Rounded.Info,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = tabLabel,
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                        Text(
+                            text = rendererSummary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.Bolt,
+                    title = strings.ultraPerfModeTitle,
+                    subtitle = strings.ultraPerfModeSubtitle,
+                    checked = settings.ultraPerformanceMode,
+                    onCheckedChange = onToggleUltraPerformanceMode,
+                    testTag = "settings_ultra_performance_switch"
+                )
+                if (settings.ultraPerformanceMode) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.BlurOn,
+                        title = strings.perfAntialiasingTitle,
+                        subtitle = strings.perfAntialiasingSubtitle,
+                        checked = settings.perfImageAntialiasing,
+                        onCheckedChange = onTogglePerfImageAntialiasing,
+                        testTag = "settings_perf_antialiasing_switch"
+                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Compress,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
                             )
-                            if (isSettingsTab) {
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = strings.alwaysVisible,
+                                    text = strings.perfDistantCompressionTitle,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = strings.perfDistantCompressionSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = "${settings.perfCompressionPercent}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                        .testTag("settings_perf_compression_value")
+                                )
+                            }
+                        }
+                        Slider(
+                            value = settings.perfCompressionPercent.toFloat(),
+                            onValueChange = { onUpdatePerfCompressionPercent(it.roundToInt().coerceIn(0, 100)) },
+                            valueRange = 0f..100f,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_perf_compression_slider")
+                        )
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(0, 25, 50, 75, 90, 100).forEach { pct ->
+                                FilterChip(
+                                    selected = settings.perfCompressionPercent == pct,
+                                    onClick = { onUpdatePerfCompressionPercent(pct) },
+                                    label = { Text("$pct%", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag("settings_perf_compression_preset_$pct")
+                                )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.AspectRatio,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = strings.perfMaxTextureTitle,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = strings.perfMaxTextureSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                         }
-                        IconButton(
-                            onClick = { onMoveTabOrder(tab, -1) },
-                            enabled = idx > 0,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("move_tab_up_${tab.name.lowercase()}")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowUpward,
-                                contentDescription = strings.tabMoveUpDesc,
-                                tint = if (idx > 0) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                            listOf(512, 768, 1024, 1440, 2048).forEach { capPx ->
+                                FilterChip(
+                                    selected = settings.perfMaxTexturePx == capPx,
+                                    onClick = { onSelectPerfMaxTexturePx(capPx) },
+                                    label = { Text("${capPx}px", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    modifier = Modifier.testTag("settings_perf_max_tex_$capPx")
+                                )
+                            }
                         }
-                        IconButton(
-                            onClick = { onMoveTabOrder(tab, 1) },
-                            enabled = idx < orderedTabs.lastIndex,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("move_tab_down_${tab.name.lowercase()}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ArrowDownward,
-                                contentDescription = strings.tabMoveDownDesc,
-                                tint = if (idx < orderedTabs.lastIndex) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(
-                            onClick = {
-                                renameTabDraft = settings.customTabNames[tab.name].orEmpty().ifBlank { defaultLabel }
-                                renamingTab = tab
-                            },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("rename_tab_${tab.name.lowercase()}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Edit,
-                                contentDescription = strings.renameTabTitle,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Switch(
-                            checked = isChecked,
-                            enabled = !isSettingsTab,
-                            onCheckedChange = { checked -> onToggleTabEnabled(tab, checked) },
-                            modifier = Modifier.testTag("toggle_tab_${tab.name.lowercase()}")
-                        )
                     }
-
-                    if (idx < orderedTabs.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    }
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.VisibilityOff,
+                        title = strings.perfStrictCullingTitle,
+                        subtitle = strings.perfStrictCullingSubtitle,
+                        checked = settings.perfStrictViewportCulling,
+                        onCheckedChange = onTogglePerfStrictCulling,
+                        testTag = "settings_perf_strict_culling_switch"
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.TimerOff,
+                        title = strings.perfPauseGifsTitle,
+                        subtitle = strings.perfPauseGifsSubtitle,
+                        checked = settings.perfPauseAnimatedBoardItems,
+                        onCheckedChange = onTogglePerfPauseAnimated,
+                        testTag = "settings_perf_pause_gifs_switch"
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Palette,
+                        title = strings.perfForceRgb565Title,
+                        subtitle = strings.perfForceRgb565Subtitle,
+                        checked = settings.perfForceRgb565,
+                        onCheckedChange = onTogglePerfForceRgb565,
+                        testTag = "settings_perf_rgb565_switch"
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Speed,
+                        title = strings.perfDeferDecodeTitle,
+                        subtitle = strings.perfDeferDecodeSubtitle,
+                        checked = settings.perfDeferDecodeWhileMoving,
+                        onCheckedChange = onTogglePerfDeferDecode,
+                        testTag = "settings_perf_defer_decode_switch"
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.LayersClear,
+                        title = strings.perfDisableEffectsTitle,
+                        subtitle = strings.perfDisableEffectsSubtitle,
+                        checked = settings.perfDisableCanvasEffects,
+                        onCheckedChange = onTogglePerfDisableEffects,
+                        testTag = "settings_perf_disable_effects_switch"
+                    )
+                    SettingsSwitchRow(
+                        icon = Icons.Rounded.Bolt,
+                        title = strings.perfReduceAnimsTitle,
+                        subtitle = strings.perfReduceAnimsSubtitle,
+                        checked = settings.perfReduceAppAnimations,
+                        onCheckedChange = onTogglePerfReduceAnims,
+                        testTag = "settings_perf_reduce_anims_switch"
+                    )
                 }
             }
         }
@@ -2289,6 +2260,22 @@ fun SettingsScreen(
                     onCheckedChange = onToggleEnableFbx3dImport,
                     testTag = "settings_enable_fbx_3d_switch"
                 )
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SectionHeader(icon = Icons.Rounded.RestartAlt, title = strings.settingsSubResetFactory)
+                OutlinedButton(
+                    onClick = { pendingResetAction = strings.resetAppearance to onResetPreferences },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_reset_preferences_button")
+                ) {
+                    Icon(Icons.Rounded.RestartAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text(strings.resetAppearance)
+                }
             }
         }
 

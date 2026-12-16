@@ -43,10 +43,49 @@ object PixelatedImageHelper {
         return "pix|$filePath|${cols}x${rows}|$mod"
     }
 
-    private fun blurCacheKey(filePath: String, radius: Float): String {
+    private fun hasNormalizedCrop(
+        cropLeft: Float,
+        cropTop: Float,
+        cropRight: Float,
+        cropBottom: Float
+    ): Boolean = cropLeft > 0.002f || cropTop > 0.002f || cropRight < 0.998f || cropBottom < 0.998f
+
+    private fun cropNormalizedBitmap(
+        src: Bitmap,
+        cropLeft: Float,
+        cropTop: Float,
+        cropRight: Float,
+        cropBottom: Float
+    ): Bitmap {
+        if (!hasNormalizedCrop(cropLeft, cropTop, cropRight, cropBottom)) return src
+        val w = src.width.coerceAtLeast(1)
+        val h = src.height.coerceAtLeast(1)
+        val l = cropLeft.coerceIn(0f, 0.95f)
+        val t = cropTop.coerceIn(0f, 0.95f)
+        val r = cropRight.coerceIn((l + 0.02f).coerceAtMost(1f), 1f)
+        val b = cropBottom.coerceIn((t + 0.02f).coerceAtMost(1f), 1f)
+        val xPx = (l * w).roundToInt().coerceIn(0, (w - 1).coerceAtLeast(0))
+        val yPx = (t * h).roundToInt().coerceIn(0, (h - 1).coerceAtLeast(0))
+        val cropW = ((r - l) * w).roundToInt().coerceIn(1, (w - xPx).coerceAtLeast(1))
+        val cropH = ((b - t) * h).roundToInt().coerceIn(1, (h - yPx).coerceAtLeast(1))
+        return Bitmap.createBitmap(src, xPx, yPx, cropW, cropH)
+    }
+
+    private fun blurCacheKey(
+        filePath: String,
+        radius: Float,
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
+    ): String {
         val mod = runCatching { File(filePath).lastModified() }.getOrDefault(0L)
         val rInt = radius.roundToInt().coerceIn(1, 50)
-        return "blur|$filePath|$rInt|$mod"
+        val cl = (cropLeft.coerceIn(0f, 1f) * 1000f).roundToInt()
+        val ct = (cropTop.coerceIn(0f, 1f) * 1000f).roundToInt()
+        val cr = (cropRight.coerceIn(0f, 1f) * 1000f).roundToInt()
+        val cb = (cropBottom.coerceIn(0f, 1f) * 1000f).roundToInt()
+        return "blur|$filePath|$rInt|$cl,$ct,$cr,$cb|$mod"
     }
 
     fun getCachedPixelatedFromFile(filePath: String, gridDim: Int): PixelatedBitmapResult? {
@@ -56,9 +95,16 @@ object PixelatedImageHelper {
         return cached?.takeIf { !it.bitmap.isRecycled }
     }
 
-    fun getCachedBlurredFromFile(filePath: String, radius: Float): Bitmap? {
+    fun getCachedBlurredFromFile(
+        filePath: String,
+        radius: Float,
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
+    ): Bitmap? {
         if (filePath.isBlank() || radius <= 0.5f) return null
-        val cached = blurCache.get(blurCacheKey(filePath, radius))
+        val cached = blurCache.get(blurCacheKey(filePath, radius, cropLeft, cropTop, cropRight, cropBottom))
         return cached?.takeIf { !it.isRecycled }
     }
 
@@ -280,19 +326,32 @@ object PixelatedImageHelper {
 
     suspend fun loadBlurredFromFile(
         filePath: String,
-        radius: Float
+        radius: Float,
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
     ): Bitmap? = withContext(Dispatchers.IO) {
         if (filePath.isBlank() || radius <= 0.5f) return@withContext null
-        val key = blurCacheKey(filePath, radius)
+        val key = blurCacheKey(filePath, radius, cropLeft, cropTop, cropRight, cropBottom)
         blurCache.get(key)?.takeIf { !it.isRecycled }?.let { return@withContext it }
 
-        val src = decodeSourceSampled(filePath, maxSize = 680) ?: return@withContext null
+        val decodeCap = if (hasNormalizedCrop(cropLeft, cropTop, cropRight, cropBottom)) 1280 else 680
+        val src = decodeSourceSampled(filePath, maxSize = decodeCap) ?: return@withContext null
+        val cropped = try {
+            cropNormalizedBitmap(src, cropLeft, cropTop, cropRight, cropBottom)
+        } finally {
+            // Delay recycle until after check if src === cropped
+        }
+        if (cropped !== src && !src.isRecycled) {
+            src.recycle()
+        }
         try {
-            val blurred = applyFastBoxBlur(src, radius)
+            val blurred = applyFastBoxBlur(cropped, radius)
             blurCache.put(key, blurred)
             blurred
         } finally {
-            src.recycle()
+            if (!cropped.isRecycled) cropped.recycle()
         }
     }
 
@@ -341,13 +400,22 @@ object PixelatedImageHelper {
     fun renderBlurredExportBitmap(
         sourceFilePath: String,
         radius: Float,
-        maxOutputDim: Int = 1280
+        maxOutputDim: Int = 1280,
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
     ): Bitmap? {
-        val src = decodeSourceSampled(sourceFilePath, maxSize = maxOutputDim) ?: return null
-        return try {
-            applyFastBoxBlur(src, radius)
-        } finally {
+        val decodeCap = if (hasNormalizedCrop(cropLeft, cropTop, cropRight, cropBottom)) max(maxOutputDim, 1920) else maxOutputDim
+        val src = decodeSourceSampled(sourceFilePath, maxSize = decodeCap) ?: return null
+        val cropped = cropNormalizedBitmap(src, cropLeft, cropTop, cropRight, cropBottom)
+        if (cropped !== src && !src.isRecycled) {
             src.recycle()
+        }
+        return try {
+            applyFastBoxBlur(cropped, radius)
+        } finally {
+            if (!cropped.isRecycled) cropped.recycle()
         }
     }
 
@@ -378,10 +446,21 @@ object PixelatedImageHelper {
         sourceFilePath: String,
         radius: Float,
         targetUri: Uri? = null,
-        successMessage: String = "PNG saved in Pictures/Wiggle."
+        successMessage: String = "PNG saved in Pictures/Wiggle.",
+        cropLeft: Float = 0f,
+        cropTop: Float = 0f,
+        cropRight: Float = 1f,
+        cropBottom: Float = 1f
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val bitmap = renderBlurredExportBitmap(sourceFilePath, radius)
+            val bitmap = renderBlurredExportBitmap(
+                sourceFilePath = sourceFilePath,
+                radius = radius,
+                cropLeft = cropLeft,
+                cropTop = cropTop,
+                cropRight = cropRight,
+                cropBottom = cropBottom
+            )
                 ?: error("Could not read source image")
             try {
                 val rInt = radius.roundToInt().coerceAtLeast(1)

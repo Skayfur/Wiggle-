@@ -171,6 +171,7 @@ import com.example.ui.components.OrganizerRenameDialog
 import com.example.ui.components.OrganizerTagGroupDialog
 import com.example.ui.components.OrganizerTagReparentDialog
 import com.example.ui.components.PinterestImportDialog
+import com.example.ui.components.PinterestLogoIcon
 import com.example.ui.components.StudioOverlayPortal
 import com.example.ui.components.localizedTitle
 import kotlinx.coroutines.Dispatchers
@@ -1215,7 +1216,10 @@ fun OrganizerScreen(
                     .size(42.dp)
                     .testTag("organizer_pinterest_import_button")
             ) {
-                Icon(Icons.Rounded.CloudDownload, contentDescription = strings.pinterestImportTitle)
+                PinterestLogoIcon(
+                    contentDescription = strings.pinterestImportTitle,
+                    size = 20.dp
+                )
             }
         }
 

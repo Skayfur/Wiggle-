@@ -65,6 +65,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Displays a user-initiated resizable floating reference board window over other apps for drawing and illustration." />
         </service>
+
+        <service
+            android:name=".overlay.FloatingImagesService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Displays user-initiated independent resizable floating reference image windows over other apps for drawing and illustration." />
+        </service>
     </application>
 
 </manifest>

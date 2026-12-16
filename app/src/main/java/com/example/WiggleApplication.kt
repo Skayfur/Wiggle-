@@ -8,6 +8,7 @@ import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.data.AnimatedImageDecoderFactory
 import com.example.data.BoardRepository
+import com.example.data.CommissionsRepository
 import com.example.data.StudioSettingsStore
 import com.example.model.ImportedFontItem
 import com.example.ui.theme.AdaptiveCardPalette
@@ -19,6 +20,7 @@ import java.io.File
 class WiggleApplication : Application(), ImageLoaderFactory {
     val boardRepository: BoardRepository by lazy { BoardRepository(this) }
     val settingsStore: StudioSettingsStore by lazy { StudioSettingsStore(this) }
+    val commissionsRepository: CommissionsRepository by lazy { CommissionsRepository(this) }
 
     override fun newImageLoader(): ImageLoader =
         ImageLoader.Builder(this)

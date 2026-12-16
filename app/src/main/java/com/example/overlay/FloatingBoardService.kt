@@ -196,8 +196,16 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
         val winBleed = windowBleedPx(density)
+        val safeTop = safeTopInsetPx(density)
         expandedRect = expandedRect?.let {
-            FloatingBoardGeometry.clampWindowRect(it, sw, sh, density, edgeBleedPx = winBleed)
+            FloatingBoardGeometry.clampWindowRect(
+                rect = it,
+                screenWidthPx = sw,
+                screenHeightPx = sh,
+                density = density,
+                edgeBleedPx = winBleed,
+                minTopPx = safeTop
+            )
         }
         val params = mainParams ?: return
         val view = mainView ?: return
@@ -210,7 +218,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                 boxHeightPx = bubblePx,
                 screenWidthPx = sw,
                 screenHeightPx = sh,
-                edgeBleedPx = bubbleBleedPx(density)
+                edgeBleedPx = bubbleBleedPx(density),
+                minTopPx = safeTop
             )
             params.x = bx
             params.y = by
@@ -218,7 +227,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             params.height = bubblePx
             bubblePos = bx to by
         } else {
-            val rect = expandedRect ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density)
+            val rect = expandedRect ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density, minTopPx = safeTop)
             params.x = rect.x
             params.y = rect.y
             params.width = rect.width
@@ -237,7 +246,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                 boxHeightPx = pillPx,
                 screenWidthPx = sw,
                 screenHeightPx = sh,
-                edgeBleedPx = unlockPillBleedPx(density)
+                edgeBleedPx = unlockPillBleedPx(density),
+                minTopPx = safeTop
             )
             pillParams.x = px
             pillParams.y = py
@@ -287,6 +297,29 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         }
     }
 
+    private fun safeTopInsetPx(density: Float = resources.displayMetrics.density): Int {
+        var topInset = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val insets = runCatching {
+                windowManager.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.statusBars() or
+                        android.view.WindowInsets.Type.displayCutout()
+                )
+            }.getOrNull()
+            if (insets != null) {
+                topInset = maxOf(insets.top, 0)
+            }
+        }
+        if (topInset <= 0) {
+            val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+            if (resId > 0) {
+                topInset = runCatching { resources.getDimensionPixelSize(resId) }.getOrDefault(0)
+            }
+        }
+        val minFloor = (28f * density).roundToInt()
+        return maxOf(topInset, minFloor)
+    }
+
     private fun computeMainFlags(): Int {
         var flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
@@ -311,7 +344,17 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
     private fun attachMainOverlay() {
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
-        val initial = expandedRect ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density)
+        val safeTop = safeTopInsetPx(density)
+        val initial = expandedRect?.let {
+            FloatingBoardGeometry.clampWindowRect(
+                rect = it,
+                screenWidthPx = sw,
+                screenHeightPx = sh,
+                density = density,
+                edgeBleedPx = windowBleedPx(density),
+                minTopPx = safeTop
+            )
+        } ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density, minTopPx = safeTop)
         expandedRect = initial
 
         val params = WindowManager.LayoutParams(
@@ -442,7 +485,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         }
         return expandedRect ?: run {
             val (sw, sh) = displayBoundsPx()
-            FloatingBoardGeometry.defaultWindowRect(sw, sh, resources.displayMetrics.density)
+            val density = resources.displayMetrics.density
+            FloatingBoardGeometry.defaultWindowRect(sw, sh, density, minTopPx = safeTopInsetPx(density))
         }
     }
 
@@ -457,7 +501,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             screenWidthPx = sw,
             screenHeightPx = sh,
             density = density,
-            edgeBleedPx = windowBleedPx(density)
+            edgeBleedPx = windowBleedPx(density),
+            minTopPx = safeTopInsetPx(density)
         )
         params.x = clamped.x
         params.y = clamped.y
@@ -478,7 +523,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             screenWidthPx = sw,
             screenHeightPx = sh,
             density = density,
-            edgeBleedPx = windowBleedPx(density)
+            edgeBleedPx = windowBleedPx(density),
+            minTopPx = safeTopInsetPx(density)
         )
         params.x = resized.x
         params.y = resized.y
@@ -493,6 +539,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         val params = mainParams ?: return
         if (!isMinimizedState.value) return
         val (sw, sh) = displayBoundsPx()
+        val density = resources.displayMetrics.density
         val (cx, cy) = FloatingBoardGeometry.clampPointForBox(
             x = newX,
             y = newY,
@@ -500,7 +547,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             boxHeightPx = params.height,
             screenWidthPx = sw,
             screenHeightPx = sh,
-            edgeBleedPx = bubbleBleedPx()
+            edgeBleedPx = bubbleBleedPx(density),
+            minTopPx = safeTopInsetPx(density)
         )
         params.x = cx
         params.y = cy
@@ -514,6 +562,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         val params = mainParams ?: return
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
+        val safeTop = safeTopInsetPx(density)
         isKeyboardFocusable = false
         if (minimized) {
             if (isTouchLockedState.value) {
@@ -534,7 +583,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                 boxHeightPx = bubblePx,
                 screenWidthPx = sw,
                 screenHeightPx = sh,
-                edgeBleedPx = bubbleBleedPx(density)
+                edgeBleedPx = bubbleBleedPx(density),
+                minTopPx = safeTop
             )
             bubblePos = cx to cy
             isMinimizedState.value = true
@@ -546,11 +596,12 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             params.flags = computeMainFlags()
         } else {
             val restored = FloatingBoardGeometry.clampWindowRect(
-                rect = expandedRect ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density),
+                rect = expandedRect ?: FloatingBoardGeometry.defaultWindowRect(sw, sh, density, minTopPx = safeTop),
                 screenWidthPx = sw,
                 screenHeightPx = sh,
                 density = density,
-                edgeBleedPx = windowBleedPx(density)
+                edgeBleedPx = windowBleedPx(density),
+                minTopPx = safeTop
             )
             expandedRect = restored
             isMinimizedState.value = false
@@ -619,13 +670,15 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
         val pillPx = (FloatingBoardGeometry.UNLOCK_PILL_SIZE_DP * density).roundToInt()
         val rect = currentExpandedRect()
         val pillBleed = unlockPillBleedPx(density)
+        val safeTop = safeTopInsetPx(density)
         val (px, py) = FloatingBoardGeometry.defaultUnlockPillPosition(
             boardRect = rect,
             pillSizePx = pillPx,
             screenWidthPx = sw,
             screenHeightPx = sh,
             density = density,
-            edgeBleedPx = pillBleed
+            edgeBleedPx = pillBleed,
+            minTopPx = safeTop
         )
         val params = WindowManager.LayoutParams(
             pillPx,
@@ -674,6 +727,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                                 val pv = unlockPillView ?: return@FloatingBoardUnlockPillContent
                                 val pp = unlockPillParams ?: return@FloatingBoardUnlockPillContent
                                 val (cw, ch) = displayBoundsPx()
+                                val pillDensity = resources.displayMetrics.density
                                 val (cx, cy) = FloatingBoardGeometry.clampPointForBox(
                                     x = nx,
                                     y = ny,
@@ -681,7 +735,8 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                                     boxHeightPx = pp.height,
                                     screenWidthPx = cw,
                                     screenHeightPx = ch,
-                                    edgeBleedPx = unlockPillBleedPx()
+                                    edgeBleedPx = unlockPillBleedPx(pillDensity),
+                                    minTopPx = safeTopInsetPx(pillDensity)
                                 )
                                 pp.x = cx
                                 pp.y = cy

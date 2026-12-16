@@ -187,6 +187,7 @@ import com.example.ui.components.FbxModelViewer
 import com.example.ui.components.GifFrameMath
 import com.example.ui.components.GifScrubberControlBar
 import com.example.ui.components.PinterestImportDialog
+import com.example.ui.components.PinterestLogoIcon
 import com.example.ui.components.PixelatedImageHelper
 import com.example.ui.components.ReferenceCardsOrganizerOverlay
 import com.example.ui.components.ReferenceLibrarySheet
@@ -249,6 +250,7 @@ fun ReferenceStackScreen(
     onToggleMirror: () -> Unit,
     onRotateRight: () -> Unit,
     onCyclePixelMode: () -> Unit,
+    onCycleCardPixelMode: ((String) -> Unit)? = null,
     onToggleBlur: () -> Unit = {},
     onToggleCardBlur: ((String) -> Unit)? = null,
     onSelectStack: (String) -> Unit,
@@ -563,12 +565,25 @@ fun ReferenceStackScreen(
     val latestSessionState by rememberUpdatedState(sessionState)
     val remainingSecondsProvider: () -> Int = remember { { latestSessionState.remainingSeconds } }
 
-    val activePixelDim = if (showPixelationToggle && isValidPixelGridCode(sessionState.pixelDim)) {
-        sessionState.pixelDim
-    } else if (showPixelationToggle && isValidPixelGridCode(sessionState.pixelMode.gridDim)) {
-        sessionState.pixelMode.gridDim
+    val activePixelDim = if (showPixelationToggle) {
+        val cardDim = topCard?.pixelDim ?: 0
+        when {
+            isValidPixelGridCode(cardDim) -> cardDim
+            onCycleCardPixelMode == null && isValidPixelGridCode(sessionState.pixelDim) -> sessionState.pixelDim
+            onCycleCardPixelMode == null && isValidPixelGridCode(sessionState.pixelMode.gridDim) -> sessionState.pixelMode.gridDim
+            else -> 0
+        }
     } else {
         0
+    }
+    val handleCyclePixelMode: () -> Unit = {
+        topCard?.let { cardItem ->
+            if (onCycleCardPixelMode != null) {
+                onCycleCardPixelMode(cardItem.id)
+            } else {
+                onCyclePixelMode()
+            }
+        }
     }
     val activeBlurRadius = if (showBlurToggle) (topCard?.blurRadius ?: 0f) else 0f
     val handleToggleBlur: () -> Unit = {
@@ -698,19 +713,28 @@ fun ReferenceStackScreen(
     }
 
     LaunchedEffect(
-        displayCards.take(5).map { Triple(it.filePath, it.secondaryFilePath, it.blurRadius) },
-        activePixelDim,
-        showBlurToggle
+        displayCards.take(5).map { listOf(it.filePath, it.secondaryFilePath, it.blurRadius, it.pixelDim) },
+        showPixelationToggle,
+        showBlurToggle,
+        activePixelDim
     ) {
-        val anyBlur = showBlurToggle && displayCards.take(5).any { it.blurRadius > 0.5f }
-        if (isValidPixelGridCode(activePixelDim) || anyBlur) {
+        val topFive = displayCards.take(5)
+        val anyPixel = showPixelationToggle && (isValidPixelGridCode(activePixelDim) || topFive.any { isValidPixelGridCode(it.pixelDim) })
+        val anyBlur = showBlurToggle && topFive.any { it.blurRadius > 0.5f }
+        if (anyPixel || anyBlur) {
             withContext(Dispatchers.IO) {
-                displayCards.take(5).forEach { card ->
+                topFive.forEach { card ->
                     if (card.isYouTubeCard || card.isFbxModel) return@forEach
-                    if (isValidPixelGridCode(activePixelDim)) {
-                        PixelatedImageHelper.loadPixelatedFromFile(card.filePath, activePixelDim)
-                        card.secondaryFilePath?.let { PixelatedImageHelper.loadPixelatedFromFile(it, activePixelDim) }
-                    } else if (showBlurToggle && card.blurRadius > 0.5f) {
+                    val cardPix = if (showPixelationToggle) {
+                        if (isValidPixelGridCode(card.pixelDim)) card.pixelDim
+                        else if (onCycleCardPixelMode == null && isValidPixelGridCode(activePixelDim)) activePixelDim
+                        else 0
+                    } else 0
+                    if (isValidPixelGridCode(cardPix)) {
+                        PixelatedImageHelper.loadPixelatedFromFile(card.filePath, cardPix)
+                        card.secondaryFilePath?.let { PixelatedImageHelper.loadPixelatedFromFile(it, cardPix) }
+                    }
+                    if (showBlurToggle && card.blurRadius > 0.5f) {
                         PixelatedImageHelper.loadBlurredFromFile(card.filePath, card.blurRadius)
                         card.secondaryFilePath?.let { PixelatedImageHelper.loadBlurredFromFile(it, card.blurRadius) }
                     }
@@ -975,7 +999,7 @@ fun ReferenceStackScreen(
             onToggleMirror = handleToggleMirror,
             onRotateRight = handleRotateRight,
             onToggleGrayscale = onToggleGrayscale,
-            onCyclePixelMode = onCyclePixelMode,
+            onCyclePixelMode = handleCyclePixelMode,
             onToggleBlur = handleToggleBlur,
             onExportPixelPng = {
                 if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
@@ -1035,6 +1059,8 @@ fun ReferenceStackScreen(
                         grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
                         pixelDim = activePixelDim,
                         blurRadius = activeBlurRadius,
+                        showPixelationToggle = showPixelationToggle,
+                        usePerCardPixelDim = onCycleCardPixelMode != null,
                         showBlurToggle = showBlurToggle,
                         isCompact = true,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
@@ -1190,9 +1216,9 @@ fun ReferenceStackScreen(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.size(40.dp).testTag("ref_pinterest_import_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudDownload,
-                                    contentDescription = strings.pinterestImportTitle
+                                PinterestLogoIcon(
+                                    contentDescription = strings.pinterestImportTitle,
+                                    size = 20.dp
                                 )
                             }
                             FilledTonalIconButton(
@@ -1290,7 +1316,7 @@ fun ReferenceStackScreen(
                                 onToggleMirror = handleToggleMirror,
                                 onRotateRight = handleRotateRight,
                                 onToggleGrayscale = onToggleGrayscale,
-                                onCyclePixelMode = onCyclePixelMode,
+                                onCyclePixelMode = handleCyclePixelMode,
                                 onToggleBlur = handleToggleBlur,
                                 onExportPixelPng = {
                                     if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
@@ -1426,9 +1452,9 @@ fun ReferenceStackScreen(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.testTag("ref_pinterest_import_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudDownload,
-                                    contentDescription = strings.pinterestImportTitle
+                                PinterestLogoIcon(
+                                    contentDescription = strings.pinterestImportTitle,
+                                    size = 20.dp
                                 )
                             }
 
@@ -1550,9 +1576,9 @@ fun ReferenceStackScreen(
                                 onClick = { showPinterestDialog = true },
                                 modifier = Modifier.size(42.dp).testTag("ref_pinterest_import_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.CloudDownload,
-                                    contentDescription = strings.pinterestImportTitle
+                                PinterestLogoIcon(
+                                    contentDescription = strings.pinterestImportTitle,
+                                    size = 20.dp
                                 )
                             }
 
@@ -1674,6 +1700,8 @@ fun ReferenceStackScreen(
                         grayscaleFilter = if (sessionState.grayscaleMode) grayscaleFilter else null,
                         pixelDim = activePixelDim,
                         blurRadius = activeBlurRadius,
+                        showPixelationToggle = showPixelationToggle,
+                        usePerCardPixelDim = onCycleCardPixelMode != null,
                         showBlurToggle = showBlurToggle,
                         isCompact = isSquareOrShort,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
@@ -1754,7 +1782,7 @@ fun ReferenceStackScreen(
                             onToggleMirror = handleToggleMirror,
                             onRotateRight = handleRotateRight,
                             onToggleGrayscale = onToggleGrayscale,
-                            onCyclePixelMode = onCyclePixelMode,
+                            onCyclePixelMode = handleCyclePixelMode,
                             onToggleBlur = handleToggleBlur,
                             onExportPixelPng = {
                                 if (activeTopExportPath.isNotBlank() && isValidPixelGridCode(activePixelDim)) {
@@ -2206,6 +2234,8 @@ private fun ReferenceCardStackArea(
     grayscaleFilter: ColorFilter?,
     pixelDim: Int,
     blurRadius: Float,
+    showPixelationToggle: Boolean = true,
+    usePerCardPixelDim: Boolean = true,
     showBlurToggle: Boolean = false,
     isCompact: Boolean,
     enableDoubleReferenceCards: Boolean,
@@ -2462,7 +2492,9 @@ private fun ReferenceCardStackArea(
                         mirrorScaleXProvider = if (depthIndex == 0) mirrorScaleXProvider else { { 1f } },
                         quarterTurnSwapped = if (depthIndex == 0) quarterTurnSwapped else false,
                         grayscaleFilter = grayscaleFilter,
-                        pixelDim = pixelDim,
+                        pixelDim = if (!showPixelationToggle) 0 else if (usePerCardPixelDim) {
+                            if (isValidPixelGridCode(card.pixelDim)) card.pixelDim else 0
+                        } else pixelDim,
                         blurRadius = if (showBlurToggle) card.blurRadius else 0f,
                         enableDoubleReferenceCards = enableDoubleReferenceCards,
                         doubleDisplayMode = cardDualMode,

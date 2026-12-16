@@ -239,7 +239,8 @@ data class ReferenceCard(
     val secondaryPanFracX: Float = 0f,
     val secondaryPanFracY: Float = 0f,
     val secondaryCropFill: Boolean = false,
-    val blurRadius: Float = 0f
+    val blurRadius: Float = 0f,
+    val pixelDim: Int = 0
 ) {
     val isYouTubeCard: Boolean get() = !youtubeVideoId.isNullOrBlank()
     val isFbxModel: Boolean
@@ -451,7 +452,7 @@ data class BoardImageItem(
     val normalizedCropHeight: Float
         get() = (cropBottom - cropTop).coerceIn(0.05f, 1f)
 
-    fun nextPixelDim(enabledDims: List<Int> = listOf(2, 3, 4, 5)): Int =
+    fun nextPixelDim(enabledDims: List<Int> = listOf(5)): Int =
         nextPixelDimInList(pixelDim, enabledDims)
 }
 
