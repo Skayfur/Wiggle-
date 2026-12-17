@@ -44,10 +44,12 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.R
 import com.example.WiggleApplication
+import com.example.data.AppThemeMode
 import com.example.data.LocalStudioStrings
 import com.example.data.StudioSettingsStore
 import com.example.data.StudioStrings
 import com.example.data.stringsForLanguage
+import com.example.ui.components.LocalStudioIconPack
 import com.example.ui.theme.WiggleTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +74,8 @@ data class FloatingImageWindowState(
     val opacity: Float = FloatingBoardGeometry.DEFAULT_OPACITY,
     val isMirrored: Boolean = false,
     val isGrayscale: Boolean = false,
-    val isTouchLocked: Boolean = false
+    val isTouchLocked: Boolean = false,
+    val isMinimized: Boolean = false
 )
 
 /**
@@ -100,6 +103,8 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         val stateHolder: androidx.compose.runtime.MutableState<FloatingImageWindowState>,
         val view: ComposeView,
         val params: WindowManager.LayoutParams,
+        var expandedRect: FloatingWindowRect = stateHolder.value.rect,
+        var bubblePos: Pair<Int, Int>? = null,
         var unlockPillView: ComposeView? = null,
         var unlockPillParams: WindowManager.LayoutParams? = null
     )
@@ -108,6 +113,9 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
 
     private fun windowBleedPx(density: Float = resources.displayMetrics.density): Int =
         (FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP * density).roundToInt()
+
+    private fun bubbleBleedPx(density: Float = resources.displayMetrics.density): Int =
+        (FloatingBoardGeometry.BUBBLE_SHADOW_PAD_DP * density).roundToInt()
 
     private fun unlockPillBleedPx(density: Float = resources.displayMetrics.density): Int =
         (FloatingBoardGeometry.UNLOCK_PILL_SHADOW_PAD_DP * density).roundToInt()
@@ -231,19 +239,40 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         val safeTop = safeTopInsetPx(density)
         hostedWindows.values.forEach { hw ->
             val current = hw.stateHolder.value
-            val clamped = FloatingBoardGeometry.clampFloatingImageRect(
-                rect = current.rect,
+            val clampedExpanded = FloatingBoardGeometry.clampFloatingImageRect(
+                rect = hw.expandedRect,
                 screenWidthPx = sw,
                 screenHeightPx = sh,
                 density = density,
                 edgeBleedPx = bleed,
                 minTopPx = safeTop
             )
-            hw.stateHolder.value = current.copy(rect = clamped)
-            hw.params.x = clamped.x
-            hw.params.y = clamped.y
-            hw.params.width = clamped.width
-            hw.params.height = clamped.height
+            hw.expandedRect = clampedExpanded
+            if (current.isMinimized) {
+                val bubblePx = (FloatingBoardGeometry.BUBBLE_SIZE_DP * density).roundToInt()
+                val (bx, by) = FloatingBoardGeometry.clampPointForBox(
+                    x = hw.params.x,
+                    y = hw.params.y,
+                    boxWidthPx = bubblePx,
+                    boxHeightPx = bubblePx,
+                    screenWidthPx = sw,
+                    screenHeightPx = sh,
+                    edgeBleedPx = bubbleBleedPx(density),
+                    minTopPx = safeTop
+                )
+                hw.bubblePos = bx to by
+                hw.params.x = bx
+                hw.params.y = by
+                hw.params.width = bubblePx
+                hw.params.height = bubblePx
+                hw.stateHolder.value = current.copy(rect = clampedExpanded)
+            } else {
+                hw.stateHolder.value = current.copy(rect = clampedExpanded)
+                hw.params.x = clampedExpanded.x
+                hw.params.y = clampedExpanded.y
+                hw.params.width = clampedExpanded.width
+                hw.params.height = clampedExpanded.height
+            }
             runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
 
             val pv = hw.unlockPillView
@@ -338,7 +367,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             setViewTreeLifecycleOwner(this@FloatingImagesService)
             setViewTreeViewModelStoreOwner(this@FloatingImagesService)
             setViewTreeSavedStateRegistryOwner(this@FloatingImagesService)
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@FloatingImagesService))
             setContent {
                 val settings by settingsStore.settings.collectAsState()
                 val liveAdaptivePalette by WiggleApplication.liveAdaptivePalette.collectAsState()
@@ -346,19 +375,35 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                 val strings = remember(settings.followSystemLanguage, settings.language) {
                     stringsForLanguage(settings.effectiveLanguage(Locale.getDefault()))
                 }
+                androidx.compose.runtime.LaunchedEffect(settings.keepScreenOn) {
+                    keepScreenOn = settings.keepScreenOn
+                }
                 val itemState by stateHolder
-                CompositionLocalProvider(LocalStudioStrings provides strings) {
+                CompositionLocalProvider(
+                    LocalStudioStrings provides strings,
+                    LocalStudioIconPack provides settings.iconPack
+                ) {
                     WiggleTheme(
                         themeMode = settings.themeMode,
                         adaptivePalette = liveAdaptivePalette,
                         savedAdaptivePalette = settings.savedAdaptivePalette,
+                        globalCustomTheme = settings.globalCustomTheme?.takeIf {
+                            settings.themeMode == AppThemeMode.CUSTOM_SAVED
+                        },
                         systemInDarkTheme = isSystemDark
                     ) {
                         FloatingImageWindowContent(
                             state = itemState,
                             onGetStartRect = { stateHolder.value.rect },
+                            onGetBubblePos = {
+                                val p = hostedWindows[id]?.params
+                                (p?.x ?: 0) to (p?.y ?: 0)
+                            },
                             onMoveTo = { nx, ny ->
                                 hostedWindows[id]?.let { hw -> moveWindow(hw, nx, ny) }
+                            },
+                            onMoveBubbleTo = { nx, ny ->
+                                hostedWindows[id]?.let { hw -> moveBubble(hw, nx, ny) }
                             },
                             onResizeBy = { startRect, dx, dy ->
                                 hostedWindows[id]?.let { hw -> resizeWindow(hw, startRect, dx, dy) }
@@ -371,11 +416,14 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                                 stateHolder.value = stateHolder.value.copy(isGrayscale = !stateHolder.value.isGrayscale)
                                 syncPublishedWindows()
                             },
-                            onCycleOpacity = {
-                                val nextOp = cycleOpacityValue(stateHolder.value.opacity)
-                                stateHolder.value = stateHolder.value.copy(opacity = nextOp)
-                                hostedWindows[id]?.let { hw -> applyWindowAlpha(hw) }
-                                syncPublishedWindows()
+                            onOpacityChange = { nextOpacity ->
+                                hostedWindows[id]?.let { hw -> setWindowOpacity(hw, nextOpacity) }
+                            },
+                            onToggleMinimized = {
+                                hostedWindows[id]?.let { hw ->
+                                    setWindowMinimized(hw, !hw.stateHolder.value.isMinimized)
+                                    syncPublishedWindows()
+                                }
                             },
                             onToggleTouchLock = {
                                 hostedWindows[id]?.let { hw ->
@@ -387,6 +435,9 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                             onClose = {
                                 removeHostedWindow(id)
                                 if (hostedWindows.isEmpty()) stopSelf() else refreshNotification()
+                            },
+                            onBringToFront = {
+                                hostedWindows[id]?.let { bringWindowToFront(it) }
                             }
                         )
                     }
@@ -399,7 +450,8 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             cacheOwned = cacheOwned,
             stateHolder = stateHolder,
             view = composeView,
-            params = params
+            params = params,
+            expandedRect = initialRect
         )
         hostedWindows[id] = hosted
         runCatching { windowManager.addView(composeView, params) }
@@ -410,6 +462,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     private fun moveWindow(hw: HostedWindow, rawX: Int, rawY: Int) {
+        if (hw.stateHolder.value.isMinimized) return
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
         val current = hw.stateHolder.value
@@ -421,13 +474,35 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             edgeBleedPx = windowBleedPx(density),
             minTopPx = safeTopInsetPx(density)
         )
+        hw.expandedRect = clamped
         hw.stateHolder.value = current.copy(rect = clamped)
         hw.params.x = clamped.x
         hw.params.y = clamped.y
         runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
     }
 
+    private fun moveBubble(hw: HostedWindow, rawX: Int, rawY: Int) {
+        if (!hw.stateHolder.value.isMinimized) return
+        val (sw, sh) = displayBoundsPx()
+        val density = resources.displayMetrics.density
+        val (bx, by) = FloatingBoardGeometry.clampPointForBox(
+            x = rawX,
+            y = rawY,
+            boxWidthPx = hw.params.width,
+            boxHeightPx = hw.params.height,
+            screenWidthPx = sw,
+            screenHeightPx = sh,
+            edgeBleedPx = bubbleBleedPx(density),
+            minTopPx = safeTopInsetPx(density)
+        )
+        hw.bubblePos = bx to by
+        hw.params.x = bx
+        hw.params.y = by
+        runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
+    }
+
     private fun resizeWindow(hw: HostedWindow, startRect: FloatingWindowRect, dx: Float, dy: Float) {
+        if (hw.stateHolder.value.isMinimized) return
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
         val current = hw.stateHolder.value
@@ -442,6 +517,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             edgeBleedPx = windowBleedPx(density),
             minTopPx = safeTopInsetPx(density)
         )
+        hw.expandedRect = resized
         hw.stateHolder.value = current.copy(rect = resized)
         hw.params.x = resized.x
         hw.params.y = resized.y
@@ -450,13 +526,79 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
     }
 
+    private fun setWindowOpacity(hw: HostedWindow, opacity: Float) {
+        val clamped = opacity.coerceIn(FloatingBoardGeometry.MIN_OPACITY, 1f)
+        hw.stateHolder.value = hw.stateHolder.value.copy(opacity = clamped)
+        applyWindowAlpha(hw)
+        syncPublishedWindows()
+    }
+
     private fun applyWindowAlpha(hw: HostedWindow) {
         val s = hw.stateHolder.value
-        hw.params.alpha = computeSafeWindowAlpha(s.opacity, s.isTouchLocked)
+        hw.params.alpha = if (s.isMinimized) 1f else computeSafeWindowAlpha(s.opacity, s.isTouchLocked)
         runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
     }
 
+    private fun setWindowMinimized(hw: HostedWindow, minimized: Boolean) {
+        val current = hw.stateHolder.value
+        if (current.isMinimized == minimized) return
+        val (sw, sh) = displayBoundsPx()
+        val density = resources.displayMetrics.density
+        val safeTop = safeTopInsetPx(density)
+        if (minimized) {
+            if (current.isTouchLocked) {
+                detachUnlockPill(hw)
+                hw.params.flags = hw.params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
+            }
+            hw.expandedRect = FloatingWindowRect(hw.params.x, hw.params.y, hw.params.width, hw.params.height)
+            val bubblePx = (FloatingBoardGeometry.BUBBLE_SIZE_DP * density).roundToInt()
+            val savedBubble = hw.bubblePos ?: run {
+                val bx = hw.params.x + hw.params.width - bubblePx
+                val by = hw.params.y
+                bx to by
+            }
+            val (cx, cy) = FloatingBoardGeometry.clampPointForBox(
+                x = savedBubble.first,
+                y = savedBubble.second,
+                boxWidthPx = bubblePx,
+                boxHeightPx = bubblePx,
+                screenWidthPx = sw,
+                screenHeightPx = sh,
+                edgeBleedPx = bubbleBleedPx(density),
+                minTopPx = safeTop
+            )
+            hw.bubblePos = cx to cy
+            hw.stateHolder.value = current.copy(isMinimized = true, isTouchLocked = false)
+            hw.params.width = bubblePx
+            hw.params.height = bubblePx
+            hw.params.x = cx
+            hw.params.y = cy
+            hw.params.alpha = 1f
+        } else {
+            val restored = FloatingBoardGeometry.clampFloatingImageRect(
+                rect = hw.expandedRect,
+                screenWidthPx = sw,
+                screenHeightPx = sh,
+                density = density,
+                edgeBleedPx = windowBleedPx(density),
+                minTopPx = safeTop
+            )
+            hw.expandedRect = restored
+            hw.stateHolder.value = current.copy(rect = restored, isMinimized = false)
+            hw.params.width = restored.width
+            hw.params.height = restored.height
+            hw.params.x = restored.x
+            hw.params.y = restored.y
+            hw.params.alpha = computeSafeWindowAlpha(current.opacity, current.isTouchLocked)
+        }
+        hw.view.alpha = 1f
+        runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
+        hw.view.invalidate()
+        refreshNotification()
+    }
+
     private fun setWindowTouchLocked(hw: HostedWindow, locked: Boolean) {
+        if (hw.stateHolder.value.isMinimized && locked) return
         hw.stateHolder.value = hw.stateHolder.value.copy(isTouchLocked = locked)
         if (locked) {
             hw.params.flags = hw.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
@@ -510,7 +652,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             setViewTreeLifecycleOwner(this@FloatingImagesService)
             setViewTreeViewModelStoreOwner(this@FloatingImagesService)
             setViewTreeSavedStateRegistryOwner(this@FloatingImagesService)
-            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnLifecycleDestroyed(this@FloatingImagesService))
             setContent {
                 val settings by settingsStore.settings.collectAsState()
                 val liveAdaptivePalette by WiggleApplication.liveAdaptivePalette.collectAsState()
@@ -518,11 +660,17 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                 val strings = remember(settings.followSystemLanguage, settings.language) {
                     stringsForLanguage(settings.effectiveLanguage(Locale.getDefault()))
                 }
-                CompositionLocalProvider(LocalStudioStrings provides strings) {
+                CompositionLocalProvider(
+                    LocalStudioStrings provides strings,
+                    LocalStudioIconPack provides settings.iconPack
+                ) {
                     WiggleTheme(
                         themeMode = settings.themeMode,
                         adaptivePalette = liveAdaptivePalette,
                         savedAdaptivePalette = settings.savedAdaptivePalette,
+                        globalCustomTheme = settings.globalCustomTheme?.takeIf {
+                            settings.themeMode == AppThemeMode.CUSTOM_SAVED
+                        },
                         systemInDarkTheme = isSystemDark
                     ) {
                         FloatingImageUnlockPillContent(
@@ -575,6 +723,23 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         runCatching { windowManager.removeViewImmediate(hw.view) }
         if (hw.cacheOwned) {
             runCatching { File(hw.stateHolder.value.filePath).delete() }
+        }
+        syncPublishedWindows()
+    }
+
+    private fun bringWindowToFront(hw: HostedWindow) {
+        if (hostedWindows.keys.lastOrNull() == hw.id) return
+        hostedWindows.remove(hw.id)
+        hostedWindows[hw.id] = hw
+        runCatching {
+            windowManager.removeViewImmediate(hw.view)
+            windowManager.addView(hw.view, hw.params)
+            val pv = hw.unlockPillView
+            val pp = hw.unlockPillParams
+            if (pv != null && pp != null) {
+                windowManager.removeViewImmediate(pv)
+                windowManager.addView(pv, pp)
+            }
         }
         syncPublishedWindows()
     }
@@ -738,15 +903,11 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         private val _activeWindows = MutableStateFlow<List<FloatingImageWindowState>>(emptyList())
         val activeWindows: StateFlow<List<FloatingImageWindowState>> = _activeWindows.asStateFlow()
 
-        internal fun cycleOpacityValue(current: Float): Float {
-            val steps = listOf(1.0f, 0.75f, 0.50f, 0.35f)
-            val idx = steps.indexOfFirst { kotlin.math.abs(it - current) < 0.08f }
-            return steps[(idx + 1) % steps.size]
-        }
-
         internal fun computeSafeWindowAlpha(opacity: Float, isTouchLocked: Boolean): Float {
             val clamped = opacity.coerceIn(FloatingBoardGeometry.MIN_OPACITY, 1f)
-            return if (isTouchLocked) clamped.coerceAtMost(0.80f) else clamped
+            // Keep WindowManager params.alpha at 1.0f whenever unlocked so Android 12+ never blocks
+            // overlay touch input (opacity renders visually inside Compose graphicsLayer instead).
+            return if (isTouchLocked) clamped.coerceAtMost(0.80f) else 1.0f
         }
 
         fun startWithUris(context: Context, uris: List<Uri>): Boolean {

@@ -31,13 +31,32 @@ enum class AppThemeMode(val labelEs: String, val subtitleEs: String) {
     ADAPTIVE_CARD_AUTO("Adaptativo Auto", "Según modo del sistema"),
     ADAPTIVE_CARD("Adaptativo Oscuro", "Colores de tarjeta"),
     ADAPTIVE_CARD_LIGHT("Adaptativo Claro", "Tarjeta en modo claro"),
-    SAVED_ADAPTIVE("Adaptativo Guardado", "Tema fijado");
+    SAVED_ADAPTIVE("Adaptativo Guardado", "Tema fijado"),
+    CUSTOM_SAVED("Tema de biblioteca", "Tema personalizado global");
 
     companion object {
         fun fromKey(raw: String): AppThemeMode =
             entries.firstOrNull { it.name == raw } ?: ADAPTIVE_CARD_AUTO
     }
 }
+
+enum class StudioIconPack {
+    MATERIAL,
+    PHOSPHOR;
+
+    companion object {
+        fun fromKey(raw: String?): StudioIconPack =
+            entries.firstOrNull { it.name == raw } ?: MATERIAL
+    }
+}
+
+@Immutable
+data class NamedStudioTheme(
+    val id: String,
+    val name: String,
+    val themeData: TabCustomThemeData,
+    val source: String = "CUSTOM"
+)
 
 @Immutable
 data class SavedAdaptivePaletteData(
@@ -50,6 +69,21 @@ data class SavedAdaptivePaletteData(
     val cardElevatedHex: String,
     val borderHex: String,
     val isLight: Boolean
+)
+
+@Immutable
+data class TabCustomThemeData(
+    val enabled: Boolean = false,
+    val isLight: Boolean = false,
+    val primaryHex: String = "#E0E1E6",
+    val secondaryHex: String = "#B3B5BC",
+    val backgroundHex: String = "#141519",
+    val surfaceHex: String = "#1C1D22",
+    val cardHex: String = "#25272E",
+    val textHex: String = "#F3F4F7",
+    val borderHex: String = "#3A3C46",
+    val primaryFontKey: String = "",
+    val secondaryFontKey: String = ""
 )
 
 enum class AppFontChoice(
@@ -288,7 +322,12 @@ data class StudioSettings(
     val perfForceRgb565: Boolean = true,
     val perfDeferDecodeWhileMoving: Boolean = true,
     val perfDisableCanvasEffects: Boolean = true,
-    val perfReduceAppAnimations: Boolean = true
+    val perfReduceAppAnimations: Boolean = true,
+    val keepScreenOn: Boolean = true,
+    val tabCustomThemes: Map<String, TabCustomThemeData> = emptyMap(),
+    val savedThemes: List<NamedStudioTheme> = emptyList(),
+    val globalCustomTheme: TabCustomThemeData? = null,
+    val iconPack: StudioIconPack = StudioIconPack.MATERIAL
 ) {
     fun effectiveLanguage(locale: Locale = Locale.getDefault()): AppLanguage =
         if (followSystemLanguage) AppLanguage.fromLocale(locale) else language
@@ -406,6 +445,48 @@ class StudioSettingsStore(context: Context) {
             } else {
                 emptyMap()
             }
+            val tabThemesObj = obj.optJSONObject("tabCustomThemes")
+            val parsedTabCustomThemes = if (tabThemesObj != null) {
+                buildMap {
+                    val keys = tabThemesObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val tObj = tabThemesObj.optJSONObject(k)
+                        if (k.isNotBlank() && tObj != null) {
+                            put(k, parseTabCustomThemeJson(tObj))
+                        }
+                    }
+                }
+            } else {
+                emptyMap()
+            }
+            val savedThemesArr = obj.optJSONArray("savedThemes")
+            val parsedSavedThemes = if (savedThemesArr != null) {
+                buildList {
+                    for (i in 0 until savedThemesArr.length()) {
+                        val itemObj = savedThemesArr.optJSONObject(i) ?: continue
+                        val tId = itemObj.optString("id", "").trim()
+                        val tName = itemObj.optString("name", "").trim()
+                        val dataObj = itemObj.optJSONObject("themeData") ?: continue
+                        if (tId.isNotBlank() && tName.isNotBlank()) {
+                            add(
+                                NamedStudioTheme(
+                                    id = tId,
+                                    name = tName,
+                                    themeData = parseTabCustomThemeJson(dataObj).copy(enabled = true),
+                                    source = itemObj.optString("source", "CUSTOM").ifBlank { "CUSTOM" }
+                                )
+                            )
+                        }
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            val parsedGlobalCustomTheme = obj.optJSONObject("globalCustomTheme")?.let {
+                parseTabCustomThemeJson(it).copy(enabled = true)
+            }
+            val parsedIconPack = StudioIconPack.fromKey(obj.optString("iconPack", StudioIconPack.MATERIAL.name))
             val fontSchemaVersion = obj.optInt("fontSchemaVersion", 1)
             val blurSchemaVersion = obj.optInt("blurSchemaVersion", 1)
             val filterPngSchemaVersion = obj.optInt("filterPngSchemaVersion", 1)
@@ -516,7 +597,12 @@ class StudioSettingsStore(context: Context) {
                 perfForceRgb565 = obj.optBoolean("perfForceRgb565", true),
                 perfDeferDecodeWhileMoving = obj.optBoolean("perfDeferDecodeWhileMoving", true),
                 perfDisableCanvasEffects = obj.optBoolean("perfDisableCanvasEffects", true),
-                perfReduceAppAnimations = obj.optBoolean("perfReduceAppAnimations", true)
+                perfReduceAppAnimations = obj.optBoolean("perfReduceAppAnimations", true),
+                keepScreenOn = obj.optBoolean("keepScreenOn", true),
+                tabCustomThemes = parsedTabCustomThemes,
+                savedThemes = parsedSavedThemes,
+                globalCustomTheme = parsedGlobalCustomTheme,
+                iconPack = parsedIconPack
             )
         }.getOrElse { StudioSettings() }
     }
@@ -589,6 +675,30 @@ class StudioSettingsStore(context: Context) {
                 put("perfDeferDecodeWhileMoving", settings.perfDeferDecodeWhileMoving)
                 put("perfDisableCanvasEffects", settings.perfDisableCanvasEffects)
                 put("perfReduceAppAnimations", settings.perfReduceAppAnimations)
+                put("keepScreenOn", settings.keepScreenOn)
+                if (settings.tabCustomThemes.isNotEmpty()) {
+                    put("tabCustomThemes", JSONObject().apply {
+                        settings.tabCustomThemes.forEach { (tabKey, data) ->
+                            put(tabKey, tabCustomThemeToJson(data))
+                        }
+                    })
+                }
+                if (settings.savedThemes.isNotEmpty()) {
+                    put("savedThemes", JSONArray().apply {
+                        settings.savedThemes.forEach { item ->
+                            put(JSONObject().apply {
+                                put("id", item.id)
+                                put("name", item.name)
+                                put("source", item.source)
+                                put("themeData", tabCustomThemeToJson(item.themeData))
+                            })
+                        }
+                    })
+                }
+                settings.globalCustomTheme?.let { globalTheme ->
+                    put("globalCustomTheme", tabCustomThemeToJson(globalTheme))
+                }
+                put("iconPack", settings.iconPack.name)
                 put("tabsSchemaVersion", 6)
                 put("themeSchemaVersion", 2)
                 put("languageSchemaVersion", 2)
@@ -605,4 +715,34 @@ class StudioSettingsStore(context: Context) {
             }
         }
     }
+
+    private fun parseTabCustomThemeJson(tObj: JSONObject): TabCustomThemeData =
+        TabCustomThemeData(
+            enabled = tObj.optBoolean("enabled", false),
+            isLight = tObj.optBoolean("isLight", false),
+            primaryHex = tObj.optString("primaryHex", "#E0E1E6").ifBlank { "#E0E1E6" },
+            secondaryHex = tObj.optString("secondaryHex", "#B3B5BC").ifBlank { "#B3B5BC" },
+            backgroundHex = tObj.optString("backgroundHex", "#141519").ifBlank { "#141519" },
+            surfaceHex = tObj.optString("surfaceHex", "#1C1D22").ifBlank { "#1C1D22" },
+            cardHex = tObj.optString("cardHex", "#25272E").ifBlank { "#25272E" },
+            textHex = tObj.optString("textHex", "#F3F4F7").ifBlank { "#F3F4F7" },
+            borderHex = tObj.optString("borderHex", "#3A3C46").ifBlank { "#3A3C46" },
+            primaryFontKey = tObj.optString("primaryFontKey", ""),
+            secondaryFontKey = tObj.optString("secondaryFontKey", "")
+        )
+
+    private fun tabCustomThemeToJson(data: TabCustomThemeData): JSONObject =
+        JSONObject().apply {
+            put("enabled", data.enabled)
+            put("isLight", data.isLight)
+            put("primaryHex", data.primaryHex)
+            put("secondaryHex", data.secondaryHex)
+            put("backgroundHex", data.backgroundHex)
+            put("surfaceHex", data.surfaceHex)
+            put("cardHex", data.cardHex)
+            put("textHex", data.textHex)
+            put("borderHex", data.borderHex)
+            put("primaryFontKey", data.primaryFontKey)
+            put("secondaryFontKey", data.secondaryFontKey)
+        }
 }

@@ -63,7 +63,11 @@ data class CommissionStrings(
     val summaryClientLabel: String,
     val summaryStatusLabel: String,
     val summaryPaymentLabel: String,
-    val summaryProgressLabel: String
+    val summaryProgressLabel: String,
+    val checklistBtnLabel: String,
+    val studioChecklistTitle: String,
+    val activeQueueTitle: String,
+    val filtersToggleLabel: String
 )
 
 fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (language) {
@@ -112,10 +116,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Descripción / Alcance",
         fieldWorkflowStatusLabel = "Estado del flujo",
         fieldPaymentStatusLabel = "Estado de pago",
-        checklistTitle = "Checklist de pasos",
-        checklistAddPlaceholder = "Nuevo paso (ej. Lineart limpio)…",
-        checklistStarterBtn = "Usar pasos base",
-        starterSteps = listOf("Boceto aprobado", "Color / Avance WIP", "Revisión y ajustes", "Entrega final"),
+        checklistTitle = "Checklist de tareas",
+        checklistAddPlaceholder = "Nueva tarea (ej. Enviar avances WIP)…",
+        checklistStarterBtn = "Cargar tareas base",
+        starterSteps = listOf("Responder cotizaciones", "Enviar avances WIP", "Preparar entregas finales", "Confirmar pagos pendientes"),
         galleryTitle = "Referencias y avances (WIP)",
         galleryAddImagesBtn = "Agregar imágenes",
         galleryEmptyHint = "Adjunta referencias del cliente o capturas WIP.",
@@ -127,7 +131,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Cliente",
         summaryStatusLabel = "Estado",
         summaryPaymentLabel = "Pago",
-        summaryProgressLabel = "Avance"
+        summaryProgressLabel = "Avance",
+        checklistBtnLabel = "Checklist",
+        studioChecklistTitle = "Checklist y entregas",
+        activeQueueTitle = "Prioridad por fecha de entrega",
+        filtersToggleLabel = "Filtros"
     )
     AppLanguage.EN -> CommissionStrings(
         title = "Commissions",
@@ -174,10 +182,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Description / Scope",
         fieldWorkflowStatusLabel = "Workflow stage",
         fieldPaymentStatusLabel = "Payment status",
-        checklistTitle = "Step checklist",
-        checklistAddPlaceholder = "New step (e.g. Clean lineart)…",
-        checklistStarterBtn = "Load default steps",
-        starterSteps = listOf("Sketch approved", "WIP / Base colors", "Revisions & tweaks", "Final delivery"),
+        checklistTitle = "Task checklist",
+        checklistAddPlaceholder = "New task (e.g. Send WIP updates)…",
+        checklistStarterBtn = "Load starter tasks",
+        starterSteps = listOf("Reply to quote requests", "Send WIP previews", "Export final files", "Follow up on balances"),
         galleryTitle = "References & WIP gallery",
         galleryAddImagesBtn = "Add images",
         galleryEmptyHint = "Attach client references or WIP screenshots.",
@@ -189,7 +197,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Client",
         summaryStatusLabel = "Stage",
         summaryPaymentLabel = "Payment",
-        summaryProgressLabel = "Progress"
+        summaryProgressLabel = "Progress",
+        checklistBtnLabel = "Checklist",
+        studioChecklistTitle = "Studio checklist & queue",
+        activeQueueTitle = "Sorted by nearest due date",
+        filtersToggleLabel = "Filters"
     )
     AppLanguage.PT_BR -> CommissionStrings(
         title = "Comissões",
@@ -236,10 +248,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Descrição / Escopo",
         fieldWorkflowStatusLabel = "Etapa do fluxo",
         fieldPaymentStatusLabel = "Status de pagamento",
-        checklistTitle = "Checklist de etapas",
-        checklistAddPlaceholder = "Nova etapa…",
-        checklistStarterBtn = "Usar etapas padrão",
-        starterSteps = listOf("Esboço aprovado", "Cores / WIP", "Revisão e ajustes", "Entrega final"),
+        checklistTitle = "Checklist de tarefas",
+        checklistAddPlaceholder = "Nova tarefa…",
+        checklistStarterBtn = "Carregar tarefas padrão",
+        starterSteps = listOf("Responder orçamentos", "Enviar prévias WIP", "Exportar entrega final", "Confirmar pagamentos"),
         galleryTitle = "Referências e WIPs",
         galleryAddImagesBtn = "Adicionar imagens",
         galleryEmptyHint = "Anexe referências do cliente ou prévias WIP.",
@@ -251,7 +263,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Cliente",
         summaryStatusLabel = "Status",
         summaryPaymentLabel = "Pagamento",
-        summaryProgressLabel = "Progresso"
+        summaryProgressLabel = "Progresso",
+        checklistBtnLabel = "Checklist",
+        studioChecklistTitle = "Checklist e entregas",
+        activeQueueTitle = "Prioridade por prazo",
+        filtersToggleLabel = "Filtros"
     )
     AppLanguage.RU -> CommissionStrings(
         title = "Комиссии",
@@ -298,10 +314,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Описание / Детали",
         fieldWorkflowStatusLabel = "Этап работы",
         fieldPaymentStatusLabel = "Статус оплаты",
-        checklistTitle = "Чек-лист этапов",
-        checklistAddPlaceholder = "Новый этап…",
-        checklistStarterBtn = "Базовые этапы",
-        starterSteps = listOf("Скетч утверждён", "Цвет / WIP", "Правки", "Финальный файл"),
+        checklistTitle = "Чек-лист задач",
+        checklistAddPlaceholder = "Новая задача…",
+        checklistStarterBtn = "Базовые задачи",
+        starterSteps = listOf("Ответить на заявки", "Отправить WIP", "Экспорт финала", "Проверить оплаты"),
         galleryTitle = "Референсы и WIP",
         galleryAddImagesBtn = "Добавить фото",
         galleryEmptyHint = "Прикрепите референсы или скриншоты процесса.",
@@ -313,7 +329,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Клиент",
         summaryStatusLabel = "Этап",
         summaryPaymentLabel = "Оплата",
-        summaryProgressLabel = "Готовность"
+        summaryProgressLabel = "Готовность",
+        checklistBtnLabel = "Чек-лист",
+        studioChecklistTitle = "Чек-лист студии",
+        activeQueueTitle = "Очередь по срокам",
+        filtersToggleLabel = "Фильтры"
     )
     AppLanguage.JA -> CommissionStrings(
         title = "コミッション",
@@ -360,10 +380,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "内容・仕様",
         fieldWorkflowStatusLabel = "進行ステータス",
         fieldPaymentStatusLabel = "支払い状況",
-        checklistTitle = "工程チェックリスト",
-        checklistAddPlaceholder = "工程を追加…",
-        checklistStarterBtn = "基本工程を読み込む",
-        starterSteps = listOf("ラフ承認", "着色 / WIP", "修正・調整", "最終納品"),
+        checklistTitle = "タスクチェックリスト",
+        checklistAddPlaceholder = "タスクを追加…",
+        checklistStarterBtn = "基本タスクを読み込む",
+        starterSteps = listOf("見積もり返信", "WIP進捗を送信", "最終データを納品", "入金確認"),
         galleryTitle = "参考資料・WIP画像",
         galleryAddImagesBtn = "画像を追加",
         galleryEmptyHint = "資料画像や進捗スクリーンショットを添付します。",
@@ -375,7 +395,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "ご依頼者",
         summaryStatusLabel = "進行状況",
         summaryPaymentLabel = "お支払い",
-        summaryProgressLabel = "進捗率"
+        summaryProgressLabel = "進捗率",
+        checklistBtnLabel = "チェック",
+        studioChecklistTitle = "制作チェックリスト",
+        activeQueueTitle = "納期が近い順",
+        filtersToggleLabel = "絞込"
     )
     AppLanguage.ZH -> CommissionStrings(
         title = "约稿委托",
@@ -422,10 +446,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "需求描述 / 范围",
         fieldWorkflowStatusLabel = "当前阶段",
         fieldPaymentStatusLabel = "付款状态",
-        checklistTitle = "步骤清单",
-        checklistAddPlaceholder = "添加新步骤…",
-        checklistStarterBtn = "加载常用步骤",
-        starterSteps = listOf("草图确认", "上色 / WIP", "修改调整", "最终交付"),
+        checklistTitle = "任务清单",
+        checklistAddPlaceholder = "添加新任务…",
+        checklistStarterBtn = "加载常用任务",
+        starterSteps = listOf("回复约稿咨询", "发送 WIP 进度", "导出最终成稿", "核对尾款"),
         galleryTitle = "参考图与 WIP 进度",
         galleryAddImagesBtn = "添加图片",
         galleryEmptyHint = "附加客户参考图或过程截图。",
@@ -437,7 +461,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "客户",
         summaryStatusLabel = "状态",
         summaryPaymentLabel = "付款",
-        summaryProgressLabel = "进度"
+        summaryProgressLabel = "进度",
+        checklistBtnLabel = "清单",
+        studioChecklistTitle = "工作室清单",
+        activeQueueTitle = "按截稿紧急度排序",
+        filtersToggleLabel = "筛选"
     )
     AppLanguage.FR -> CommissionStrings(
         title = "Commandes",
@@ -484,10 +512,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Description / Détails",
         fieldWorkflowStatusLabel = "Étape actuelle",
         fieldPaymentStatusLabel = "Statut du paiement",
-        checklistTitle = "Liste d'étapes",
-        checklistAddPlaceholder = "Nouvelle étape…",
-        checklistStarterBtn = "Étapes de base",
-        starterSteps = listOf("Croquis validé", "Couleurs / WIP", "Retouches", "Livraison finale"),
+        checklistTitle = "Liste des tâches",
+        checklistAddPlaceholder = "Nouvelle tâche…",
+        checklistStarterBtn = "Tâches de base",
+        starterSteps = listOf("Répondre aux devis", "Envoyer les WIP", "Exporter les livrables", "Vérifier les paiements"),
         galleryTitle = "Références & WIP",
         galleryAddImagesBtn = "Ajouter images",
         galleryEmptyHint = "Ajoutez des références client ou des captures WIP.",
@@ -499,7 +527,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Client",
         summaryStatusLabel = "Étape",
         summaryPaymentLabel = "Paiement",
-        summaryProgressLabel = "Avancement"
+        summaryProgressLabel = "Avancement",
+        checklistBtnLabel = "Checklist",
+        studioChecklistTitle = "Checklist du studio",
+        activeQueueTitle = "Trié par urgence",
+        filtersToggleLabel = "Filtres"
     )
     AppLanguage.DE -> CommissionStrings(
         title = "Aufträge",
@@ -546,10 +578,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Beschreibung / Umfang",
         fieldWorkflowStatusLabel = "Status",
         fieldPaymentStatusLabel = "Zahlungsstatus",
-        checklistTitle = "Checkliste",
-        checklistAddPlaceholder = "Neuer Schritt…",
-        checklistStarterBtn = "Standardschritte",
-        starterSteps = listOf("Skizze bestätigt", "Farbe / WIP", "Korrekturen", "Finale Lieferung"),
+        checklistTitle = "Aufgaben-Checkliste",
+        checklistAddPlaceholder = "Neue Aufgabe…",
+        checklistStarterBtn = "Standardaufgaben",
+        starterSteps = listOf("Anfragen beantworten", "WIP-Updates senden", "Finale Dateien liefern", "Zahlungen prüfen"),
         galleryTitle = "Referenzen & WIPs",
         galleryAddImagesBtn = "Bilder hinzufügen",
         galleryEmptyHint = "Kundenreferenzen oder WIP-Screenshots anhängen.",
@@ -561,7 +593,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Kunde",
         summaryStatusLabel = "Phase",
         summaryPaymentLabel = "Zahlung",
-        summaryProgressLabel = "Fortschritt"
+        summaryProgressLabel = "Fortschritt",
+        checklistBtnLabel = "Checkliste",
+        studioChecklistTitle = "Studio-Checkliste",
+        activeQueueTitle = "Nach Frist sortiert",
+        filtersToggleLabel = "Filter"
     )
     AppLanguage.IT -> CommissionStrings(
         title = "Commissioni",
@@ -608,10 +644,10 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         fieldScopeLabel = "Descrizione / Dettagli",
         fieldWorkflowStatusLabel = "Stato del flusso",
         fieldPaymentStatusLabel = "Stato pagamento",
-        checklistTitle = "Checklist fasi",
-        checklistAddPlaceholder = "Nuova fase…",
-        checklistStarterBtn = "Carica fasi base",
-        starterSteps = listOf("Bozza approvata", "Colori / WIP", "Revisioni", "Consegna finale"),
+        checklistTitle = "Checklist attività",
+        checklistAddPlaceholder = "Nuova attività…",
+        checklistStarterBtn = "Carica attività base",
+        starterSteps = listOf("Rispondere ai preventivi", "Inviare anteprime WIP", "Esportare file finali", "Controllare saldi"),
         galleryTitle = "Riferimenti e WIP",
         galleryAddImagesBtn = "Aggiungi immagini",
         galleryEmptyHint = "Allega riferimenti del cliente o anteprime WIP.",
@@ -623,7 +659,11 @@ fun commissionStringsFor(language: AppLanguage): CommissionStrings = when (langu
         summaryClientLabel = "Cliente",
         summaryStatusLabel = "Stato",
         summaryPaymentLabel = "Pagamento",
-        summaryProgressLabel = "Avanzamento"
+        summaryProgressLabel = "Avanzamento",
+        checklistBtnLabel = "Checklist",
+        studioChecklistTitle = "Checklist studio",
+        activeQueueTitle = "Ordinate per scadenza",
+        filtersToggleLabel = "Filtri"
     )
 }
 

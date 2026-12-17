@@ -33,6 +33,7 @@ import com.example.model.BoardWorkspace
 import com.example.model.CharacterRefLibrary
 import com.example.model.ColorPaletteLibrary
 import com.example.model.CommissionAttachment
+import com.example.model.CommissionChecklistItem
 import com.example.model.CommissionItem
 import com.example.model.CommissionStatus
 import com.example.model.ImportedFontItem
@@ -215,6 +216,13 @@ class ArtSpinViewModel(
         )
 
     val commissions: StateFlow<List<CommissionItem>> = commissionsRepository.commissions
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
+        )
+
+    val studioChecklist: StateFlow<List<CommissionChecklistItem>> = commissionsRepository.studioChecklist
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
@@ -2458,6 +2466,10 @@ class ArtSpinViewModel(
 
     fun deleteCommission(id: String) {
         viewModelScope.launch { commissionsRepository.deleteCommission(id) }
+    }
+
+    fun updateStudioCommissionChecklist(next: List<CommissionChecklistItem>) {
+        viewModelScope.launch { commissionsRepository.updateStudioChecklist(next) }
     }
 
     suspend fun importCommissionAttachments(uris: List<Uri>): List<CommissionAttachment> =

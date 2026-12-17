@@ -2,6 +2,7 @@ package com.example.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -14,6 +15,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.adamglin.PhosphorIcons
+import com.adamglin.phosphoricons.Fill
+import com.adamglin.phosphoricons.fill.PinterestLogo
+import com.example.data.StudioIconPack
 
 private const val PINTEREST_LOGO_PATH_DATA =
     "M12.017 0C5.396 0 .029 5.367.029 11.987c0 5.079 3.158 9.417 7.618 11.162" +
@@ -39,6 +44,15 @@ fun PinterestLogoIcon(
     useBrandColors: Boolean = true,
     tint: Color = PINTEREST_BRAND_RED
 ) {
+    if (LocalStudioIconPack.current == StudioIconPack.PHOSPHOR) {
+        Icon(
+            imageVector = PhosphorIcons.Fill.PinterestLogo,
+            contentDescription = contentDescription,
+            tint = if (useBrandColors) PINTEREST_BRAND_RED else tint,
+            modifier = modifier.size(size)
+        )
+        return
+    }
     val unitPath = remember {
         PathParser().parsePathString(PINTEREST_LOGO_PATH_DATA).toPath()
     }

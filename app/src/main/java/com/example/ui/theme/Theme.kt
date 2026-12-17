@@ -9,10 +9,13 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import com.example.data.AppThemeMode
 import com.example.data.SavedAdaptivePaletteData
+import com.example.data.TabCustomThemeData
+import com.example.model.toComposeColorOrNull
 
 private val WiggleDarkScheme = darkColorScheme(
     primary = StudioGrayAccent,
@@ -223,6 +226,108 @@ private fun buildAdaptiveScheme(adaptive: AdaptiveCardPalette?, lightFallback: B
     )
 }
 
+private fun Color.luminanceApprox(): Float =
+    0.299f * red + 0.587f * green + 0.114f * blue
+
+internal fun buildCustomTabColorScheme(custom: TabCustomThemeData): ColorScheme {
+    val defaultBg = if (custom.isLight) Color(0xFFF6F6F8) else Color(0xFF141519)
+    val defaultSurface = if (custom.isLight) Color(0xFFFFFFFF) else Color(0xFF1C1D22)
+    val defaultCard = if (custom.isLight) Color(0xFFECEEF3) else Color(0xFF25272E)
+    val defaultText = if (custom.isLight) Color(0xFF15161B) else Color(0xFFF3F4F7)
+    val defaultPrimary = if (custom.isLight) Color(0xFF3D3E47) else Color(0xFFE0E1E6)
+    val defaultSecondary = if (custom.isLight) Color(0xFF5D5F6B) else Color(0xFFB3B5BC)
+    val defaultBorder = if (custom.isLight) Color(0xFFC9CCD6) else Color(0xFF3A3C46)
+
+    val primary = custom.primaryHex.toComposeColorOrNull() ?: defaultPrimary
+    val secondary = custom.secondaryHex.toComposeColorOrNull() ?: defaultSecondary
+    val background = custom.backgroundHex.toComposeColorOrNull() ?: defaultBg
+    val surface = custom.surfaceHex.toComposeColorOrNull() ?: defaultSurface
+    val card = custom.cardHex.toComposeColorOrNull() ?: defaultCard
+    val text = custom.textHex.toComposeColorOrNull() ?: defaultText
+    val border = custom.borderHex.toComposeColorOrNull() ?: defaultBorder
+
+    val onPrimary = if (primary.luminanceApprox() > 0.58f) Color(0xFF111216) else Color(0xFFF8F9FA)
+    val onSecondary = if (secondary.luminanceApprox() > 0.58f) Color(0xFF111216) else Color(0xFFF8F9FA)
+    val mutedText = lerp(text, background, 0.36f)
+    val outline = lerp(border, text, 0.30f)
+
+    return if (custom.isLight) {
+        val primaryContainer = lerp(primary, surface, 0.78f)
+        val onPrimaryContainer = lerp(primary, Color(0xFF111216), 0.70f)
+        val secondaryContainer = lerp(secondary, surface, 0.80f)
+        val cardHigh = lerp(card, surface, 0.45f)
+        val cardHighest = lerp(card, text, 0.10f)
+        lightColorScheme(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = primaryContainer,
+            onPrimaryContainer = onPrimaryContainer,
+            secondary = secondary,
+            onSecondary = onSecondary,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = text,
+            tertiary = secondary,
+            onTertiary = onSecondary,
+            tertiaryContainer = secondaryContainer,
+            onTertiaryContainer = text,
+            background = background,
+            onBackground = text,
+            surface = surface,
+            onSurface = text,
+            surfaceVariant = card,
+            onSurfaceVariant = mutedText,
+            surfaceContainerLowest = surface,
+            surfaceContainerLow = background,
+            surfaceContainer = card,
+            surfaceContainerHigh = cardHigh,
+            surfaceContainerHighest = cardHighest,
+            outline = outline,
+            outlineVariant = border,
+            error = StudioError,
+            onError = Color.White,
+            errorContainer = Color(0xFFFFDAD6),
+            onErrorContainer = Color(0xFF410002)
+        )
+    } else {
+        val primaryContainer = lerp(primary, background, 0.72f)
+        val onPrimaryContainer = lerp(primary, Color.White, 0.72f)
+        val secondaryContainer = lerp(secondary, background, 0.75f)
+        val cardHigh = lerp(card, Color.White, 0.08f)
+        val cardHighest = lerp(card, Color.White, 0.14f)
+        darkColorScheme(
+            primary = primary,
+            onPrimary = onPrimary,
+            primaryContainer = primaryContainer,
+            onPrimaryContainer = onPrimaryContainer,
+            secondary = secondary,
+            onSecondary = onSecondary,
+            secondaryContainer = secondaryContainer,
+            onSecondaryContainer = text,
+            tertiary = secondary,
+            onTertiary = onSecondary,
+            tertiaryContainer = secondaryContainer,
+            onTertiaryContainer = text,
+            background = background,
+            onBackground = text,
+            surface = surface,
+            onSurface = text,
+            surfaceVariant = card,
+            onSurfaceVariant = mutedText,
+            surfaceContainerLowest = background,
+            surfaceContainerLow = surface,
+            surfaceContainer = card,
+            surfaceContainerHigh = cardHigh,
+            surfaceContainerHighest = cardHighest,
+            outline = outline,
+            outlineVariant = border,
+            error = StudioError,
+            onError = Color(0xFF3B080A),
+            errorContainer = StudioErrorContainer,
+            onErrorContainer = Color(0xFFFFDAD6)
+        )
+    }
+}
+
 val WiggleShapes = Shapes(
     small = RoundedCornerShape(10.dp),
     medium = RoundedCornerShape(16.dp),
@@ -237,23 +342,34 @@ fun WiggleTheme(
     secondaryFontFamily: FontFamily = PlusJakartaFamily,
     adaptivePalette: AdaptiveCardPalette? = null,
     savedAdaptivePalette: SavedAdaptivePaletteData? = null,
+    customTabTheme: TabCustomThemeData? = null,
+    globalCustomTheme: TabCustomThemeData? = null,
     systemInDarkTheme: Boolean = androidx.compose.foundation.isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
     val savedPalette = remember(savedAdaptivePalette) {
         savedAdaptivePalette?.toAdaptiveCardPalette()
     }
-    val colorScheme = remember(themeMode, adaptivePalette, savedPalette, systemInDarkTheme) {
-        when (themeMode) {
-            AppThemeMode.OBSIDIAN -> WiggleDarkScheme
-            AppThemeMode.AMOLED -> WiggleAmoledScheme
-            AppThemeMode.DARK_GRAY -> WiggleDarkGrayScheme
-            AppThemeMode.SLATE -> WiggleSlateScheme
-            AppThemeMode.PAPER -> WiggleLightScheme
-            AppThemeMode.ADAPTIVE_CARD_AUTO -> buildAdaptiveScheme(adaptivePalette, lightFallback = !systemInDarkTheme)
-            AppThemeMode.ADAPTIVE_CARD -> buildAdaptiveScheme(adaptivePalette, lightFallback = false)
-            AppThemeMode.ADAPTIVE_CARD_LIGHT -> buildAdaptiveScheme(adaptivePalette, lightFallback = true)
-            AppThemeMode.SAVED_ADAPTIVE -> buildAdaptiveScheme(savedPalette ?: adaptivePalette, lightFallback = savedPalette?.isLight ?: false)
+    val colorScheme = remember(themeMode, adaptivePalette, savedPalette, customTabTheme, globalCustomTheme, systemInDarkTheme) {
+        if (customTabTheme != null && customTabTheme.enabled) {
+            buildCustomTabColorScheme(customTabTheme)
+        } else {
+            when (themeMode) {
+                AppThemeMode.OBSIDIAN -> WiggleDarkScheme
+                AppThemeMode.AMOLED -> WiggleAmoledScheme
+                AppThemeMode.DARK_GRAY -> WiggleDarkGrayScheme
+                AppThemeMode.SLATE -> WiggleSlateScheme
+                AppThemeMode.PAPER -> WiggleLightScheme
+                AppThemeMode.ADAPTIVE_CARD_AUTO -> buildAdaptiveScheme(adaptivePalette, lightFallback = !systemInDarkTheme)
+                AppThemeMode.ADAPTIVE_CARD -> buildAdaptiveScheme(adaptivePalette, lightFallback = false)
+                AppThemeMode.ADAPTIVE_CARD_LIGHT -> buildAdaptiveScheme(adaptivePalette, lightFallback = true)
+                AppThemeMode.SAVED_ADAPTIVE -> buildAdaptiveScheme(savedPalette ?: adaptivePalette, lightFallback = savedPalette?.isLight ?: false)
+                AppThemeMode.CUSTOM_SAVED -> if (globalCustomTheme != null) {
+                    buildCustomTabColorScheme(globalCustomTheme)
+                } else {
+                    WiggleDarkScheme
+                }
+            }
         }
     }
 

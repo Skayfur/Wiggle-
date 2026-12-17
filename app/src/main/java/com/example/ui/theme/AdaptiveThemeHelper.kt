@@ -5,6 +5,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import com.example.data.SavedAdaptivePaletteData
+import com.example.data.TabCustomThemeData
 import com.example.model.toComposeColorOrNull
 import com.example.model.toHexRgb
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,31 @@ fun AdaptiveCardPalette.toSavedData(): SavedAdaptivePaletteData = SavedAdaptiveP
     cardElevatedHex = cardElevated.toHexRgb(),
     borderHex = border.toHexRgb(),
     isLight = isLight
+)
+
+fun SavedAdaptivePaletteData.toTabCustomThemeData(
+    primaryFontKey: String = "",
+    secondaryFontKey: String = ""
+): TabCustomThemeData = TabCustomThemeData(
+    enabled = true,
+    isLight = isLight,
+    primaryHex = primaryHex,
+    secondaryHex = secondaryHex,
+    backgroundHex = backgroundHex,
+    surfaceHex = surfaceHex,
+    cardHex = cardHex,
+    textHex = if (isLight) "#14151B" else "#F3F4F7",
+    borderHex = borderHex,
+    primaryFontKey = primaryFontKey,
+    secondaryFontKey = secondaryFontKey
+)
+
+fun AdaptiveCardPalette.toTabCustomThemeData(
+    primaryFontKey: String = "",
+    secondaryFontKey: String = ""
+): TabCustomThemeData = toSavedData().toTabCustomThemeData(
+    primaryFontKey = primaryFontKey,
+    secondaryFontKey = secondaryFontKey
 )
 
 fun SavedAdaptivePaletteData.toAdaptiveCardPalette(): AdaptiveCardPalette = AdaptiveCardPalette(

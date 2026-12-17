@@ -28,6 +28,8 @@ import com.example.data.CommissionsRepository
 import com.example.data.DEFAULT_TAB_ORDER
 import com.example.data.LocalStudioStrings
 import com.example.data.StudioSettings
+import com.example.data.StudioSettingsStore
+import com.example.data.TabCustomThemeData
 import com.example.data.commissionStringsFor
 import com.example.data.stringsForLanguage
 import com.example.model.CommissionChecklistItem
@@ -38,6 +40,7 @@ import com.example.model.CommissionPaymentStatus
 import com.example.model.CommissionStatus
 import com.example.model.buildCommissionClientSummary
 import com.example.model.computeCommissionDeadline
+import com.example.model.sortCommissionsByPriority
 import com.example.overlay.FloatingBoardGeometry
 import com.example.overlay.FloatingImagesService
 import com.example.overlay.FloatingWindowRect
@@ -45,9 +48,15 @@ import com.example.ui.components.CommissionDetailDialog
 import com.example.ui.components.PinterestLogoIcon
 import com.example.ui.screens.CommissionsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SnapBounds
+import com.example.ui.screens.computeResizeSnap
+import com.example.ui.screens.computeSnap
+import com.example.ui.theme.buildCustomTabColorScheme
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -126,15 +135,16 @@ class CommissionsAndFloatingImagesTest {
     }
 
     @Test
-    fun floatingImagesService_opacityCycleAndTouchLockAlphaSafe() {
-        assertEquals(0.75f, FloatingImagesService.cycleOpacityValue(1.0f), 0.01f)
-        assertEquals(0.50f, FloatingImagesService.cycleOpacityValue(0.75f), 0.01f)
-        assertEquals(0.35f, FloatingImagesService.cycleOpacityValue(0.50f), 0.01f)
-        assertEquals(1.0f, FloatingImagesService.cycleOpacityValue(0.35f), 0.01f)
+    fun floatingImagesService_sliderOpacityAndTouchLockAlphaSafe() {
+        // Unlocked windows keep WindowManager.LayoutParams.alpha = 1.0f while content alpha controls opacity
+        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(0.25f, isTouchLocked = false), 0.001f)
+        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(0.50f, isTouchLocked = false), 0.001f)
+        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = false), 0.001f)
 
+        // Touch-locked passthrough windows cap at 0.80f to avoid Android 12+ untrusted-touch issues
         assertEquals(0.80f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = true), 0.001f)
         assertEquals(0.50f, FloatingImagesService.computeSafeWindowAlpha(0.50f, isTouchLocked = true), 0.001f)
-        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = false), 0.001f)
+        assertEquals(0.25f, FloatingImagesService.computeSafeWindowAlpha(0.25f, isTouchLocked = true), 0.001f)
     }
 
     @Test
@@ -177,7 +187,8 @@ class CommissionsAndFloatingImagesTest {
             }
         }
 
-        // Expanding Appearance does NOT contain tab style toggles anymore
+        // Expanding Appearance does NOT contain tab style toggles anymore,
+        // and DOES reveal Keep Screen On and Per-Tab Custom Themes controls
         composeTestRule.onNodeWithTag("settings_main_list")
             .performScrollToNode(hasTestTag("settings_section_header_appearance"))
         composeTestRule.onNodeWithTag("settings_section_header_appearance")
@@ -185,6 +196,19 @@ class CommissionsAndFloatingImagesTest {
             .performClick()
         composeTestRule.onAllNodesWithTag("settings_hide_tab_labels_switch").assertCountEquals(0)
         composeTestRule.onAllNodesWithTag("settings_asterisk_tabs_switch").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("settings_keep_screen_on_switch"))
+        composeTestRule.onNodeWithTag("settings_keep_screen_on_switch")
+            .performScrollTo()
+            .assertIsDisplayed()
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("settings_per_tab_theme_btn"))
+        composeTestRule.onNodeWithTag("settings_per_tab_theme_btn")
+            .performScrollTo()
+            .assertIsDisplayed()
+            .performClick()
+        composeTestRule.onNodeWithTag("tab_theme_editor_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("tab_theme_close_btn").performClick()
 
         // Expanding Tabs reveals both tab style switches and COMMISSIONS tab toggle
         composeTestRule.onNodeWithTag("settings_main_list")
@@ -255,6 +279,9 @@ class CommissionsAndFloatingImagesTest {
         )
         assertEquals(75.0, item.remainingBalance, 0.001)
         assertEquals(0.0, item.copy(paymentStatus = CommissionPaymentStatus.PAID).remainingBalance, 0.001)
+        // UNPAID ("Sin seña") must NOT report a remaining deposit balance
+        val unpaid = item.copy(paymentStatus = CommissionPaymentStatus.UNPAID, depositAmount = 20.0)
+        assertEquals(0.0, unpaid.remainingBalance, 0.001)
 
         val now = 1_700_000_000_000L
         assertTrue(computeCommissionDeadline(now - 2L * 86_400_000L, CommissionStatus.WIP, now) is CommissionDeadlineBadge.Overdue)
@@ -266,10 +293,22 @@ class CommissionsAndFloatingImagesTest {
         assertTrue(summary.contains("Fullbody Cyberpunk"))
         assertTrue(summary.contains("@nyx_art"))
         assertTrue(summary.contains("75 USD"))
-        assertTrue(summary.contains("1/2"))
         // Private contact notes must never leak into the client summary
         assertFalse(summary.contains("PRIVATE EMAIL"))
         assertFalse(summary.contains("secret@example.com"))
+
+        // UNPAID summary omits deposit/balance lines even if depositAmount > 0
+        val unpaidSummary = buildCommissionClientSummary(unpaid, cStrings, now)
+        assertFalse(unpaidSummary.contains(cStrings.depositLabel))
+        assertFalse(unpaidSummary.contains(cStrings.balanceLabel))
+
+        // Priority sorting places earliest / overdue deadlines at the top and nulls last
+        val noDue = CommissionItem(id = "none", title = "Later", clientName = "@c1", dueDateMillis = null, updatedAtMillis = 999L)
+        val farDue = CommissionItem(id = "far", title = "Far", clientName = "@c2", dueDateMillis = now + 5L * 86_400_000L, updatedAtMillis = 100L)
+        val urgentDue = CommissionItem(id = "urgent", title = "Urgent", clientName = "@c3", dueDateMillis = now + 86_400_000L, updatedAtMillis = 50L)
+        val overdue = CommissionItem(id = "over", title = "Overdue", clientName = "@c4", dueDateMillis = now - 86_400_000L, updatedAtMillis = 10L)
+        val sortedIds = sortCommissionsByPriority(listOf(noDue, farDue, urgentDue, overdue)).map { it.id }
+        assertEquals(listOf("over", "urgent", "far", "none"), sortedIds)
     }
 
     @Test
@@ -290,12 +329,15 @@ class CommissionsAndFloatingImagesTest {
             )
             repo1.upsertCommission(created)
             repo1.moveCommissionStatus("comm_persist_1", CommissionStatus.REVIEW)
+            repo1.updateStudioChecklist(listOf(CommissionChecklistItem(id = "chk_1", label = "Enviar bocetos", isDone = true)))
 
             val repo2 = CommissionsRepository(context)
             repo2.reloadFromDisk()
             val loaded = repo2.commissions.value.firstOrNull { it.id == "comm_persist_1" }
             assertEquals(CommissionStatus.REVIEW, loaded?.status)
             assertEquals(40.0, loaded?.remainingBalance ?: -1.0, 0.001)
+            assertEquals(1, repo2.studioChecklist.value.size)
+            assertTrue(repo2.studioChecklist.value.first().isDone)
             File(context.filesDir, "wiggle_commissions.json").delete()
         }
     }
@@ -367,8 +409,12 @@ class CommissionsAndFloatingImagesTest {
         assertEquals(CommissionStatus.WIP, listState.first { it.id == "k1" }.status)
 
         // Filter by payment status DEPOSIT -> hides k1 (UNPAID), keeps k2 (DEPOSIT)
+        composeTestRule.onNodeWithTag("commissions_filters_row")
+            .performScrollToNode(hasTestTag("commissions_filter_payment_deposit"))
         composeTestRule.onNodeWithTag("commissions_filter_payment_deposit").performClick()
         composeTestRule.onAllNodesWithTag("commission_card_k1").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("commissions_filters_row")
+            .performScrollToNode(hasTestTag("commissions_filter_payment_all"))
         composeTestRule.onNodeWithTag("commissions_filter_payment_all").performClick()
 
         // Search query filters cleanly
@@ -376,12 +422,144 @@ class CommissionsAndFloatingImagesTest {
         composeTestRule.onNodeWithTag("commission_card_k1").assertIsDisplayed()
         composeTestRule.onAllNodesWithTag("commission_card_k2").assertCountEquals(0)
 
-        // Tap k1 to open Detail Modal and copy summary to clipboard
+        // Open board-level Checklist dialog from header button
+        composeTestRule.onNodeWithTag("commissions_checklist_button").assertIsDisplayed().performClick()
+        composeTestRule.onNodeWithTag("commissions_checklist_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("commissions_checklist_close").performClick()
+
+        // Tap k1 to open Detail Modal (should NOT show deposit/remaining since paymentStatus == UNPAID) and copy summary
         composeTestRule.onNodeWithTag("commission_card_k1").performClick()
         composeTestRule.onNodeWithTag("commission_detail_dialog").assertIsDisplayed()
+        composeTestRule.onAllNodesWithTag("commission_deposit_input").assertCountEquals(0)
         composeTestRule.onNodeWithTag("commission_copy_summary_btn").performClick()
         assertTrue(clipboardCaptured.contains("Emote Pack"))
         assertTrue(clipboardCaptured.contains("@kuro"))
         assertTrue(toastCaptured.isNotBlank())
+    }
+
+    @Test
+    fun boardSnapping_flushBordersAndCenterAlignment_workIndependently() {
+        val anchor = SnapBounds(id = "anchor", x = 200f, y = 100f, w = 100f, h = 100f)
+        // Standard 8dp edge snap vs Flush 0dp border snap
+        val withGap = computeSnap(
+            selfId = "mover",
+            rawX = 305f,
+            rawY = 100f,
+            w = 100f,
+            h = 100f,
+            others = listOf(anchor),
+            gap = 8f,
+            snapEdges = true,
+            snapCenters = false
+        )
+        assertEquals(308f, withGap.x, 0.05f)
+
+        val flush = computeSnap(
+            selfId = "mover",
+            rawX = 305f,
+            rawY = 100f,
+            w = 100f,
+            h = 100f,
+            others = listOf(anchor),
+            gap = 0f,
+            snapEdges = true,
+            snapCenters = false
+        )
+        assertEquals(300f, flush.x, 0.05f)
+
+        // Center-to-center snapping without edge snapping: anchor center is (250, 150)
+        // mover w=80 -> placing rawX at 214 has center at 254 -> snaps to rawX = 210 (center 250)
+        val centerOnly = computeSnap(
+            selfId = "mover",
+            rawX = 214f,
+            rawY = 105f,
+            w = 80f,
+            h = 80f,
+            others = listOf(anchor),
+            gap = 8f,
+            snapEdges = false,
+            snapCenters = true
+        )
+        assertEquals(210f, centerOnly.x, 0.05f)
+        assertEquals(110f, centerOnly.y, 0.05f)
+
+        // Resize snap with gapDp = 0f aligns right edge flush against anchor.x (300) when image x=100 -> w=200
+        val flushResize = computeResizeSnap(
+            selfId = "mover",
+            rawWidthDp = 197f,
+            x = 100f,
+            y = 100f,
+            aspectRatio = 1f,
+            rotationDeg = 0f,
+            isNote = false,
+            minWidthDp = 56f,
+            maxWidthDp = 2200f,
+            others = listOf(anchor),
+            gapDp = 0f,
+            snapCenters = true
+        )
+        assertEquals(200f, flushResize.widthDp, 0.05f)
+    }
+
+    @Test
+    fun studioSettings_keepScreenOnAndPerTabCustomThemePersistence_andColorScheme() {
+        runBlocking {
+            val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+            val settingsFile = File(context.filesDir, "wiggle_studio_settings.json")
+            settingsFile.delete()
+
+            val customBoard = TabCustomThemeData(
+                enabled = true,
+                isLight = true,
+                primaryHex = "#FF3366",
+                secondaryHex = "#22CCAA",
+                backgroundHex = "#FAF9F5",
+                surfaceHex = "#FFFFFF",
+                cardHex = "#F0EFEA",
+                textHex = "#1A1B20",
+                borderHex = "#D2D0C8",
+                primaryFontKey = "SPACE_GROTESK",
+                secondaryFontKey = "INTER"
+            )
+            val defaults = StudioSettings()
+            assertTrue(defaults.keepScreenOn)
+
+            val store1 = StudioSettingsStore(context)
+            store1.update {
+                it.copy(
+                    keepScreenOn = false,
+                    tabCustomThemes = it.tabCustomThemes + (StudioTab.BOARD.name to customBoard)
+                )
+            }
+
+            val store2 = StudioSettingsStore(context)
+            val reloaded = store2.settings.value
+            assertFalse(reloaded.keepScreenOn)
+            val loadedBoardTheme = reloaded.tabCustomThemes[StudioTab.BOARD.name]
+            assertNotNull(loadedBoardTheme)
+            assertEquals(true, loadedBoardTheme?.enabled)
+            assertEquals("#FF3366", loadedBoardTheme?.primaryHex)
+            assertEquals("SPACE_GROTESK", loadedBoardTheme?.primaryFontKey)
+
+            val scheme = buildCustomTabColorScheme(customBoard)
+            assertTrue(scheme.primary.red > 0.9f && scheme.primary.green < 0.3f)
+            assertTrue(scheme.background.red > 0.9f)
+            settingsFile.delete()
+        }
+    }
+
+    @Test
+    fun allLanguages_includeNewSnapThemeAndChecklistStrings() {
+        AppLanguage.entries.forEach { lang ->
+            val s = stringsForLanguage(lang)
+            assertTrue(s.boardSnapFlushLabel.isNotBlank())
+            assertTrue(s.boardSnapCenterLabel.isNotBlank())
+            assertTrue(s.keepScreenOnTitle.isNotBlank())
+            assertTrue(s.tabCustomThemesTitle.isNotBlank())
+            assertTrue(s.tabCustomThemesResetBtn.isNotBlank())
+            val cs = commissionStringsFor(lang)
+            assertTrue(cs.checklistBtnLabel.isNotBlank())
+            assertTrue(cs.studioChecklistTitle.isNotBlank())
+        }
     }
 }

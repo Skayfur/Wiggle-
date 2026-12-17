@@ -79,7 +79,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -152,11 +152,14 @@ import com.example.data.LocalGuestRepository
 import androidx.compose.ui.platform.LocalConfiguration
 import com.example.data.LocalStudioStrings
 import java.util.Locale
+import com.example.data.NamedStudioTheme
 import com.example.data.ReferenceCardsRepository
 import com.example.data.SketchbookRepository
+import com.example.data.StudioIconPack
 import com.example.data.StudioSettings
 import com.example.data.StudioSettingsStore
 import com.example.data.StudioStrings
+import com.example.data.TabCustomThemeData
 import com.example.data.TextCardsRepository
 import com.example.data.WheelLocksStore
 import com.example.data.normalizeTabOrder
@@ -172,12 +175,14 @@ import com.example.ui.components.AppLibraryCategory
 import com.example.ui.components.EricaAsteriskIcon
 import com.example.ui.components.EricaWIcon
 import com.example.ui.components.HeaderTranslucentAsteriskWatermark
+import com.example.ui.components.LocalStudioIconPack
 import com.example.ui.components.LocalStudioOverlayHost
 import com.example.ui.components.PracticeTimerSheet
 import com.example.ui.components.StudioOverlayHostState
 import com.example.ui.components.TabIconStyleOnboardingOverlay
 import com.example.ui.components.TextCardPngExporter
 import com.example.ui.components.WheelEditorDialog
+import com.example.ui.components.resolveStudioTabIcon
 import com.example.ui.screens.CharactersScreen
 import com.example.ui.screens.ColorScreen
 import com.example.ui.screens.CommissionsScreen
@@ -195,6 +200,7 @@ import com.example.ui.theme.extractAdaptiveCardPalette
 import com.example.ui.theme.extractTopCardRouletteColors
 import com.example.ui.theme.getCachedAdaptiveCardPalette
 import com.example.ui.theme.toSavedData
+import com.example.ui.theme.toTabCustomThemeData
 import com.example.ui.viewmodel.ArtSpinViewModel
 import com.example.ui.viewmodel.CharactersViewModel
 import com.google.firebase.Firebase
@@ -413,11 +419,27 @@ fun AppNavigation() {
         }
     }
 
-    val isLightTheme = settings.themeMode == AppThemeMode.PAPER ||
-        settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
-        (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO && !isSystemDark) ||
-        (settings.themeMode == AppThemeMode.ADAPTIVE_CARD && (adaptivePalette?.isLight == true)) ||
-        (settings.themeMode == AppThemeMode.SAVED_ADAPTIVE && (settings.savedAdaptivePalette?.isLight == true))
+    var activeDisplayTab by rememberSaveable {
+        mutableStateOf(
+            StudioTab.entries.firstOrNull { it.name == settings.lastSelectedTabName } ?: StudioTab.REFERENCES
+        )
+    }
+    val activeCustomTabTheme = settings.tabCustomThemes[activeDisplayTab.name]?.takeIf { it.enabled }
+    val activeGlobalCustomTheme = settings.globalCustomTheme?.takeIf {
+        settings.themeMode == AppThemeMode.CUSTOM_SAVED
+    }
+
+    val isLightTheme = if (activeCustomTabTheme != null) {
+        activeCustomTabTheme.isLight
+    } else if (activeGlobalCustomTheme != null) {
+        activeGlobalCustomTheme.isLight
+    } else {
+        settings.themeMode == AppThemeMode.PAPER ||
+            settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
+            (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO && !isSystemDark) ||
+            (settings.themeMode == AppThemeMode.ADAPTIVE_CARD && (adaptivePalette?.isLight == true)) ||
+            (settings.themeMode == AppThemeMode.SAVED_ADAPTIVE && (settings.savedAdaptivePalette?.isLight == true))
+    }
     val configuration = LocalConfiguration.current
     val systemLocale = if (!configuration.locales.isEmpty) {
         configuration.locales[0] ?: Locale.getDefault()
@@ -428,11 +450,17 @@ fun AppNavigation() {
         settings.effectiveLanguage(systemLocale)
     }
     val strings = remember(resolvedLanguage) { stringsForLanguage(resolvedLanguage) }
-    val primaryFontFamily = remember(settings.primaryFontKey, resolvedLanguage, importedFontsSnapshot) {
-        resolveUiFontFamily(settings.primaryFontKey, importedFontsSnapshot, resolvedLanguage)
+    val effectivePrimaryFontKey = activeCustomTabTheme?.primaryFontKey?.takeIf { it.isNotBlank() }
+        ?: activeGlobalCustomTheme?.primaryFontKey?.takeIf { it.isNotBlank() }
+        ?: settings.primaryFontKey
+    val effectiveSecondaryFontKey = activeCustomTabTheme?.secondaryFontKey?.takeIf { it.isNotBlank() }
+        ?: activeGlobalCustomTheme?.secondaryFontKey?.takeIf { it.isNotBlank() }
+        ?: settings.secondaryFontKey
+    val primaryFontFamily = remember(effectivePrimaryFontKey, resolvedLanguage, importedFontsSnapshot) {
+        resolveUiFontFamily(effectivePrimaryFontKey, importedFontsSnapshot, resolvedLanguage)
     }
-    val secondaryFontFamily = remember(settings.secondaryFontKey, resolvedLanguage, importedFontsSnapshot) {
-        resolveUiFontFamily(settings.secondaryFontKey, importedFontsSnapshot, resolvedLanguage)
+    val secondaryFontFamily = remember(effectiveSecondaryFontKey, resolvedLanguage, importedFontsSnapshot) {
+        resolveUiFontFamily(effectiveSecondaryFontKey, importedFontsSnapshot, resolvedLanguage)
     }
     val timerFontFamily = remember(settings.timerFontKey, resolvedLanguage, importedFontsSnapshot) {
         resolveUiFontFamily(settings.timerFontKey, importedFontsSnapshot, resolvedLanguage)
@@ -440,6 +468,19 @@ fun AppNavigation() {
 
     LaunchedEffect(settings.soundEnabled) {
         StudioSoundEngine.isMuted = !settings.soundEnabled
+    }
+
+    LaunchedEffect(settings.keepScreenOn, activity, view) {
+        view.keepScreenOn = settings.keepScreenOn
+        runCatching {
+            activity?.window?.let { win ->
+                if (settings.keepScreenOn) {
+                    win.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    win.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
     }
 
     LaunchedEffect(adaptivePalette) {
@@ -533,6 +574,7 @@ fun AppNavigation() {
         CompositionLocalProvider(
             LocalStudioStrings provides strings,
             LocalStudioOverlayHost provides overlayHost,
+            LocalStudioIconPack provides settings.iconPack,
             LocalDensity provides effectiveDensity
         ) {
             WiggleTheme(
@@ -541,6 +583,8 @@ fun AppNavigation() {
                 secondaryFontFamily = secondaryFontFamily,
                 adaptivePalette = adaptivePalette,
                 savedAdaptivePalette = settings.savedAdaptivePalette,
+                customTabTheme = activeCustomTabTheme,
+                globalCustomTheme = activeGlobalCustomTheme,
                 systemInDarkTheme = isSystemDark
             ) {
             val saveCurrentAdaptiveTheme: () -> Unit = {
@@ -553,6 +597,49 @@ fun AppNavigation() {
                             )
                         }
                     }
+                }
+            }
+            val saveNamedTheme: (String, TabCustomThemeData, String) -> Unit = { name, data, source ->
+                scope.launch {
+                    val trimmed = name.trim().ifBlank { "Theme" }
+                    val newEntry = NamedStudioTheme(
+                        id = "thm_${System.currentTimeMillis()}_${(100..999).random()}",
+                        name = trimmed,
+                        themeData = data.copy(enabled = true),
+                        source = source
+                    )
+                    settingsStore.update { prev ->
+                        prev.copy(savedThemes = listOf(newEntry) + prev.savedThemes)
+                    }
+                }
+            }
+            val deleteSavedTheme: (String) -> Unit = { id ->
+                scope.launch {
+                    settingsStore.update { prev ->
+                        prev.copy(savedThemes = prev.savedThemes.filterNot { it.id == id })
+                    }
+                }
+            }
+            val applySavedThemeGlobally: (TabCustomThemeData) -> Unit = { data ->
+                scope.launch {
+                    settingsStore.update { prev ->
+                        prev.copy(
+                            themeMode = AppThemeMode.CUSTOM_SAVED,
+                            globalCustomTheme = data.copy(enabled = true)
+                        )
+                    }
+                }
+            }
+            val saveCurrentAdaptiveToLibrary: (String) -> Unit = { name ->
+                val data = adaptivePalette?.toTabCustomThemeData()
+                    ?: settings.savedAdaptivePalette?.toTabCustomThemeData()
+                if (data != null) {
+                    saveNamedTheme(name, data, "ADAPTIVE")
+                }
+            }
+            val selectIconPack: (StudioIconPack) -> Unit = { pack ->
+                scope.launch {
+                    settingsStore.update { it.copy(iconPack = pack) }
                 }
             }
             val addCustomPixelPreset: (Int) -> Unit = { encodedCode ->
@@ -632,6 +719,31 @@ fun AppNavigation() {
                                 }
                             },
                             onToggleAppFullscreen = { full -> scope.launch { settingsStore.update { it.copy(isAppFullscreen = full) } } },
+                            onToggleKeepScreenOn = { keepOn -> scope.launch { settingsStore.update { it.copy(keepScreenOn = keepOn) } } },
+                            onSaveTabCustomTheme = { tab, themeData ->
+                                scope.launch {
+                                    settingsStore.update { prev ->
+                                        val nextMap = prev.tabCustomThemes.toMutableMap()
+                                        nextMap[tab.name] = themeData
+                                        prev.copy(tabCustomThemes = nextMap)
+                                    }
+                                }
+                            },
+                            onResetTabCustomTheme = { tab ->
+                                scope.launch {
+                                    settingsStore.update { prev ->
+                                        val nextMap = prev.tabCustomThemes.toMutableMap()
+                                        nextMap.remove(tab.name)
+                                        prev.copy(tabCustomThemes = nextMap)
+                                    }
+                                }
+                            },
+                            onSaveNamedTheme = saveNamedTheme,
+                            onDeleteSavedTheme = deleteSavedTheme,
+                            onApplySavedThemeGlobally = applySavedThemeGlobally,
+                            onSaveCurrentAdaptiveToLibrary = saveCurrentAdaptiveToLibrary,
+                            onSelectIconPack = selectIconPack,
+                            onActiveTabChanged = { tab -> activeDisplayTab = tab },
                             onSelectUiWidthDpOverride = { dpVal ->
                                 val clamped = if (dpVal == 0) 0 else dpVal.coerceIn(360, 600)
                                 scope.launch { settingsStore.update { it.copy(uiWidthDpOverride = clamped) } }
@@ -822,6 +934,31 @@ fun AppNavigation() {
                                 }
                             },
                             onToggleAppFullscreen = { full -> scope.launch { settingsStore.update { it.copy(isAppFullscreen = full) } } },
+                            onToggleKeepScreenOn = { keepOn -> scope.launch { settingsStore.update { it.copy(keepScreenOn = keepOn) } } },
+                            onSaveTabCustomTheme = { tab, themeData ->
+                                scope.launch {
+                                    settingsStore.update { prev ->
+                                        val nextMap = prev.tabCustomThemes.toMutableMap()
+                                        nextMap[tab.name] = themeData
+                                        prev.copy(tabCustomThemes = nextMap)
+                                    }
+                                }
+                            },
+                            onResetTabCustomTheme = { tab ->
+                                scope.launch {
+                                    settingsStore.update { prev ->
+                                        val nextMap = prev.tabCustomThemes.toMutableMap()
+                                        nextMap.remove(tab.name)
+                                        prev.copy(tabCustomThemes = nextMap)
+                                    }
+                                }
+                            },
+                            onSaveNamedTheme = saveNamedTheme,
+                            onDeleteSavedTheme = deleteSavedTheme,
+                            onApplySavedThemeGlobally = applySavedThemeGlobally,
+                            onSaveCurrentAdaptiveToLibrary = saveCurrentAdaptiveToLibrary,
+                            onSelectIconPack = selectIconPack,
+                            onActiveTabChanged = { tab -> activeDisplayTab = tab },
                             onSelectUiWidthDpOverride = { dpVal ->
                                 val clamped = if (dpVal == 0) 0 else dpVal.coerceIn(360, 600)
                                 scope.launch { settingsStore.update { it.copy(uiWidthDpOverride = clamped) } }
@@ -1091,6 +1228,15 @@ fun WiggleStudioRoot(
     timerFontFamily: FontFamily,
     onSelectLanguage: (AppLanguage?) -> Unit,
     onToggleAppFullscreen: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit = {},
+    onSaveTabCustomTheme: (StudioTab, com.example.data.TabCustomThemeData) -> Unit = { _, _ -> },
+    onResetTabCustomTheme: (StudioTab) -> Unit = {},
+    onSaveNamedTheme: (String, TabCustomThemeData, String) -> Unit = { _, _, _ -> },
+    onDeleteSavedTheme: (String) -> Unit = {},
+    onApplySavedThemeGlobally: (TabCustomThemeData) -> Unit = {},
+    onSaveCurrentAdaptiveToLibrary: (String) -> Unit = {},
+    onSelectIconPack: (StudioIconPack) -> Unit = {},
+    onActiveTabChanged: (StudioTab) -> Unit = {},
     onSelectUiWidthDpOverride: (Int) -> Unit,
     onToggleHideTabLabels: (Boolean) -> Unit,
     onToggleAsteriskTabIcons: (Boolean) -> Unit,
@@ -1210,6 +1356,9 @@ fun WiggleStudioRoot(
         ?.takeIf { it in visibleTabs }
         ?: (visibleTabs.firstOrNull { it == StudioTab.REFERENCES } ?: visibleTabs.firstOrNull() ?: StudioTab.SETTINGS)
     var currentTab by rememberSaveable { mutableStateOf(savedInitialTab) }
+    LaunchedEffect(currentTab) {
+        onActiveTabChanged(currentTab)
+    }
     var didApplyInitialSavedTab by rememberSaveable { mutableStateOf(settings.lastSelectedTabName.isNotBlank()) }
     var userChangedTabManually by rememberSaveable { mutableStateOf(false) }
 
@@ -1627,6 +1776,14 @@ fun WiggleStudioRoot(
                                 onSelectTimerFont = onSelectTimerFont,
                                 onSelectLanguage = onSelectLanguage,
                                 onToggleAppFullscreen = onToggleAppFullscreen,
+                                onToggleKeepScreenOn = onToggleKeepScreenOn,
+                                onSaveTabCustomTheme = onSaveTabCustomTheme,
+                                onResetTabCustomTheme = onResetTabCustomTheme,
+                                onSaveNamedTheme = onSaveNamedTheme,
+                                onDeleteSavedTheme = onDeleteSavedTheme,
+                                onApplySavedThemeGlobally = onApplySavedThemeGlobally,
+                                onSaveCurrentAdaptiveToLibrary = onSaveCurrentAdaptiveToLibrary,
+                                onSelectIconPack = onSelectIconPack,
                                 onSelectUiWidthDpOverride = onSelectUiWidthDpOverride,
                                 onToggleHideTabLabels = onToggleHideTabLabels,
                                 onToggleAsteriskTabIcons = onToggleAsteriskTabIcons,
@@ -2473,13 +2630,16 @@ private fun CommissionsTabHost(
     viewModel: ArtSpinViewModel
 ) {
     val commissions by viewModel.commissions.collectAsStateWithLifecycle()
+    val studioChecklist by viewModel.studioChecklist.collectAsStateWithLifecycle()
     CommissionsScreen(
         commissions = commissions,
         onUpsertCommission = viewModel::upsertCommission,
         onMoveStatus = viewModel::moveCommissionStatus,
         onDeleteCommission = viewModel::deleteCommission,
         onImportAttachments = viewModel::importCommissionAttachments,
-        onShowMessage = viewModel::showStudioMessage
+        onShowMessage = viewModel::showStudioMessage,
+        studioChecklist = studioChecklist,
+        onUpdateStudioChecklist = viewModel::updateStudioCommissionChecklist
     )
 }
 
@@ -2500,6 +2660,14 @@ private fun SettingsTabHost(
     onSelectTimerFont: (String) -> Unit,
     onSelectLanguage: (AppLanguage?) -> Unit,
     onToggleAppFullscreen: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit = {},
+    onSaveTabCustomTheme: (StudioTab, com.example.data.TabCustomThemeData) -> Unit = { _, _ -> },
+    onResetTabCustomTheme: (StudioTab) -> Unit = {},
+    onSaveNamedTheme: (String, TabCustomThemeData, String) -> Unit = { _, _, _ -> },
+    onDeleteSavedTheme: (String) -> Unit = {},
+    onApplySavedThemeGlobally: (TabCustomThemeData) -> Unit = {},
+    onSaveCurrentAdaptiveToLibrary: (String) -> Unit = {},
+    onSelectIconPack: (StudioIconPack) -> Unit = {},
     onSelectUiWidthDpOverride: (Int) -> Unit,
     onToggleHideTabLabels: (Boolean) -> Unit,
     onToggleAsteriskTabIcons: (Boolean) -> Unit,
@@ -2568,6 +2736,14 @@ private fun SettingsTabHost(
         onImportGoogleFont = viewModel::importGoogleFont,
         onSelectLanguage = onSelectLanguage,
         onToggleAppFullscreen = onToggleAppFullscreen,
+        onToggleKeepScreenOn = onToggleKeepScreenOn,
+        onSaveTabCustomTheme = onSaveTabCustomTheme,
+        onResetTabCustomTheme = onResetTabCustomTheme,
+        onSaveNamedTheme = onSaveNamedTheme,
+        onDeleteSavedTheme = onDeleteSavedTheme,
+        onApplySavedThemeGlobally = onApplySavedThemeGlobally,
+        onSaveCurrentAdaptiveToLibrary = onSaveCurrentAdaptiveToLibrary,
+        onSelectIconPack = onSelectIconPack,
         onSelectUiWidthDpOverride = onSelectUiWidthDpOverride,
         onToggleHideTabLabels = onToggleHideTabLabels,
         onToggleAsteriskTabIcons = onToggleAsteriskTabIcons,
@@ -2759,7 +2935,7 @@ private fun WiggleStudioBottomBar(
                             }
                         } else {
                             Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                imageVector = resolveStudioTabIcon(tab, isSelected, settings.iconPack),
                                 contentDescription = labelText,
                                 tint = if (isSelected) selectedTint else unselectedTint,
                                 modifier = Modifier.size(if (isSelected) 24.dp else 20.dp)
@@ -2898,7 +3074,7 @@ private fun WiggleStudioSideRail(
                             }
                         } else {
                             Icon(
-                                imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                                imageVector = resolveStudioTabIcon(tab, isSelected, settings.iconPack),
                                 contentDescription = labelText,
                                 tint = if (isSelected) selectedTint else unselectedTint,
                                 modifier = Modifier.size(if (isSelected) 24.dp else 20.dp)

@@ -47,6 +47,7 @@ import androidx.compose.material.icons.rounded.AspectRatio
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BlurOn
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.rounded.Compare
 import androidx.compose.material.icons.rounded.Compress
 import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Dashboard
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -67,14 +69,17 @@ import androidx.compose.material.icons.rounded.GridOn
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.LayersClear
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Style
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.Timer
@@ -93,7 +98,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
+import com.example.ui.components.resolveStudioTabIcon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -139,8 +145,11 @@ import com.example.data.AppUpdateCheckResult
 import com.example.data.BoardZoomIndicatorMode
 import com.example.data.GitHubReleaseValidator
 import com.example.data.LocalStudioStrings
+import com.example.data.NamedStudioTheme
 import com.example.data.StoragePathSummary
+import com.example.data.StudioIconPack
 import com.example.data.StudioSettings
+import com.example.data.TabCustomThemeData
 import com.example.data.localizedLabel
 import com.example.data.normalizeTabOrder
 import com.example.data.resolveUiFontDisplayName
@@ -155,6 +164,7 @@ import com.example.ui.components.AdaptiveFontPickerOverlay
 import com.example.ui.components.EricaAsteriskIcon
 import com.example.ui.components.GoogleFontsBrowserDialog
 import com.example.ui.components.PickerFontEntry
+import com.example.ui.components.TabThemeEditorDialog
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
@@ -228,6 +238,14 @@ fun SettingsScreen(
     onImportGoogleFont: suspend (String) -> Result<ImportedFontItem> = { Result.failure(UnsupportedOperationException()) },
     onSelectLanguage: (AppLanguage?) -> Unit,
     onToggleAppFullscreen: (Boolean) -> Unit,
+    onToggleKeepScreenOn: (Boolean) -> Unit = {},
+    onSaveTabCustomTheme: (StudioTab, TabCustomThemeData) -> Unit = { _, _ -> },
+    onResetTabCustomTheme: (StudioTab) -> Unit = {},
+    onSaveNamedTheme: (String, TabCustomThemeData, String) -> Unit = { _, _, _ -> },
+    onDeleteSavedTheme: (String) -> Unit = {},
+    onApplySavedThemeGlobally: (TabCustomThemeData) -> Unit = {},
+    onSaveCurrentAdaptiveToLibrary: (String) -> Unit = {},
+    onSelectIconPack: (StudioIconPack) -> Unit = {},
     onSelectUiWidthDpOverride: (Int) -> Unit = {},
     onToggleHideTabLabels: (Boolean) -> Unit,
     onToggleAsteriskTabIcons: (Boolean) -> Unit,
@@ -290,6 +308,10 @@ fun SettingsScreen(
     var pickingFontSlot by remember { mutableStateOf<String?>(null) }
     var googleFontTargetSlot by remember { mutableStateOf<String?>(null) }
     var pendingResetAction by remember { mutableStateOf<Pair<String, () -> Unit>?>(null) }
+    var editingTabThemeTarget by remember { mutableStateOf<StudioTab?>(null) }
+    var showSaveAdaptiveLibraryDialog by remember { mutableStateOf(false) }
+    var adaptiveThemeNameDraft by remember { mutableStateOf("") }
+    var pickingTabForSavedTheme by remember { mutableStateOf<NamedStudioTheme?>(null) }
     var storageSummary by remember { mutableStateOf<StoragePathSummary?>(null) }
     var isBackupBusy by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
@@ -395,6 +417,117 @@ fun SettingsScreen(
         if (uri != null) {
             onImportCustomFont(uri)
         }
+    }
+
+    editingTabThemeTarget?.let { targetTab ->
+        TabThemeEditorDialog(
+            initialTab = targetTab,
+            settings = settings,
+            importedFonts = importedFonts,
+            onImportCustomFont = onImportCustomFont,
+            onImportGoogleFont = onImportGoogleFont,
+            onSaveTabTheme = onSaveTabCustomTheme,
+            onResetTabTheme = onResetTabCustomTheme,
+            onDismiss = { editingTabThemeTarget = null },
+            onSaveNamedTheme = { name, data ->
+                onSaveNamedTheme(name, data, "CUSTOM")
+                onShowMessage(strings.savedThemeSavedMsg)
+            },
+            onApplyThemeGlobally = { data ->
+                onApplySavedThemeGlobally(data)
+                onShowMessage(strings.savedThemeAppliedMsg)
+            },
+            onDeleteSavedTheme = onDeleteSavedTheme
+        )
+    }
+
+    if (showSaveAdaptiveLibraryDialog) {
+        AlertDialog(
+            onDismissRequest = { showSaveAdaptiveLibraryDialog = false },
+            title = { Text(strings.saveThemeToLibraryBtn) },
+            text = {
+                OutlinedTextField(
+                    value = adaptiveThemeNameDraft,
+                    onValueChange = { if (it.length <= 32) adaptiveThemeNameDraft = it },
+                    label = { Text(strings.themeNamePromptLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("adaptive_theme_name_input")
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val name = adaptiveThemeNameDraft.trim().ifBlank { strings.savedThemeAdaptiveBadge }
+                        onSaveCurrentAdaptiveToLibrary(name)
+                        onShowMessage(strings.savedThemeSavedMsg)
+                        showSaveAdaptiveLibraryDialog = false
+                    },
+                    modifier = Modifier.testTag("adaptive_theme_name_confirm_btn")
+                ) {
+                    Text(strings.saveBtn)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSaveAdaptiveLibraryDialog = false }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
+    }
+
+    pickingTabForSavedTheme?.let { themeItem ->
+        AlertDialog(
+            onDismissRequest = { pickingTabForSavedTheme = null },
+            title = { Text("${strings.applyThemeToTabBtn}: ${themeItem.name}") },
+            text = {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(StudioTab.entries, key = { it.name }) { tab ->
+                        val tabLabel = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() }
+                            ?: tab.labelFor(strings)
+                        Surface(
+                            onClick = {
+                                onSaveTabCustomTheme(tab, themeItem.themeData.copy(enabled = true))
+                                onShowMessage("${strings.savedThemeAppliedMsg}: $tabLabel")
+                                pickingTabForSavedTheme = null
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            modifier = Modifier.testTag("saved_theme_pick_tab_${tab.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = resolveStudioTabIcon(tab, true, settings.iconPack),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(tabLabel, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pickingTabForSavedTheme = null }) {
+                    Text(strings.cancelBtn)
+                }
+            }
+        )
     }
 
     if (googleFontTargetSlot != null) {
@@ -826,11 +959,18 @@ fun SettingsScreen(
                                         val c2 = savedP?.backgroundHex?.toComposeColorOrNull() ?: Color(0xFF24262F)
                                         Brush.linearGradient(listOf(c1, c2))
                                     }
+                                    AppThemeMode.CUSTOM_SAVED -> {
+                                        val gc = settings.globalCustomTheme
+                                        val c1 = gc?.primaryHex?.toComposeColorOrNull() ?: MaterialTheme.colorScheme.primary
+                                        val c2 = gc?.backgroundHex?.toComposeColorOrNull() ?: Color(0xFF141519)
+                                        Brush.linearGradient(listOf(c1, c2))
+                                    }
                                 }
                                 val checkTint = if (
                                     mode == AppThemeMode.PAPER ||
                                     mode == AppThemeMode.ADAPTIVE_CARD_LIGHT ||
-                                    (mode == AppThemeMode.SAVED_ADAPTIVE && settings.savedAdaptivePalette?.isLight == true)
+                                    (mode == AppThemeMode.SAVED_ADAPTIVE && settings.savedAdaptivePalette?.isLight == true) ||
+                                    (mode == AppThemeMode.CUSTOM_SAVED && settings.globalCustomTheme?.isLight == true)
                                 ) Color.Black else Color.White
                                 Surface(
                                     onClick = { onSelectTheme(mode) },
@@ -880,24 +1020,363 @@ fun SettingsScreen(
                         }
                     }
 
-                    if ((settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO ||
-                            settings.themeMode == AppThemeMode.ADAPTIVE_CARD ||
-                            settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT) && hasActiveAdaptivePalette
-                    ) {
-                        OutlinedButton(
-                            onClick = onSaveCurrentAdaptiveTheme,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("save_adaptive_theme_button")
+                    val canSaveAdaptive = (settings.themeMode == AppThemeMode.ADAPTIVE_CARD_AUTO ||
+                        settings.themeMode == AppThemeMode.ADAPTIVE_CARD ||
+                        settings.themeMode == AppThemeMode.ADAPTIVE_CARD_LIGHT) && hasActiveAdaptivePalette
+                    val canSaveToLibraryFromAdaptive = canSaveAdaptive ||
+                        (settings.themeMode == AppThemeMode.SAVED_ADAPTIVE && settings.savedAdaptivePalette != null)
+                    if (canSaveAdaptive || canSaveToLibraryFromAdaptive) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(strings.saveAdaptiveThemeBtn)
+                            if (canSaveAdaptive) {
+                                OutlinedButton(
+                                    onClick = onSaveCurrentAdaptiveTheme,
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.testTag("save_adaptive_theme_button")
+                                ) {
+                                    Icon(Icons.Rounded.Save, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.saveAdaptiveThemeBtn, maxLines = 1)
+                                }
+                            }
+                            if (canSaveToLibraryFromAdaptive) {
+                                OutlinedButton(
+                                    onClick = {
+                                        adaptiveThemeNameDraft = "${strings.savedThemeAdaptiveBadge} ${settings.savedThemes.size + 1}"
+                                        showSaveAdaptiveLibraryDialog = true
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                                    modifier = Modifier.testTag("save_adaptive_to_library_btn")
+                                ) {
+                                    Icon(Icons.Rounded.BookmarkAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.saveThemeToLibraryBtn, maxLines = 1)
+                                }
+                            }
                         }
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Per-Tab Custom Themes section
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_per_tab_theme_section")
+                ) {
+                    val activeTabThemeCount = settings.tabCustomThemes.values.count { it.enabled }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = strings.tabCustomThemesTitle,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (activeTabThemeCount > 0) {
+                                    Surface(
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = activeTabThemeCount.toString(),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = strings.tabCustomThemesSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                editingTabThemeTarget = StudioTab.entries.firstOrNull {
+                                    settings.tabCustomThemes[it.name]?.enabled == true
+                                } ?: StudioTab.REFERENCES
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("settings_per_tab_theme_btn")
+                        ) {
+                            Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(strings.tabCustomThemesEditBtn, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(StudioTab.entries, key = { "pt_${it.name}" }) { tab ->
+                            val customCfg = settings.tabCustomThemes[tab.name]?.takeIf { it.enabled }
+                            val tabLabel = settings.customTabNames[tab.name]?.takeIf { it.isNotBlank() }
+                                ?: tab.labelFor(strings)
+                            FilterChip(
+                                selected = customCfg != null,
+                                onClick = { editingTabThemeTarget = tab },
+                                leadingIcon = if (customCfg != null) {
+                                    {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(
+                                                    customCfg.primaryHex.toComposeColorOrNull()
+                                                        ?: MaterialTheme.colorScheme.primary
+                                                )
+                                                .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                        )
+                                    }
+                                } else null,
+                                label = { Text(tabLabel, maxLines = 1, softWrap = false) },
+                                modifier = Modifier.testTag("per_tab_theme_chip_${tab.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Saved Themes Library (apply any saved custom/adaptive theme to a tab or globally)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_saved_themes_library")
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = strings.savedThemesLibraryTitle,
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (settings.savedThemes.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer
+                            ) {
+                                Text(
+                                    text = settings.savedThemes.size.toString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (settings.savedThemes.isEmpty()) {
+                        Text(
+                            text = strings.savedThemesEmptyHint,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            settings.savedThemes.forEach { savedTheme ->
+                                val bgC = savedTheme.themeData.backgroundHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.background
+                                val sfC = savedTheme.themeData.surfaceHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.surface
+                                val pC = savedTheme.themeData.primaryHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.primary
+                                val sC = savedTheme.themeData.secondaryHex.toComposeColorOrNull() ?: MaterialTheme.colorScheme.secondary
+                                val isGlobalActive = settings.themeMode == AppThemeMode.CUSTOM_SAVED &&
+                                    settings.globalCustomTheme == savedTheme.themeData.copy(enabled = true)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isGlobalActive) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainer
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isGlobalActive) 1.5.dp else 1.dp,
+                                        color = if (isGlobalActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("saved_theme_card_${savedTheme.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(horizontalArrangement = Arrangement.spacedBy((-4).dp)) {
+                                                listOf(bgC, sfC, pC, sC).forEach { col ->
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(18.dp)
+                                                            .clip(CircleShape)
+                                                            .background(col)
+                                                            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = savedTheme.name,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = if (savedTheme.source == "ADAPTIVE") {
+                                                        strings.savedThemeAdaptiveBadge
+                                                    } else {
+                                                        strings.savedThemeCustomBadge
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onDeleteSavedTheme(savedTheme.id) },
+                                                modifier = Modifier.testTag("saved_theme_delete_${savedTheme.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = strings.deleteBtn,
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = {
+                                                    onApplySavedThemeGlobally(savedTheme.themeData.copy(enabled = true))
+                                                    onShowMessage("${strings.savedThemeAppliedMsg}: ${savedTheme.name}")
+                                                },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("saved_theme_apply_app_${savedTheme.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(strings.applyThemeToAppBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { pickingTabForSavedTheme = savedTheme },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("saved_theme_apply_tab_${savedTheme.id}")
+                                            ) {
+                                                Icon(Icons.Rounded.Palette, contentDescription = null, modifier = Modifier.size(15.dp))
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(strings.applyThemeToTabBtn, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                // Icon Pack Selector (Material vs Phosphor)
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_icon_pack_section")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Style,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.iconPackTitle,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = strings.iconPackSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(
+                            StudioIconPack.MATERIAL to strings.iconPackMaterialLabel,
+                            StudioIconPack.PHOSPHOR to strings.iconPackPhosphorLabel
+                        ).forEach { (pack, label) ->
+                            val isSelected = settings.iconPack == pack
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { onSelectIconPack(pack) },
+                                leadingIcon = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                label = { Text(label, maxLines = 1, softWrap = false) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("settings_icon_pack_${pack.name.lowercase()}")
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                SettingsSwitchRow(
+                    icon = Icons.Rounded.LightMode,
+                    title = strings.keepScreenOnTitle,
+                    subtitle = strings.keepScreenOnSubtitle,
+                    checked = settings.keepScreenOn,
+                    onCheckedChange = onToggleKeepScreenOn,
+                    testTag = "settings_keep_screen_on_switch"
+                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
@@ -1090,7 +1569,7 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = tab.selectedIcon,
+                            imageVector = resolveStudioTabIcon(tab, true, settings.iconPack),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)

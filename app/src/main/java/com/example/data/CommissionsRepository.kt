@@ -36,18 +36,25 @@ class CommissionsRepository(context: Context) {
     private val _commissions = MutableStateFlow<List<CommissionItem>>(emptyList())
     val commissions: StateFlow<List<CommissionItem>> = _commissions.asStateFlow()
 
+    private val _studioChecklist = MutableStateFlow<List<CommissionChecklistItem>>(emptyList())
+    val studioChecklist: StateFlow<List<CommissionChecklistItem>> = _studioChecklist.asStateFlow()
+
     suspend fun loadIfNeeded() {
         if (hasLoaded) return
         writeMutex.withLock {
             if (hasLoaded) return@withLock
-            _commissions.value = readFromDisk()
+            val (loadedItems, loadedChecklist) = readFromDisk()
+            _commissions.value = loadedItems
+            _studioChecklist.value = loadedChecklist
             hasLoaded = true
         }
     }
 
     suspend fun reloadFromDisk() {
         writeMutex.withLock {
-            _commissions.value = readFromDisk()
+            val (loadedItems, loadedChecklist) = readFromDisk()
+            _commissions.value = loadedItems
+            _studioChecklist.value = loadedChecklist
             hasLoaded = true
         }
     }
@@ -64,7 +71,7 @@ class CommissionsRepository(context: Context) {
                 current.add(0, stamped)
             }
             _commissions.value = current
-            persistToDisk(current)
+            persistToDisk(current, _studioChecklist.value)
             pruneUnreferencedMediaLocked(current)
         }
     }
@@ -84,7 +91,7 @@ class CommissionsRepository(context: Context) {
             }
             if (changed) {
                 _commissions.value = updated
-                persistToDisk(updated)
+                persistToDisk(updated, _studioChecklist.value)
             }
         }
     }
@@ -94,8 +101,16 @@ class CommissionsRepository(context: Context) {
         writeMutex.withLock {
             val updated = _commissions.value.filterNot { it.id == id }
             _commissions.value = updated
-            persistToDisk(updated)
+            persistToDisk(updated, _studioChecklist.value)
             pruneUnreferencedMediaLocked(updated)
+        }
+    }
+
+    suspend fun updateStudioChecklist(next: List<CommissionChecklistItem>) {
+        loadIfNeeded()
+        writeMutex.withLock {
+            _studioChecklist.value = next
+            persistToDisk(_commissions.value, next)
         }
     }
 
@@ -132,27 +147,63 @@ class CommissionsRepository(context: Context) {
         }
     }
 
-    private suspend fun readFromDisk(): List<CommissionItem> = withContext(Dispatchers.IO) {
+    private suspend fun readFromDisk(): Pair<List<CommissionItem>, List<CommissionChecklistItem>> = withContext(Dispatchers.IO) {
         runCatching {
-            if (!storeFile.exists()) return@runCatching emptyList()
+            if (!storeFile.exists()) return@runCatching emptyList<CommissionItem>() to emptyList()
             val root = JSONObject(storeFile.readText())
-            val arr = root.optJSONArray("items") ?: return@runCatching emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    arr.optJSONObject(i)?.let { parseCommissionJson(it)?.let(::add) }
+            val arr = root.optJSONArray("items")
+            val parsedItems = if (arr != null) {
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        arr.optJSONObject(i)?.let { parseCommissionJson(it)?.let(::add) }
+                    }
                 }
-            }
-        }.getOrDefault(emptyList())
+            } else emptyList()
+
+            val studioArr = root.optJSONArray("studioChecklist")
+            val parsedChecklist = if (studioArr != null) {
+                buildList {
+                    for (i in 0 until studioArr.length()) {
+                        studioArr.optJSONObject(i)?.let { s ->
+                            val label = s.optString("label")
+                            if (label.isNotBlank()) {
+                                add(
+                                    CommissionChecklistItem(
+                                        id = s.optString("id").ifBlank { UUID.randomUUID().toString() },
+                                        label = label,
+                                        isDone = s.optBoolean("isDone", false)
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            } else emptyList()
+
+            parsedItems to parsedChecklist
+        }.getOrDefault(emptyList<CommissionItem>() to emptyList())
     }
 
-    private suspend fun persistToDisk(items: List<CommissionItem>) = withContext(Dispatchers.IO) {
+    private suspend fun persistToDisk(
+        items: List<CommissionItem>,
+        studioChecklist: List<CommissionChecklistItem>
+    ) = withContext(Dispatchers.IO) {
         runCatching {
             storeFile.parentFile?.mkdirs()
             val arr = JSONArray()
             items.forEach { arr.put(serializeCommissionJson(it)) }
+            val studioArr = JSONArray()
+            studioChecklist.forEach { task ->
+                studioArr.put(JSONObject().apply {
+                    put("id", task.id)
+                    put("label", task.label)
+                    put("isDone", task.isDone)
+                })
+            }
             val root = JSONObject().apply {
-                put("version", 1)
+                put("version", 2)
                 put("items", arr)
+                put("studioChecklist", studioArr)
             }
             val tmp = File(storeFile.parentFile, "${storeFile.name}.tmp")
             tmp.writeText(root.toString())

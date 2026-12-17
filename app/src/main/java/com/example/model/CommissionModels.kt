@@ -109,8 +109,9 @@ data class CommissionItem(
 ) {
     val remainingBalance: Double
         get() = when (paymentStatus) {
+            CommissionPaymentStatus.DEPOSIT -> (totalFee - depositAmount).coerceAtLeast(0.0)
+            CommissionPaymentStatus.UNPAID,
             CommissionPaymentStatus.PAID -> 0.0
-            else -> (totalFee - depositAmount).coerceAtLeast(0.0)
         }
 
     fun matchesQuery(query: String): Boolean {
@@ -122,6 +123,15 @@ data class CommissionItem(
             scopeDescription.contains(q, ignoreCase = true)
     }
 }
+
+fun sortCommissionsByPriority(items: List<CommissionItem>): List<CommissionItem> =
+    items.sortedWith(
+        compareBy<CommissionItem>(
+            { it.dueDateMillis == null },
+            { it.dueDateMillis ?: Long.MAX_VALUE },
+            { -it.updatedAtMillis }
+        )
+    )
 
 private fun localStartOfDayMillis(timeMillis: Long): Long {
     val cal = Calendar.getInstance().apply {
@@ -211,17 +221,19 @@ fun buildCommissionClientSummary(
             append(strings.totalFeeLabel)
             append(": ")
             append(formatCommissionMoney(item.totalFee, item.currency))
-            if (item.depositAmount > 0.0 && item.paymentStatus != CommissionPaymentStatus.PAID) {
-                append(" · ")
-                append(strings.depositLabel)
-                append(": ")
-                append(formatCommissionMoney(item.depositAmount, item.currency))
-            }
-            if (item.remainingBalance > 0.0) {
-                append(" · ")
-                append(strings.balanceLabel)
-                append(": ")
-                append(formatCommissionMoney(item.remainingBalance, item.currency))
+            if (item.paymentStatus == CommissionPaymentStatus.DEPOSIT) {
+                if (item.depositAmount > 0.0) {
+                    append(" · ")
+                    append(strings.depositLabel)
+                    append(": ")
+                    append(formatCommissionMoney(item.depositAmount, item.currency))
+                }
+                if (item.remainingBalance > 0.0) {
+                    append(" · ")
+                    append(strings.balanceLabel)
+                    append(": ")
+                    append(formatCommissionMoney(item.remainingBalance, item.currency))
+                }
             }
         }
         item.dueDateMillis?.let { due ->

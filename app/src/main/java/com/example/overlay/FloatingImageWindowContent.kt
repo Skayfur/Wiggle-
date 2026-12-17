@@ -1,31 +1,38 @@
 package com.example.overlay
 
 import android.view.MotionEvent
+import android.view.ViewConfiguration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Contrast
 import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.OpenInFull
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,60 +42,94 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.LocalStudioStrings
 import kotlinx.coroutines.delay
 import java.io.File
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
  * UI content for an individual independent floating reference image window.
- * Supports whole-image drag, tap-to-toggle auto-hiding controls (mirror, grayscale,
- * opacity cycle, touch-lock, close) and corner resize while preserving aspect ratio.
+ * Supports smooth whole-image dragging, minimize-to-bubble, soft rounded shadow (no square OS clip),
+ * compact Floating-Board-style bottom action dock, inline smooth opacity slider (with zero OS
+ * touch-blocking at any opacity), and aspect-preserving corner resize.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun FloatingImageWindowContent(
     state: FloatingImageWindowState,
     onGetStartRect: () -> FloatingWindowRect,
+    onGetBubblePos: () -> Pair<Int, Int>,
     onMoveTo: (Int, Int) -> Unit,
+    onMoveBubbleTo: (Int, Int) -> Unit,
     onResizeBy: (FloatingWindowRect, Float, Float) -> Unit,
     onToggleMirror: () -> Unit,
     onToggleGrayscale: () -> Unit,
-    onCycleOpacity: () -> Unit,
+    onOpacityChange: (Float) -> Unit,
+    onToggleMinimized: () -> Unit,
     onToggleTouchLock: () -> Unit,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onBringToFront: () -> Unit = {}
 ) {
+    if (state.isMinimized) {
+        FloatingImageBubbleContent(
+            state = state,
+            onGetStartPos = onGetBubblePos,
+            onMoveTo = onMoveBubbleTo,
+            onExpand = onToggleMinimized,
+            onBringToFront = onBringToFront,
+            modifier = modifier
+        )
+        return
+    }
+
     val strings = LocalStudioStrings.current
     val context = LocalContext.current
+    val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
     var controlsVisible by remember(state.id) { mutableStateOf(true) }
+    var showOpacitySlider by remember(state.id) { mutableStateOf(false) }
+    var isAdjustingOpacity by remember(state.id) { mutableStateOf(false) }
     var interactionNonce by remember(state.id) { mutableIntStateOf(0) }
 
-    LaunchedEffect(controlsVisible, interactionNonce, state.isTouchLocked) {
-        if (controlsVisible && !state.isTouchLocked) {
-            delay(3200L)
+    LaunchedEffect(controlsVisible, showOpacitySlider, isAdjustingOpacity, interactionNonce, state.isTouchLocked) {
+        if (controlsVisible && !state.isTouchLocked && !isAdjustingOpacity) {
+            delay(if (showOpacitySlider) 5500L else 3600L)
             controlsVisible = false
+            showOpacitySlider = false
         }
     }
+
+    val latestGetStartRect by rememberUpdatedState(onGetStartRect)
+    val latestMoveTo by rememberUpdatedState(onMoveTo)
+    val latestResizeBy by rememberUpdatedState(onResizeBy)
+    val latestBringToFront by rememberUpdatedState(onBringToFront)
 
     var dragStartX by remember { mutableFloatStateOf(0f) }
     var dragStartY by remember { mutableFloatStateOf(0f) }
@@ -107,208 +148,300 @@ fun FloatingImageWindowContent(
         }
     }
 
-    val shape = RoundedCornerShape(14.dp)
+    // Visual alpha is rendered in Compose when unlocked so params.alpha stays 1.0f
+    // and Android 12+ never blocks touch events even at minimum opacity.
+    val contentAlpha = if (state.isTouchLocked) {
+        1f
+    } else {
+        state.opacity.coerceIn(FloatingBoardGeometry.MIN_OPACITY, 1f)
+    }
+
+    val cornerRadius = 14.dp
+    val shape = RoundedCornerShape(cornerRadius)
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .then(
+                if (!state.isTouchLocked) {
+                    Modifier.drawSoftRoundedShadow(
+                        inset = FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP.dp,
+                        cornerRadius = cornerRadius,
+                        spread = 7.dp,
+                        yOffset = 1.5.dp,
+                        baseAlpha = (0.28f * contentAlpha).coerceIn(0.06f, 0.28f)
+                    )
+                } else {
+                    Modifier
+                }
+            )
             .padding(FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP.dp)
-            .shadow(10.dp, shape, clip = false)
-            .clip(shape)
-            .background(Color.Black.copy(alpha = if (state.isTouchLocked) 0.05f else 0.14f))
             .testTag("floating_image_window_${state.id}")
     ) {
-        AsyncImage(
-            model = remember(state.filePath) {
-                ImageRequest.Builder(context)
-                    .data(File(state.filePath))
-                    .crossfade(false)
-                    .build()
-            },
-            contentDescription = strings.floatingImagesTitle,
-            contentScale = ContentScale.Crop,
-            colorFilter = grayFilter,
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = if (state.isMirrored) -1f else 1f
-                }
-                .then(
-                    if (!state.isTouchLocked) {
-                        Modifier.pointerInteropFilter { event ->
-                            when (event.actionMasked) {
-                                MotionEvent.ACTION_DOWN -> {
-                                    dragStartX = event.rawX
-                                    dragStartY = event.rawY
-                                    startRectMove = onGetStartRect()
-                                    totalMoveDist = 0f
-                                    true
-                                }
-                                MotionEvent.ACTION_MOVE -> {
-                                    val dx = event.rawX - dragStartX
-                                    val dy = event.rawY - dragStartY
-                                    totalMoveDist = maxOf(totalMoveDist, kotlin.math.hypot(dx, dy))
-                                    if (totalMoveDist > 8f) {
-                                        onMoveTo(
-                                            startRectMove.x + dx.roundToInt(),
-                                            startRectMove.y + dy.roundToInt()
-                                        )
-                                    }
-                                    true
-                                }
-                                MotionEvent.ACTION_UP -> {
-                                    if (totalMoveDist <= 8f) {
-                                        controlsVisible = !controlsVisible
-                                        interactionNonce++
-                                    } else {
-                                        interactionNonce++
-                                    }
-                                    true
-                                }
-                                else -> false
-                            }
-                        }
-                    } else {
-                        Modifier
+                .clip(shape)
+                .graphicsLayer { alpha = contentAlpha }
+                .background(Color.Black.copy(alpha = if (state.isTouchLocked) 0.04f else 0.14f))
+        ) {
+            AsyncImage(
+                model = remember(state.filePath) {
+                    ImageRequest.Builder(context)
+                        .data(File(state.filePath))
+                        .crossfade(false)
+                        .build()
+                },
+                contentDescription = strings.floatingImagesTitle,
+                contentScale = ContentScale.Crop,
+                colorFilter = grayFilter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = if (state.isMirrored) -1f else 1f
                     }
-                )
-        )
+                    .then(
+                        if (!state.isTouchLocked) {
+                            Modifier.pointerInteropFilter { event ->
+                                when (event.actionMasked) {
+                                    MotionEvent.ACTION_DOWN -> {
+                                        latestBringToFront()
+                                        dragStartX = event.rawX
+                                        dragStartY = event.rawY
+                                        startRectMove = latestGetStartRect()
+                                        totalMoveDist = 0f
+                                        true
+                                    }
+                                    MotionEvent.ACTION_MOVE -> {
+                                        val dx = event.rawX - dragStartX
+                                        val dy = event.rawY - dragStartY
+                                        totalMoveDist = maxOf(totalMoveDist, hypot(dx, dy))
+                                        if (totalMoveDist > touchSlop) {
+                                            latestMoveTo(
+                                                startRectMove.x + dx.roundToInt(),
+                                                startRectMove.y + dy.roundToInt()
+                                            )
+                                        }
+                                        true
+                                    }
+                                    MotionEvent.ACTION_UP -> {
+                                        if (totalMoveDist <= touchSlop) {
+                                            val nextVisible = !controlsVisible
+                                            controlsVisible = nextVisible
+                                            if (!nextVisible) showOpacitySlider = false
+                                        }
+                                        interactionNonce++
+                                        true
+                                    }
+                                    else -> false
+                                }
+                            }
+                        } else {
+                            Modifier
+                        }
+                    )
+            )
 
-        // Subtle border frame when unlocked & controls visible
-        if (controlsVisible && !state.isTouchLocked) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                shape = shape,
-                color = Color.Transparent,
-                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
-            ) {}
+            // Non-blocking selection outline so whole-image dragging keeps working while buttons are shown
+            if (controlsVisible && !state.isTouchLocked) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .border(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), shape)
+                )
+            }
         }
 
-        // Top compact auto-hiding floating pill bar
+        // Bottom Floating-Board-style compact controls dock + optional inline opacity slider
         AnimatedVisibility(
             visible = controlsVisible && !state.isTouchLocked,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(6.dp)
+                .align(Alignment.BottomCenter)
+                .padding(start = 6.dp, end = 30.dp, bottom = 6.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.pointerInput(state.id) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                            if (ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                                latestBringToFront()
+                            }
+                        }
+                    }
+                }
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FloatingImageBarBtn(
-                        onClick = {
-                            interactionNonce++
-                            onToggleMirror()
-                        },
-                        highlighted = state.isMirrored,
-                        testTag = "floating_img_mirror_${state.id}"
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Flip,
-                            contentDescription = strings.cardsMirrorDesc,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    FloatingImageBarBtn(
-                        onClick = {
-                            interactionNonce++
-                            onToggleGrayscale()
-                        },
-                        highlighted = state.isGrayscale,
-                        testTag = "floating_img_grayscale_${state.id}"
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Contrast,
-                            contentDescription = strings.cardsGrayscaleDesc,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    FloatingImageBarBtn(
-                        onClick = {
-                            interactionNonce++
-                            onCycleOpacity()
-                        },
-                        highlighted = state.opacity < 0.99f,
-                        testTag = "floating_img_opacity_${state.id}"
+                AnimatedVisibility(visible = showOpacitySlider) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .widthIn(min = 140.dp, max = 220.dp)
+                            .testTag("floating_img_opacity_bar_${state.id}")
                     ) {
                         Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Opacity,
                                 contentDescription = strings.boardFloatingOpacityDesc,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(14.dp)
                             )
-                            Text(
-                                text = "${(state.opacity * 100f).roundToInt()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold
+                            Slider(
+                                value = state.opacity.coerceIn(FloatingBoardGeometry.MIN_OPACITY, 1f),
+                                onValueChange = { next ->
+                                    isAdjustingOpacity = true
+                                    interactionNonce++
+                                    onOpacityChange(next)
+                                },
+                                onValueChangeFinished = {
+                                    isAdjustingOpacity = false
+                                    interactionNonce++
+                                },
+                                valueRange = FloatingBoardGeometry.MIN_OPACITY..1f,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                                    .testTag("floating_img_opacity_slider_${state.id}")
                             )
+                            val pctStyle = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum"
+                            )
+                            Box(contentAlignment = Alignment.CenterEnd) {
+                                Text(
+                                    text = "100%",
+                                    style = pctStyle,
+                                    color = Color.Transparent,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.clearAndSetSemantics {}
+                                )
+                                Text(
+                                    text = "${(state.opacity * 100f).roundToInt()}%",
+                                    style = pctStyle,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
-                    FloatingImageBarBtn(
-                        onClick = {
-                            onToggleTouchLock()
-                        },
-                        highlighted = false,
-                        testTag = "floating_img_lock_${state.id}"
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.96f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.testTag("floating_img_dock_${state.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 5.dp, vertical = 3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = strings.boardFloatingPassThroughDesc,
-                            modifier = Modifier.size(15.dp)
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Flip,
+                            contentDescription = strings.cardsMirrorDesc,
+                            active = state.isMirrored,
+                            onClick = {
+                                interactionNonce++
+                                onToggleMirror()
+                            },
+                            testTag = "floating_img_mirror_${state.id}"
                         )
-                    }
-                    FloatingImageBarBtn(
-                        onClick = onClose,
-                        highlighted = false,
-                        testTag = "floating_img_close_${state.id}"
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Close,
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Contrast,
+                            contentDescription = strings.cardsGrayscaleDesc,
+                            active = state.isGrayscale,
+                            onClick = {
+                                interactionNonce++
+                                onToggleGrayscale()
+                            },
+                            testTag = "floating_img_grayscale_${state.id}"
+                        )
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Opacity,
+                            contentDescription = strings.boardFloatingOpacityDesc,
+                            active = showOpacitySlider || state.opacity < 0.99f,
+                            onClick = {
+                                interactionNonce++
+                                showOpacitySlider = !showOpacitySlider
+                            },
+                            testTag = "floating_img_opacity_${state.id}"
+                        )
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.KeyboardArrowDown,
+                            contentDescription = strings.boardFloatingMinimizeDesc,
+                            active = false,
+                            onClick = {
+                                showOpacitySlider = false
+                                onToggleMinimized()
+                            },
+                            testTag = "floating_img_minimize_${state.id}"
+                        )
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Lock,
+                            contentDescription = strings.boardFloatingPassThroughDesc,
+                            active = false,
+                            onClick = {
+                                showOpacitySlider = false
+                                onToggleTouchLock()
+                            },
+                            testTag = "floating_img_lock_${state.id}"
+                        )
+                        CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Close,
                             contentDescription = strings.closeBtn,
-                            modifier = Modifier.size(16.dp)
+                            active = false,
+                            tint = MaterialTheme.colorScheme.error,
+                            onClick = onClose,
+                            testTag = "floating_img_close_${state.id}"
                         )
                     }
                 }
             }
         }
 
-        // Bottom-right corner resize grip (auto-hides with controls)
+        // Compact bottom-right corner resize grip matching Floating Board sizing
         AnimatedVisibility(
             visible = controlsVisible && !state.isTouchLocked,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(6.dp)
+                .padding(5.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 modifier = Modifier
-                    .size(30.dp)
+                    .size(22.dp)
                     .pointerInteropFilter { event ->
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
+                                latestBringToFront()
                                 resizeStartX = event.rawX
                                 resizeStartY = event.rawY
-                                startRectResize = onGetStartRect()
+                                startRectResize = latestGetStartRect()
                                 interactionNonce++
                                 true
                             }
                             MotionEvent.ACTION_MOVE -> {
-                                onResizeBy(
+                                latestResizeBy(
                                     startRectResize,
                                     event.rawX - resizeStartX,
                                     event.rawY - resizeStartY
@@ -322,13 +455,14 @@ fun FloatingImageWindowContent(
                             else -> false
                         }
                     }
+                    .testTag("floating_img_resize_${state.id}")
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.OpenInFull,
                         contentDescription = strings.boardFloatingResizeDesc,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                 }
             }
@@ -336,25 +470,107 @@ fun FloatingImageWindowContent(
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun FloatingImageBarBtn(
-    onClick: () -> Unit,
-    highlighted: Boolean,
-    testTag: String,
-    content: @Composable () -> Unit
+private fun FloatingImageBubbleContent(
+    state: FloatingImageWindowState,
+    onGetStartPos: () -> Pair<Int, Int>,
+    onMoveTo: (Int, Int) -> Unit,
+    onExpand: () -> Unit,
+    onBringToFront: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(999.dp),
-        color = if (highlighted) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-        contentColor = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-        modifier = Modifier.testTag(testTag)
+    val context = LocalContext.current
+    val strings = LocalStudioStrings.current
+    val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
+    val latestStart by rememberUpdatedState(onGetStartPos)
+    val latestMove by rememberUpdatedState(onMoveTo)
+    val latestExpand by rememberUpdatedState(onExpand)
+    val latestBringToFront by rememberUpdatedState(onBringToFront)
+
+    var startRawX by remember { mutableFloatStateOf(0f) }
+    var startRawY by remember { mutableFloatStateOf(0f) }
+    var startWinX by remember { mutableIntStateOf(0) }
+    var startWinY by remember { mutableIntStateOf(0) }
+    var moved by remember { mutableStateOf(false) }
+
+    val grayFilter = remember(state.isGrayscale) {
+        if (state.isGrayscale) {
+            ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+        } else {
+            null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .drawSoftCircleShadow(
+                circleDiameter = 50.dp,
+                spread = 8.dp,
+                yOffset = 1.5.dp,
+                peakAlpha = 0.28f
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Box(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
+        Surface(
+            modifier = Modifier
+                .size(50.dp)
+                .semantics {
+                    contentDescription = strings.boardFloatingNotifShowBtn
+                    role = Role.Button
+                }
+                .pointerInteropFilter { ev ->
+                    when (ev.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            latestBringToFront()
+                            val (wx, wy) = latestStart()
+                            startRawX = ev.rawX
+                            startRawY = ev.rawY
+                            startWinX = wx
+                            startWinY = wy
+                            moved = false
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            val dx = ev.rawX - startRawX
+                            val dy = ev.rawY - startRawY
+                            if (!moved && hypot(dx, dy) > touchSlop) moved = true
+                            if (moved) {
+                                latestMove(startWinX + dx.roundToInt(), startWinY + dy.roundToInt())
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            if (!moved) latestExpand()
+                            true
+                        }
+                        else -> false
+                    }
+                }
+                .testTag("floating_img_bubble_${state.id}"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary),
+            shadowElevation = 0.dp
         ) {
-            content()
+            AsyncImage(
+                model = remember(state.filePath) {
+                    ImageRequest.Builder(context)
+                        .data(File(state.filePath))
+                        .crossfade(false)
+                        .build()
+                },
+                contentDescription = strings.floatingImagesTitle,
+                contentScale = ContentScale.Crop,
+                colorFilter = grayFilter,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(CircleShape)
+                    .graphicsLayer {
+                        scaleX = if (state.isMirrored) -1f else 1f
+                    }
+            )
         }
     }
 }
@@ -366,7 +582,13 @@ fun FloatingImageUnlockPillContent(
     onMoveTo: (Int, Int) -> Unit,
     onUnlock: () -> Unit
 ) {
+    val context = LocalContext.current
     val strings = LocalStudioStrings.current
+    val touchSlop = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
+    val latestStart by rememberUpdatedState(onGetStartPos)
+    val latestMove by rememberUpdatedState(onMoveTo)
+    val latestUnlock by rememberUpdatedState(onUnlock)
+
     var dragStartX by remember { mutableFloatStateOf(0f) }
     var dragStartY by remember { mutableFloatStateOf(0f) }
     var startPos by remember { mutableStateOf(0 to 0) }
@@ -375,47 +597,57 @@ fun FloatingImageUnlockPillContent(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .padding(FloatingBoardGeometry.UNLOCK_PILL_SHADOW_PAD_DP.dp),
+            .drawSoftCircleShadow(
+                circleDiameter = 38.dp,
+                spread = 8.dp,
+                yOffset = 1.5.dp,
+                peakAlpha = 0.26f
+            ),
         contentAlignment = Alignment.Center
     ) {
         Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
-            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)),
             modifier = Modifier
                 .size(38.dp)
-                .shadow(6.dp, CircleShape)
+                .semantics {
+                    contentDescription = strings.boardFloatingUnlockTouchDesc
+                    role = Role.Button
+                }
                 .pointerInteropFilter { event ->
                     when (event.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
                             dragStartX = event.rawX
                             dragStartY = event.rawY
-                            startPos = onGetStartPos()
+                            startPos = latestStart()
                             moved = 0f
                             true
                         }
                         MotionEvent.ACTION_MOVE -> {
                             val dx = event.rawX - dragStartX
                             val dy = event.rawY - dragStartY
-                            moved = maxOf(moved, kotlin.math.hypot(dx, dy))
-                            if (moved > 8f) {
-                                onMoveTo(startPos.first + dx.roundToInt(), startPos.second + dy.roundToInt())
+                            moved = maxOf(moved, hypot(dx, dy))
+                            if (moved > touchSlop) {
+                                latestMove(startPos.first + dx.roundToInt(), startPos.second + dy.roundToInt())
                             }
                             true
                         }
                         MotionEvent.ACTION_UP -> {
-                            if (moved <= 8f) onUnlock()
+                            if (moved <= touchSlop) latestUnlock()
                             true
                         }
                         else -> false
                     }
                 }
+                .testTag("floating_image_unlock_pill"),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 1f),
+            border = BorderStroke(1.25.dp, MaterialTheme.colorScheme.primary.copy(alpha = 1f)),
+            shadowElevation = 0.dp
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = Icons.Rounded.Lock,
-                    contentDescription = strings.boardFloatingUnlockTouchDesc,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp)
                 )
             }

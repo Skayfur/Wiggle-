@@ -45,12 +45,14 @@ import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.example.MainActivity
 import com.example.R
 import com.example.WiggleApplication
+import com.example.data.AppThemeMode
 import com.example.data.BoardRepository
 import com.example.data.LocalStudioStrings
 import com.example.data.StudioSettingsStore
 import com.example.data.StudioStrings
 import com.example.data.resolveUiFontFamily
 import com.example.data.stringsForLanguage
+import com.example.ui.components.LocalStudioIconPack
 import com.example.ui.theme.WiggleTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -401,24 +403,36 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                 val strings = remember(resolvedLanguage) { stringsForLanguage(resolvedLanguage) }
                 val liveAdaptivePalette by WiggleApplication.liveAdaptivePalette.collectAsState()
                 val liveImportedFonts by WiggleApplication.liveImportedFonts.collectAsState()
-                val primaryFont = remember(settings.primaryFontKey, liveImportedFonts, resolvedLanguage) {
-                    resolveUiFontFamily(settings.primaryFontKey, liveImportedFonts, resolvedLanguage)
+                val activeGlobalTheme = settings.globalCustomTheme?.takeIf {
+                    settings.themeMode == AppThemeMode.CUSTOM_SAVED
                 }
-                val secondaryFont = remember(settings.secondaryFontKey, liveImportedFonts, resolvedLanguage) {
-                    resolveUiFontFamily(settings.secondaryFontKey, liveImportedFonts, resolvedLanguage)
+                val primaryFont = remember(settings.primaryFontKey, activeGlobalTheme?.primaryFontKey, liveImportedFonts, resolvedLanguage) {
+                    val key = activeGlobalTheme?.primaryFontKey?.takeIf { it.isNotBlank() } ?: settings.primaryFontKey
+                    resolveUiFontFamily(key, liveImportedFonts, resolvedLanguage)
+                }
+                val secondaryFont = remember(settings.secondaryFontKey, activeGlobalTheme?.secondaryFontKey, liveImportedFonts, resolvedLanguage) {
+                    val key = activeGlobalTheme?.secondaryFontKey?.takeIf { it.isNotBlank() } ?: settings.secondaryFontKey
+                    resolveUiFontFamily(key, liveImportedFonts, resolvedLanguage)
                 }
 
                 LaunchedEffect(Unit) {
                     boardRepository.loadIfNeeded()
                 }
+                LaunchedEffect(settings.keepScreenOn) {
+                    keepScreenOn = settings.keepScreenOn
+                }
 
-                CompositionLocalProvider(LocalStudioStrings provides strings) {
+                CompositionLocalProvider(
+                    LocalStudioStrings provides strings,
+                    LocalStudioIconPack provides settings.iconPack
+                ) {
                     WiggleTheme(
                         themeMode = settings.themeMode,
                         primaryFontFamily = primaryFont,
                         secondaryFontFamily = secondaryFont,
                         adaptivePalette = liveAdaptivePalette,
                         savedAdaptivePalette = settings.savedAdaptivePalette,
+                        globalCustomTheme = activeGlobalTheme,
                         systemInDarkTheme = isSystemDark
                     ) {
                         val minimized = isMinimizedState.value
@@ -711,11 +725,17 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
                 val strings = remember(settings.followSystemLanguage, settings.language) {
                     stringsForLanguage(settings.effectiveLanguage(Locale.getDefault()))
                 }
-                CompositionLocalProvider(LocalStudioStrings provides strings) {
+                CompositionLocalProvider(
+                    LocalStudioStrings provides strings,
+                    LocalStudioIconPack provides settings.iconPack
+                ) {
                     WiggleTheme(
                         themeMode = settings.themeMode,
                         adaptivePalette = liveAdaptivePalette,
                         savedAdaptivePalette = settings.savedAdaptivePalette,
+                        globalCustomTheme = settings.globalCustomTheme?.takeIf {
+                            settings.themeMode == AppThemeMode.CUSTOM_SAVED
+                        },
                         systemInDarkTheme = isSystemDark
                     ) {
                         FloatingBoardUnlockPillContent(

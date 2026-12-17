@@ -89,7 +89,7 @@ import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.ViewInAr
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
@@ -927,6 +927,8 @@ fun PureRefBoardScreen(
     var globalGrayscale by remember { mutableStateOf(false) }
     var snapEnabled by remember { mutableStateOf(false) }
     var snapResizeEnabled by remember { mutableStateOf(false) }
+    var snapFlushBorders by remember { mutableStateOf(false) }
+    var snapCenters by remember { mutableStateOf(false) }
     var snapGuideX by remember { mutableStateOf<Float?>(null) }
     var snapGuideY by remember { mutableStateOf<Float?>(null) }
     var fullscreenItemId by remember { mutableStateOf<String?>(null) }
@@ -1462,7 +1464,7 @@ fun PureRefBoardScreen(
         )
     }
 
-    val anySnapEnabled = snapEnabled || snapResizeEnabled
+    val anySnapEnabled = snapEnabled || snapResizeEnabled || snapFlushBorders || snapCenters
     val allSnapBounds = remember(items, notes, groups, anySnapEnabled, noteHeightsDp.size) {
         if (!anySnapEnabled) {
             emptyList()
@@ -1486,6 +1488,8 @@ fun PureRefBoardScreen(
     val currentSnapBounds by rememberUpdatedState(allSnapBounds)
     val currentSnapEnabled by rememberUpdatedState(snapEnabled)
     val currentSnapResizeEnabled by rememberUpdatedState(snapResizeEnabled)
+    val currentSnapFlushBorders by rememberUpdatedState(snapFlushBorders)
+    val currentSnapCenters by rememberUpdatedState(snapCenters)
     val latestMultiSelectMode by rememberUpdatedState(multiSelectMode)
     val latestMultiSelectedIds by rememberUpdatedState(multiSelectedIds)
 
@@ -1738,7 +1742,7 @@ fun PureRefBoardScreen(
                                 val dxDp = dragAmount.x * dpPerLocalPxX
                                 val dyDp = dragAmount.y * dpPerLocalPxY
                                 val curGrp = latestGroup
-                                if (currentSnapEnabled) {
+                                if (currentSnapEnabled || currentSnapFlushBorders || currentSnapCenters) {
                                     rawGroupX += dxDp
                                     rawGroupY += dyDp
                                     val snapped = computeSnap(
@@ -1747,7 +1751,10 @@ fun PureRefBoardScreen(
                                         rawY = rawGroupY,
                                         w = curGrp.widthDp,
                                         h = curGrp.heightDp,
-                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds }
+                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds },
+                                        gap = if (currentSnapFlushBorders) 0f else 8f,
+                                        snapEdges = currentSnapEnabled || currentSnapFlushBorders,
+                                        snapCenters = currentSnapCenters
                                     )
                                     snapGuideX = snapped.guideX
                                     snapGuideY = snapped.guideY
@@ -1893,7 +1900,7 @@ fun PureRefBoardScreen(
                                         val curRatio = cur.aspectRatio.coerceIn(0.20f, 5.0f)
                                         val curH = cur.widthDp / curRatio
 
-                                        if (currentSnapEnabled) {
+                                        if (currentSnapEnabled || currentSnapFlushBorders || currentSnapCenters) {
                                             val (rotW, rotH) = rotatedBoundsExtents(cur.widthDp, curH, cur.rotationDeg)
                                             val offsetW = (rotW - cur.widthDp) * 0.5f
                                             val offsetH = (rotH - curH) * 0.5f
@@ -1903,7 +1910,10 @@ fun PureRefBoardScreen(
                                                 rawY = rawY - offsetH,
                                                 w = rotW,
                                                 h = rotH,
-                                                others = currentSnapBounds
+                                                others = currentSnapBounds,
+                                                gap = if (currentSnapFlushBorders) 0f else 8f,
+                                                snapEdges = currentSnapEnabled || currentSnapFlushBorders,
+                                                snapCenters = currentSnapCenters
                                             )
                                             snapGuideX = snapped.guideX
                                             snapGuideY = snapped.guideY
@@ -2473,7 +2483,9 @@ fun PureRefBoardScreen(
                                                                     isNote = false,
                                                                     minWidthDp = 84f,
                                                                     maxWidthDp = 520f,
-                                                                    others = currentSnapBounds
+                                                                    others = currentSnapBounds,
+                                                                    gapDp = if (currentSnapFlushBorders) 0f else 8f,
+                                                                    snapCenters = currentSnapCenters
                                                                 )
                                                                 snapGuideX = snapped.guideX
                                                                 snapGuideY = snapped.guideY
@@ -2605,7 +2617,7 @@ fun PureRefBoardScreen(
                                 val dxDp = with(density) { (dragAmount.x / zoomNow).toDp().value }
                                 val dyDp = with(density) { (dragAmount.y / zoomNow).toDp().value }
                                 val curGrp = latestGroup
-                                if (currentSnapEnabled) {
+                                if (currentSnapEnabled || currentSnapFlushBorders || currentSnapCenters) {
                                     rawGroupX += dxDp
                                     rawGroupY += dyDp
                                     val snapped = computeSnap(
@@ -2614,7 +2626,10 @@ fun PureRefBoardScreen(
                                         rawY = rawGroupY,
                                         w = curGrp.widthDp,
                                         h = curGrp.heightDp,
-                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds }
+                                        others = currentSnapBounds.filterNot { it.id in groupSnapExcludedIds },
+                                        gap = if (currentSnapFlushBorders) 0f else 8f,
+                                        snapEdges = currentSnapEnabled || currentSnapFlushBorders,
+                                        snapCenters = currentSnapCenters
                                     )
                                     snapGuideX = snapped.guideX
                                     snapGuideY = snapped.guideY
@@ -2772,14 +2787,17 @@ fun PureRefBoardScreen(
                                         rawX += dxDp
                                         rawY += dyDp
 
-                                        if (currentSnapEnabled) {
+                                        if (currentSnapEnabled || currentSnapFlushBorders || currentSnapCenters) {
                                             val snapped = computeSnap(
                                                 selfId = latestNote.id,
                                                 rawX = rawX,
                                                 rawY = rawY,
                                                 w = latestNote.widthDp,
                                                 h = noteHeightsDp[latestNote.id] ?: 100f,
-                                                others = currentSnapBounds
+                                                others = currentSnapBounds,
+                                                gap = if (currentSnapFlushBorders) 0f else 8f,
+                                                snapEdges = currentSnapEnabled || currentSnapFlushBorders,
+                                                snapCenters = currentSnapCenters
                                             )
                                             snapGuideX = snapped.guideX
                                             snapGuideY = snapped.guideY
@@ -2970,7 +2988,9 @@ fun PureRefBoardScreen(
                                                                     isNote = true,
                                                                     minWidthDp = 110f,
                                                                     maxWidthDp = 360f,
-                                                                    others = currentSnapBounds
+                                                                    others = currentSnapBounds,
+                                                                    gapDp = if (currentSnapFlushBorders) 0f else 8f,
+                                                                    snapCenters = currentSnapCenters
                                                                 )
                                                                 snapGuideX = snapped.guideX
                                                                 snapGuideY = snapped.guideY
@@ -3763,6 +3783,20 @@ fun PureRefBoardScreen(
                         onClick = { snapResizeEnabled = !snapResizeEnabled },
                         modifier = Modifier.testTag("board_snap_scale_chip")
                     )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.FitScreen,
+                        label = strings.boardSnapFlushLabel,
+                        selected = snapFlushBorders,
+                        onClick = { snapFlushBorders = !snapFlushBorders },
+                        modifier = Modifier.testTag("board_snap_flush_chip")
+                    )
+                    BoardMenuActionChip(
+                        icon = Icons.Rounded.CenterFocusStrong,
+                        label = strings.boardSnapCenterLabel,
+                        selected = snapCenters,
+                        onClick = { snapCenters = !snapCenters },
+                        modifier = Modifier.testTag("board_snap_center_chip")
+                    )
                 }
             }
         }
@@ -4467,7 +4501,7 @@ fun PureRefBoardScreen(
     }
 }
 
-private fun computeSnap(
+internal fun computeSnap(
     selfId: String,
     rawX: Float,
     rawY: Float,
@@ -4475,7 +4509,9 @@ private fun computeSnap(
     h: Float,
     others: List<SnapBounds>,
     threshold: Float = 10f,
-    gap: Float = 8f
+    gap: Float = 8f,
+    snapEdges: Boolean = true,
+    snapCenters: Boolean = false
 ): SnapOutcome {
     var bestX = rawX
     var bestDx = threshold + 1f
@@ -4495,13 +4531,17 @@ private fun computeSnap(
         val oCenterX = other.x + other.w / 2f
         val oRight = other.x + other.w
 
-        val xCandidates = listOf(
-            (other.x - rawX) to other.x,
-            (oRight - selfRight) to oRight,
-            (oCenterX - selfCenterX) to oCenterX,
-            ((oRight + gap) - rawX) to (oRight + gap),
-            ((other.x - gap - w) - rawX) to (other.x - gap)
-        )
+        val xCandidates = buildList {
+            if (snapEdges) {
+                add((other.x - rawX) to other.x)
+                add((oRight - selfRight) to oRight)
+                add(((oRight + gap) - rawX) to (oRight + gap))
+                add(((other.x - gap - w) - rawX) to (other.x - gap))
+            }
+            if (snapCenters) {
+                add((oCenterX - selfCenterX) to oCenterX)
+            }
+        }
         for ((delta, guide) in xCandidates) {
             val ad = abs(delta)
             if (ad < bestDx) {
@@ -4513,13 +4553,17 @@ private fun computeSnap(
 
         val oCenterY = other.y + other.h / 2f
         val oBottom = other.y + other.h
-        val yCandidates = listOf(
-            (other.y - rawY) to other.y,
-            (oBottom - selfBottom) to oBottom,
-            (oCenterY - selfCenterY) to oCenterY,
-            ((oBottom + gap) - rawY) to (oBottom + gap),
-            ((other.y - gap - h) - rawY) to (other.y - gap)
-        )
+        val yCandidates = buildList {
+            if (snapEdges) {
+                add((other.y - rawY) to other.y)
+                add((oBottom - selfBottom) to oBottom)
+                add(((oBottom + gap) - rawY) to (oBottom + gap))
+                add(((other.y - gap - h) - rawY) to (other.y - gap))
+            }
+            if (snapCenters) {
+                add((oCenterY - selfCenterY) to oCenterY)
+            }
+        }
         for ((delta, guide) in yCandidates) {
             val ad = abs(delta)
             if (ad < bestDy) {
@@ -4530,13 +4574,13 @@ private fun computeSnap(
         }
     }
 
-    if (guideX == null) {
+    if (snapEdges && guideX == null) {
         val gridX = (rawX / 16f).roundToInt() * 16f
         if (abs(gridX - rawX) <= 4.5f) {
             bestX = gridX
         }
     }
-    if (guideY == null) {
+    if (snapEdges && guideY == null) {
         val gridY = (rawY / 16f).roundToInt() * 16f
         if (abs(gridY - rawY) <= 4.5f) {
             bestY = gridY
@@ -4558,7 +4602,8 @@ internal fun computeResizeSnap(
     maxWidthDp: Float,
     others: List<SnapBounds>,
     thresholdDp: Float = 8f,
-    gapDp: Float = 8f
+    gapDp: Float = 8f,
+    snapCenters: Boolean = false
 ): ResizeSnapOutcome {
     val clampedRaw = rawWidthDp.coerceIn(minWidthDp, maxWidthDp)
     val safeRatio = aspectRatio.coerceIn(0.20f, 5.0f)
@@ -4580,13 +4625,15 @@ internal fun computeResizeSnap(
     }
 
     val rawH = clampedRaw / safeRatio
-    val (_, rawRotH) = if (isNote) clampedRaw to 0f else rotatedBoundsExtents(clampedRaw, rawH, rotationDeg)
+    val (_, _) = if (isNote) clampedRaw to 0f else rotatedBoundsExtents(clampedRaw, rawH, rotationDeg)
     val (unitRotW, unitRotH) = if (isNote) 1f to 0f else rotatedBoundsExtents(1f, 1f / safeRatio, rotationDeg)
 
     for (other in others) {
         if (other.id == selfId) continue
         val oRight = other.x + other.w
         val oBottom = other.y + other.h
+        val oCenterX = other.x + other.w * 0.5f
+        val oCenterY = other.y + other.h * 0.5f
 
         if (isNote) {
             // 1. Match note width to other image/note/group width
@@ -4596,13 +4643,11 @@ internal fun computeResizeSnap(
             considerCandidate(other.x - x, other.x, null)
             considerCandidate(oRight - x, oRight, null)
             considerCandidate((other.x - gapDp) - x, other.x - gapDp, null)
+            // 3. Align note center to other's horizontal center when enabled
+            if (snapCenters) {
+                considerCandidate((oCenterX - x) * 2f, oCenterX, null)
+            }
         } else {
-            val (rotW, rotH) = rotatedBoundsExtents(clampedRaw, rawH, rotationDeg)
-            val cx = x + clampedRaw * 0.5f
-            val cy = y + rawH * 0.5f
-            val curLeft = cx - rotW * 0.5f
-            val curTop = cy - rotH * 0.5f
-
             // 1. Match visual width (or rotated extent) to other element's width
             val candFromW = if (unitRotW > 0.05f) other.w / unitRotW else other.w
             val (mwRotW, _) = rotatedBoundsExtents(candFromW, candFromW / safeRatio, rotationDeg)
@@ -4626,6 +4671,12 @@ internal fun computeResizeSnap(
             considerCandidate((other.y - y) / kY, null, other.y)
             considerCandidate((oBottom - y) / kY, null, oBottom)
             considerCandidate(((other.y - gapDp) - y) / kY, null, other.y - gapDp)
+
+            // 5. Align item center with other's center when enabled
+            if (snapCenters) {
+                considerCandidate((oCenterX - x) * 2f, oCenterX, null)
+                considerCandidate((oCenterY - y) * 2f * safeRatio, null, oCenterY)
+            }
         }
     }
 

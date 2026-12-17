@@ -29,7 +29,7 @@ import androidx.compose.material.icons.rounded.OpenInFull
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RotateRight
 import androidx.compose.material.icons.rounded.SmartDisplay
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -462,6 +463,8 @@ internal fun FloatingBoardCanvas(
     }
 
     val pointerState = remember(board.id) { FloatingPointerState() }
+    var activeDraggedImageId by remember(board.id) { mutableStateOf<String?>(null) }
+    var activeDraggedNoteId by remember(board.id) { mutableStateOf<String?>(null) }
     val sortedItems = remember(items) {
         var asc = true
         for (i in 1 until items.size) { if (items[i - 1].zIndex > items[i].zIndex) { asc = false; break } }
@@ -812,6 +815,7 @@ internal fun FloatingBoardCanvas(
 
                     Box(
                         modifier = Modifier
+                            .zIndex(0f)
                             .graphicsLayer {
                                 val z = boardZoom
                                 translationX = group.x * z * densityPx + boardPanX
@@ -964,16 +968,19 @@ internal fun FloatingBoardCanvas(
                                 },
                                 onDragStart = {
                                     onRecordDragSnapshot()
+                                    activeDraggedImageId = latestItem.id
                                     rawX = latestItem.x
                                     rawY = latestItem.y
                                     prevSel = latestSelection
                                     onSelectionChange(FloatingBoardSelection.Image(latestItem.id))
                                 },
                                 onDragEnd = {
+                                    activeDraggedImageId = null
                                     onBringItemToFront(latestItem.id)
                                     onPersistBoard()
                                 },
                                 onDragCancel = {
+                                    activeDraggedImageId = null
                                     onSelectionChange(prevSel)
                                     onCancelDragSnapshot()
                                 }
@@ -989,6 +996,7 @@ internal fun FloatingBoardCanvas(
 
                     Box(
                         modifier = Modifier
+                            .zIndex(if (activeDraggedImageId == item.id) 250f else 10f)
                             .graphicsLayer {
                                 val z = boardZoom
                                 translationX = item.x * z * densityPx + boardPanX
@@ -1606,6 +1614,7 @@ internal fun FloatingBoardCanvas(
                     )
                     Box(
                         modifier = Modifier
+                            .zIndex(100f)
                             .graphicsLayer {
                                 val z = latestZoom
                                 val es = if (layoutZoom > 0f) z / layoutZoom else 1f
@@ -1720,6 +1729,7 @@ internal fun FloatingBoardCanvas(
 
                     Surface(
                         modifier = Modifier
+                            .zIndex(if (activeDraggedNoteId == note.id) 260f else 200f)
                             .graphicsLayer {
                                 val z = latestZoom
                                 val es = if (layoutZoom > 0f) z / layoutZoom else 1f
@@ -1769,16 +1779,19 @@ internal fun FloatingBoardCanvas(
                                                 },
                                                 onDragStart = {
                                                     onRecordDragSnapshot()
+                                                    activeDraggedNoteId = latestNote.id
                                                     rawX = latestNote.x
                                                     rawY = latestNote.y
                                                     prevSel = latestSelection
                                                     onSelectionChange(FloatingBoardSelection.Note(latestNote.id))
                                                 },
                                                 onDragEnd = {
+                                                    activeDraggedNoteId = null
                                                     onBringNoteToFront(latestNote.id)
                                                     onPersistBoard()
                                                 },
                                                 onDragCancel = {
+                                                    activeDraggedNoteId = null
                                                     onSelectionChange(prevSel)
                                                     onCancelDragSnapshot()
                                                 }

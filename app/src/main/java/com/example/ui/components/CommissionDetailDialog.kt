@@ -1,56 +1,62 @@
 package com.example.ui.components
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.CalendarMonth
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.EventBusy
 import androidx.compose.material.icons.rounded.Payments
-import androidx.compose.material.icons.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -62,6 +68,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -70,6 +77,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -77,18 +86,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.data.CommissionStrings
 import com.example.data.LocalStudioStrings
 import com.example.data.safeMultiPhotoPickLimit
 import com.example.model.CommissionAttachment
-import com.example.model.CommissionChecklistItem
 import com.example.model.CommissionDeadlineBadge
 import com.example.model.CommissionItem
 import com.example.model.CommissionNoteEntry
@@ -181,18 +187,20 @@ fun CommissionDetailDialog(
         )
     }
     var dueDateMillis by remember(initialItem.id) { mutableStateOf(initialItem.dueDateMillis) }
-    var checklist by remember(initialItem.id) { mutableStateOf(initialItem.checklist) }
     var attachments by remember(initialItem.id) { mutableStateOf(initialItem.attachments) }
     var notesHistory by remember(initialItem.id) { mutableStateOf(initialItem.notesHistory) }
 
-    var newStepDraft by remember { mutableStateOf("") }
     var newNoteDraft by remember { mutableStateOf("") }
     var showDatePicker by remember { mutableStateOf(false) }
     var showConfirmDelete by remember { mutableStateOf(false) }
-    var previewAttachment by remember { mutableStateOf<CommissionAttachment?>(null) }
+    var previewIndex by remember { mutableStateOf<Int?>(null) }
 
     val parsedTotal = totalFeeText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
-    val parsedDeposit = depositText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    val parsedDeposit = if (paymentStatus == CommissionPaymentStatus.DEPOSIT) {
+        depositText.replace(',', '.').toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+    } else {
+        0.0
+    }
 
     fun currentDraftItem(): CommissionItem = initialItem.copy(
         title = title.trim(),
@@ -206,7 +214,6 @@ fun CommissionDetailDialog(
         totalFee = parsedTotal,
         depositAmount = parsedDeposit,
         dueDateMillis = dueDateMillis,
-        checklist = checklist,
         attachments = attachments,
         notesHistory = notesHistory
     )
@@ -263,150 +270,301 @@ fun CommissionDetailDialog(
         )
     }
 
-    previewAttachment?.let { att ->
-        Dialog(
-            onDismissRequest = { previewAttachment = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false)
+    val safePreviewIdx = previewIndex?.takeIf { it in attachments.indices }
+    StudioOverlayPortal(
+        key = "commission_gallery_lightbox_overlay",
+        visible = safePreviewIdx != null,
+        onDismiss = { previewIndex = null }
+    ) {
+        val resolvedIdx = safePreviewIdx ?: return@StudioOverlayPortal
+        val currentAtt = attachments.getOrNull(resolvedIdx) ?: return@StudioOverlayPortal
+        var zoomScale by remember(currentAtt.id) { mutableFloatStateOf(1f) }
+        var panX by remember(currentAtt.id) { mutableFloatStateOf(0f) }
+        var panY by remember(currentAtt.id) { mutableFloatStateOf(0f) }
+
+        BackHandler(onBack = { previewIndex = null })
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(48f)
+                .background(Color.Black.copy(alpha = 0.95f))
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .testTag("commission_gallery_lightbox")
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.92f))
-                    .clickable { previewAttachment = null },
-                contentAlignment = Alignment.Center
-            ) {
                 AsyncImage(
                     model = ImageRequest.Builder(context)
-                        .data(File(att.filePath))
+                        .data(File(currentAtt.filePath))
                         .crossfade(false)
                         .build(),
                     contentDescription = cStrings.galleryTitle,
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(20.dp)
+                        .padding(horizontal = 12.dp, vertical = 56.dp)
+                        .pointerInput(currentAtt.id) {
+                            detectTransformGestures { _, pan, zoom, _ ->
+                                val nextScale = (zoomScale * zoom).coerceIn(1f, 5f)
+                                zoomScale = nextScale
+                                if (nextScale > 1.02f) {
+                                    panX += pan.x
+                                    panY += pan.y
+                                } else {
+                                    panX = 0f
+                                    panY = 0f
+                                }
+                            }
+                        }
+                        .pointerInput(currentAtt.id) {
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    zoomScale = if (zoomScale > 1.2f) 1f else 2.2f
+                                    if (zoomScale <= 1.05f) {
+                                        panX = 0f
+                                        panY = 0f
+                                    }
+                                }
+                            )
+                        }
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = panX
+                            translationY = panY
+                        }
                 )
-                IconButton(
-                    onClick = { previewAttachment = null },
+
+                // Top controls (counter, WIP/REF toggle, close)
+                Row(
                     modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(16.dp)
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Close,
-                        contentDescription = studioStrings.closeBtn,
-                        tint = Color.White
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color.Black.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                    ) {
+                        Text(
+                            text = "${resolvedIdx + 1} / ${attachments.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                attachments = attachments.map {
+                                    if (it.id == currentAtt.id) it.copy(isWip = !it.isWip) else it
+                                }
+                            },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (currentAtt.isWip) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
+                            modifier = Modifier.minimumInteractiveComponentSize()
+                        ) {
+                            Text(
+                                text = if (currentAtt.isWip) "WIP" else "REF",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (currentAtt.isWip) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.65f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                        ) {
+                            IconButton(onClick = { previewIndex = null }) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = studioStrings.closeBtn,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom prev / next switcher when multiple attachments exist
+                if (attachments.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.68f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    previewIndex = (resolvedIdx - 1 + attachments.size) % attachments.size
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = studioStrings.cardsPrevDesc,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.Black.copy(alpha = 0.68f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f))
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    previewIndex = (resolvedIdx + 1) % attachments.size
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                    contentDescription = studioStrings.cardsNextDesc,
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
-    }
 
     val draftSnapshot = currentDraftItem()
     val deadlineBadge = remember(dueDateMillis, status) {
         computeCommissionDeadline(dueDateMillis, status)
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+    StudioOverlayPortal(
+        key = "commission_detail_overlay",
+        visible = true,
+        onDismiss = onDismiss
     ) {
+        BackHandler(onBack = onDismiss)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.54f))
+                .zIndex(40f)
+                .background(Color.Black.copy(alpha = 0.56f))
+                .pointerInput(Unit) {
+                    detectTapGestures { onDismiss() }
+                }
+                .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+                .padding(horizontal = 12.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 780.dp)
-                    .heightIn(max = 880.dp)
-                    .testTag("commission_detail_dialog")
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Header bar
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        IconButton(
-                            onClick = onDismiss,
-                            modifier = Modifier.testTag("commission_close_btn")
-                        ) {
-                            Icon(Icons.Rounded.Close, contentDescription = studioStrings.closeBtn)
+                val isLandscape = maxWidth > maxHeight
+                val isNarrow = maxWidth < 460.dp
+                val dialogMaxWidth = if (isLandscape) (maxWidth * 0.96f).coerceAtMost(840.dp) else (maxWidth * 0.98f).coerceAtMost(600.dp)
+                val dialogMaxHeight = (maxHeight * 0.96f).coerceAtLeast(220.dp).coerceAtMost(820.dp)
+
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    tonalElevation = 8.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = dialogMaxWidth)
+                        .heightIn(max = dialogMaxHeight)
+                        .pointerInput(Unit) {
+                            detectTapGestures { /* keep dialog open on inside tap */ }
                         }
-                        Text(
-                            text = if (isNew) cStrings.createTitle else cStrings.editTitle,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.weight(1f),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        OutlinedButton(
-                            onClick = {
-                                val summary = buildCommissionClientSummary(draftSnapshot, cStrings)
-                                clipboardManager.setText(AnnotatedString(summary))
-                                onShowMessage(cStrings.summaryCopiedMsg)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier.testTag("commission_copy_summary_btn")
+                        .testTag("commission_detail_dialog")
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Clean header bar: Close + full title + Copy summary (never squeezes portrait title)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = if (isLandscape) 12.dp else 8.dp,
+                                    vertical = if (isLandscape) 6.dp else 8.dp
+                                ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ContentCopy,
-                                contentDescription = cStrings.copySummaryBtn,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(cStrings.copySummaryBtn, maxLines = 1)
-                        }
-                        if (!isNew && onDelete != null) {
                             IconButton(
-                                onClick = { showConfirmDelete = true },
-                                modifier = Modifier.testTag("commission_delete_btn")
+                                onClick = onDismiss,
+                                modifier = Modifier.testTag("commission_close_btn")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = studioStrings.deleteBtn,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = studioStrings.closeBtn)
+                            }
+                            Text(
+                                text = if (isNew) cStrings.createTitle else cStrings.editTitle,
+                                style = if (isLandscape) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isNarrow) {
+                                IconButton(
+                                    onClick = {
+                                        val summary = buildCommissionClientSummary(draftSnapshot, cStrings)
+                                        clipboardManager.setText(AnnotatedString(summary))
+                                        onShowMessage(cStrings.summaryCopiedMsg)
+                                    },
+                                    modifier = Modifier.testTag("commission_copy_summary_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = cStrings.copySummaryBtn
+                                    )
+                                }
+                            } else {
+                                OutlinedButton(
+                                    onClick = {
+                                        val summary = buildCommissionClientSummary(draftSnapshot, cStrings)
+                                        clipboardManager.setText(AnnotatedString(summary))
+                                        onShowMessage(cStrings.summaryCopiedMsg)
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier.testTag("commission_copy_summary_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = cStrings.copySummaryBtn,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(cStrings.copySummaryBtn, maxLines = 1, softWrap = false)
+                                }
                             }
                         }
-                        Button(
-                            onClick = {
-                                val trimmedTitle = title.trim()
-                                val finalItem = draftSnapshot.copy(
-                                    title = trimmedTitle.ifBlank {
-                                        clientName.trim().ifBlank { cStrings.createTitle }
-                                    }
-                                )
-                                onSave(finalItem)
-                            },
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.testTag("commission_save_btn")
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f, fill = false),
+                            contentPadding = PaddingValues(
+                                horizontal = if (isLandscape) 18.dp else 14.dp,
+                                vertical = if (isLandscape) 10.dp else 12.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text(studioStrings.saveBtn, maxLines = 1)
-                        }
-                    }
-
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
                         // Due date warning banner if overdue or due soon
                         if (deadlineBadge is CommissionDeadlineBadge.Overdue ||
                             deadlineBadge is CommissionDeadlineBadge.DueToday ||
@@ -519,7 +677,7 @@ fun CommissionDetailDialog(
                                         FilterChip(
                                             selected = status == st,
                                             onClick = { status = st },
-                                            label = { Text(st.labelFor(cStrings), maxLines = 1) },
+                                            label = { Text(st.labelFor(cStrings), maxLines = 1, softWrap = false) },
                                             modifier = Modifier.testTag("commission_status_chip_${st.name.lowercase()}")
                                         )
                                     }
@@ -528,6 +686,7 @@ fun CommissionDetailDialog(
                         }
 
                         // Payment & Balance Calculator
+                        // Only show Deposit field & Remaining Balance when paymentStatus == DEPOSIT.
                         item(key = "payment_block") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -565,7 +724,7 @@ fun CommissionDetailDialog(
                                             FilterChip(
                                                 selected = paymentStatus == pay,
                                                 onClick = { paymentStatus = pay },
-                                                label = { Text(pay.labelFor(cStrings), maxLines = 1) },
+                                                label = { Text(pay.labelFor(cStrings), maxLines = 1, softWrap = false) },
                                                 modifier = Modifier.testTag("commission_payment_chip_${pay.name.lowercase()}")
                                             )
                                         }
@@ -579,7 +738,7 @@ fun CommissionDetailDialog(
                                             FilterChip(
                                                 selected = currency.equals(cur, ignoreCase = true),
                                                 onClick = { currency = cur },
-                                                label = { Text(cur, maxLines = 1) }
+                                                label = { Text(cur, maxLines = 1, softWrap = false) }
                                             )
                                         }
                                     }
@@ -591,7 +750,7 @@ fun CommissionDetailDialog(
                                         OutlinedTextField(
                                             value = totalFeeText,
                                             onValueChange = { totalFeeText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
-                                            label = { Text("${cStrings.totalFeeLabel} ($currency)") },
+                                            label = { Text("${cStrings.totalFeeLabel} ($currency)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                             singleLine = true,
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                             shape = RoundedCornerShape(14.dp),
@@ -599,108 +758,62 @@ fun CommissionDetailDialog(
                                                 .weight(1f)
                                                 .testTag("commission_field_total")
                                         )
-                                        OutlinedTextField(
-                                            value = depositText,
-                                            onValueChange = { depositText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
-                                            label = { Text("${cStrings.depositLabel} ($currency)") },
-                                            singleLine = true,
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                            shape = RoundedCornerShape(14.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("commission_field_deposit")
-                                        )
+                                        if (paymentStatus == CommissionPaymentStatus.DEPOSIT) {
+                                            OutlinedTextField(
+                                                value = depositText,
+                                                onValueChange = { depositText = it.filter { ch -> ch.isDigit() || ch == '.' || ch == ',' } },
+                                                label = { Text("${cStrings.depositLabel} ($currency)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                                shape = RoundedCornerShape(14.dp),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("commission_field_deposit")
+                                            )
+                                        }
                                     }
 
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (draftSnapshot.remainingBalance > 0.0) {
-                                            MaterialTheme.colorScheme.secondaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                                        },
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                    if (paymentStatus == CommissionPaymentStatus.DEPOSIT) {
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = if (draftSnapshot.remainingBalance > 0.0) {
+                                                MaterialTheme.colorScheme.secondaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                            },
+                                            modifier = Modifier.fillMaxWidth()
                                         ) {
-                                            Text(
-                                                text = cStrings.balanceLabel,
-                                                style = MaterialTheme.typography.labelLarge
-                                            )
-                                            Text(
-                                                text = formatCommissionMoney(draftSnapshot.remainingBalance, currency),
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.testTag("commission_balance_value")
-                                            )
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = cStrings.balanceLabel,
+                                                    style = MaterialTheme.typography.labelLarge
+                                                )
+                                                Text(
+                                                    text = formatCommissionMoney(draftSnapshot.remainingBalance, currency),
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.testTag("commission_balance_value")
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Delivery Due Date Picker Row
+                        // Delivery Due Date Picker (stacked layout so date text never truncates)
                         item(key = "due_date_block") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerLow,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                 modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CalendarMonth,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = cStrings.dueDateLabel,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                        Text(
-                                            text = dueDateMillis?.let { "${formatCommissionDate(it)} · ${deadlineBadge.formatLabel(cStrings)}" }
-                                                ?: cStrings.noDueDateLabel,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium
-                                        )
-                                    }
-                                    if (dueDateMillis != null) {
-                                        IconButton(onClick = { dueDateMillis = null }) {
-                                            Icon(Icons.Rounded.EventBusy, contentDescription = cStrings.clearDueDateBtn)
-                                        }
-                                    }
-                                    OutlinedButton(
-                                        onClick = { showDatePicker = true },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text(cStrings.pickDueDateBtn, maxLines = 1)
-                                    }
-                                }
-                            }
-                        }
-
-                        // Checklist of steps
-                        item(key = "checklist_block") {
-                            Surface(
-                                shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("commission_checklist_section")
                             ) {
                                 Column(
                                     modifier = Modifier
@@ -709,113 +822,61 @@ fun CommissionDetailDialog(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.PlaylistAddCheck,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary
-                                            )
-                                            Text(
-                                                text = "${cStrings.checklistTitle} (${checklist.count { it.isDone }}/${checklist.size})",
-                                                style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                        if (checklist.isEmpty()) {
-                                            TextButton(
-                                                onClick = {
-                                                    checklist = cStrings.starterSteps.map { stepLabel ->
-                                                        CommissionChecklistItem(label = stepLabel)
-                                                    }
-                                                },
-                                                modifier = Modifier.testTag("commission_checklist_starter_btn")
-                                            ) {
-                                                Text(cStrings.checklistStarterBtn)
-                                            }
-                                        }
-                                    }
-
-                                    checklist.forEach { step ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    checklist = checklist.map {
-                                                        if (it.id == step.id) it.copy(isDone = !it.isDone) else it
-                                                    }
-                                                },
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(
-                                                checked = step.isDone,
-                                                onCheckedChange = { checked ->
-                                                    checklist = checklist.map {
-                                                        if (it.id == step.id) it.copy(isDone = checked) else it
-                                                    }
-                                                }
-                                            )
-                                            Text(
-                                                text = step.label,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                textDecoration = if (step.isDone) TextDecoration.LineThrough else null,
-                                                color = if (step.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            IconButton(
-                                                onClick = {
-                                                    checklist = checklist.filterNot { it.id == step.id }
-                                                }
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.Close,
-                                                    contentDescription = studioStrings.deleteBtn,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        OutlinedTextField(
-                                            value = newStepDraft,
-                                            onValueChange = { newStepDraft = it },
-                                            placeholder = { Text(cStrings.checklistAddPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                            singleLine = true,
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("commission_checklist_input")
+                                        Icon(
+                                            imageVector = Icons.Rounded.CalendarMonth,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
                                         )
-                                        IconButton(
-                                            onClick = {
-                                                val txt = newStepDraft.trim()
-                                                if (txt.isNotEmpty()) {
-                                                    checklist = checklist + CommissionChecklistItem(label = txt)
-                                                    newStepDraft = ""
-                                                }
-                                            },
-                                            modifier = Modifier.testTag("commission_checklist_add_btn")
+                                        Text(
+                                            text = cStrings.dueDateLabel,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                    Text(
+                                        text = dueDateMillis?.let {
+                                            val badge = if (deadlineBadge != CommissionDeadlineBadge.None) {
+                                                " · ${deadlineBadge.formatLabel(cStrings)}"
+                                            } else ""
+                                            "${formatCommissionDate(it)}$badge"
+                                        } ?: cStrings.noDueDateLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.testTag("commission_due_date_value")
+                                    )
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { showDatePicker = true },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.testTag("commission_pick_due_date_btn")
                                         ) {
-                                            Icon(Icons.Rounded.Add, contentDescription = cStrings.addBtn)
+                                            Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(cStrings.pickDueDateBtn, maxLines = 1, softWrap = false)
+                                        }
+                                        if (dueDateMillis != null) {
+                                            OutlinedButton(
+                                                onClick = { dueDateMillis = null },
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier.testTag("commission_clear_due_date_btn")
+                                            ) {
+                                                Icon(Icons.Rounded.EventBusy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                Spacer(Modifier.width(6.dp))
+                                                Text(cStrings.clearDueDateBtn, maxLines = 1, softWrap = false)
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
 
-                        // Linked images / WIPs gallery
+                        // Linked references / WIPs gallery (larger cards + interactive zoom lightbox)
                         item(key = "gallery_block") {
                             Surface(
                                 shape = RoundedCornerShape(18.dp),
@@ -831,15 +892,16 @@ fun CommissionDetailDialog(
                                         .padding(14.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Row(
+                                    FlowRow(
                                         modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Text(
                                             text = "${cStrings.galleryTitle} (${attachments.size})",
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.align(Alignment.CenterVertically)
                                         )
                                         OutlinedButton(
                                             onClick = {
@@ -852,7 +914,7 @@ fun CommissionDetailDialog(
                                         ) {
                                             Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text(cStrings.galleryAddImagesBtn, maxLines = 1)
+                                            Text(cStrings.galleryAddImagesBtn, maxLines = 1, softWrap = false)
                                         }
                                     }
 
@@ -864,61 +926,69 @@ fun CommissionDetailDialog(
                                         )
                                     } else {
                                         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                            items(attachments, key = { it.id }) { att ->
-                                                Box(
+                                            itemsIndexed(attachments, key = { _, att -> att.id }) { index, att ->
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                                                     modifier = Modifier
-                                                        .size(96.dp)
-                                                        .clip(RoundedCornerShape(14.dp))
-                                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                                                        .clickable { previewAttachment = att }
+                                                        .width(126.dp)
+                                                        .height(142.dp)
                                                 ) {
-                                                    AsyncImage(
-                                                        model = ImageRequest.Builder(context)
-                                                            .data(File(att.filePath))
-                                                            .crossfade(false)
-                                                            .build(),
-                                                        contentDescription = cStrings.galleryTitle,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                    Surface(
-                                                        onClick = {
-                                                            attachments = attachments.map {
-                                                                if (it.id == att.id) it.copy(isWip = !it.isWip) else it
-                                                            }
-                                                        },
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = if (att.isWip) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.65f),
+                                                    Box(
                                                         modifier = Modifier
-                                                            .align(Alignment.BottomStart)
-                                                            .padding(4.dp)
-                                                            .minimumInteractiveComponentSize()
+                                                            .fillMaxSize()
+                                                            .clickable { previewIndex = index }
                                                     ) {
-                                                        Text(
-                                                            text = if (att.isWip) "WIP" else "REF",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = if (att.isWip) MaterialTheme.colorScheme.onPrimary else Color.White,
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                        AsyncImage(
+                                                            model = ImageRequest.Builder(context)
+                                                                .data(File(att.filePath))
+                                                                .crossfade(false)
+                                                                .build(),
+                                                            contentDescription = cStrings.galleryTitle,
+                                                            contentScale = ContentScale.Crop,
+                                                            modifier = Modifier.fillMaxSize()
                                                         )
-                                                    }
-                                                    IconButton(
-                                                        onClick = {
-                                                            attachments = attachments.filterNot { it.id == att.id }
-                                                        },
-                                                        modifier = Modifier.align(Alignment.TopEnd)
-                                                    ) {
                                                         Surface(
-                                                            shape = CircleShape,
-                                                            color = Color.Black.copy(alpha = 0.65f),
-                                                            modifier = Modifier.size(24.dp)
+                                                            onClick = {
+                                                                attachments = attachments.map {
+                                                                    if (it.id == att.id) it.copy(isWip = !it.isWip) else it
+                                                                }
+                                                            },
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = if (att.isWip) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.68f),
+                                                            modifier = Modifier
+                                                                .align(Alignment.BottomStart)
+                                                                .padding(6.dp)
+                                                                .minimumInteractiveComponentSize()
                                                         ) {
-                                                            Box(contentAlignment = Alignment.Center) {
-                                                                Icon(
-                                                                    imageVector = Icons.Rounded.Close,
-                                                                    contentDescription = studioStrings.deleteBtn,
-                                                                    tint = Color.White,
-                                                                    modifier = Modifier.size(14.dp)
-                                                                )
+                                                            Text(
+                                                                text = if (att.isWip) "WIP" else "REF",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (att.isWip) MaterialTheme.colorScheme.onPrimary else Color.White,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                            )
+                                                        }
+                                                        IconButton(
+                                                            onClick = {
+                                                                attachments = attachments.filterNot { it.id == att.id }
+                                                            },
+                                                            modifier = Modifier.align(Alignment.TopEnd)
+                                                        ) {
+                                                            Surface(
+                                                                shape = CircleShape,
+                                                                color = Color.Black.copy(alpha = 0.68f),
+                                                                modifier = Modifier.size(26.dp)
+                                                            ) {
+                                                                Box(contentAlignment = Alignment.Center) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Rounded.Close,
+                                                                        contentDescription = studioStrings.deleteBtn,
+                                                                        tint = Color.White,
+                                                                        modifier = Modifier.size(15.dp)
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                     }
@@ -1035,10 +1105,57 @@ fun CommissionDetailDialog(
                             }
                         }
 
-                        item { Spacer(Modifier.height(8.dp)) }
+                        item { Spacer(Modifier.height(4.dp)) }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = if (isLandscape) 16.dp else 12.dp,
+                                vertical = if (isLandscape) 6.dp else 8.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isNew && onDelete != null) {
+                            IconButton(
+                                onClick = { showConfirmDelete = true },
+                                modifier = Modifier.testTag("commission_delete_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DeleteOutline,
+                                    contentDescription = studioStrings.deleteBtn,
+                                    tint = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = onDismiss) {
+                            Text(studioStrings.cancelBtn, maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = {
+                                val trimmedTitle = title.trim()
+                                val finalItem = draftSnapshot.copy(
+                                    title = trimmedTitle.ifBlank {
+                                        clientName.trim().ifBlank { cStrings.createTitle }
+                                    }
+                                )
+                                onSave(finalItem)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            modifier = Modifier.testTag("commission_save_btn")
+                        ) {
+                            Text(studioStrings.saveBtn, maxLines = 1, softWrap = false)
+                        }
                     }
                 }
             }
+        }
         }
     }
 }

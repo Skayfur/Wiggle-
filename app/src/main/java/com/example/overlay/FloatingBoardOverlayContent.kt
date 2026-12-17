@@ -71,7 +71,7 @@ import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
+import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -383,139 +383,33 @@ internal fun FloatingBoardWindowRoot(
     val shadowPad = FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP.dp
     val cornerRadius = 18.dp
     val windowShape = RoundedCornerShape(cornerRadius)
-    val showExternalHandleBar = hideChrome && !isTouchLocked
-    var showExternalControls by remember { mutableStateOf(true) }
-    var externalControlsActivityTick by remember { mutableIntStateOf(0) }
-    var isDraggingExternalHandle by remember { mutableStateOf(false) }
+    val showFullscreenOverlayControls = hideChrome && !isTouchLocked
+    var showFullscreenControls by remember { mutableStateOf(true) }
+    var fullscreenControlsActivityTick by remember { mutableIntStateOf(0) }
+    var isDraggingFullscreenHandle by remember { mutableStateOf(false) }
 
-    LaunchedEffect(showExternalHandleBar) {
-        if (showExternalHandleBar) {
-            showExternalControls = true
-            externalControlsActivityTick++
+    LaunchedEffect(showFullscreenOverlayControls) {
+        if (showFullscreenOverlayControls) {
+            showFullscreenControls = true
+            fullscreenControlsActivityTick++
         } else {
-            isDraggingExternalHandle = false
+            isDraggingFullscreenHandle = false
         }
     }
 
     LaunchedEffect(
-        showExternalHandleBar,
-        showExternalControls,
-        externalControlsActivityTick,
-        isDraggingExternalHandle
+        showFullscreenOverlayControls,
+        showFullscreenControls,
+        fullscreenControlsActivityTick,
+        isDraggingFullscreenHandle
     ) {
-        if (showExternalHandleBar && showExternalControls && !isDraggingExternalHandle) {
+        if (showFullscreenOverlayControls && showFullscreenControls && !isDraggingFullscreenHandle) {
             kotlinx.coroutines.delay(2800L)
-            showExternalControls = false
+            showFullscreenControls = false
         }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Eye/canvas-only mode: external drag handle bar + restore button outside the floating frame
-        if (showExternalHandleBar) {
-            var fsDragStartRawX by remember { mutableFloatStateOf(0f) }
-            var fsDragStartRawY by remember { mutableFloatStateOf(0f) }
-            var fsDragStartWinX by remember { mutableIntStateOf(0) }
-            var fsDragStartWinY by remember { mutableIntStateOf(0) }
-            var fsDraggedBeyondSlop by remember { mutableStateOf(false) }
-
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = shadowPad)
-                    .padding(top = 4.dp)
-                    .height(22.dp)
-            ) {
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = showExternalControls,
-                    enter = fadeIn(tween(150)),
-                    exit = fadeOut(tween(180))
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        Surface(
-                            shape = RoundedCornerShape(999.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .widthIn(min = 56.dp, max = 96.dp)
-                                .height(18.dp)
-                                .semantics { contentDescription = strings.boardFloatingWindowDesc }
-                                .pointerInteropFilter { ev ->
-                                    when (ev.actionMasked) {
-                                        MotionEvent.ACTION_DOWN -> {
-                                            isDraggingExternalHandle = true
-                                            showExternalControls = true
-                                            externalControlsActivityTick++
-                                            val r = latestGetRect()
-                                            fsDragStartRawX = ev.rawX
-                                            fsDragStartRawY = ev.rawY
-                                            fsDragStartWinX = r.x
-                                            fsDragStartWinY = r.y
-                                            fsDraggedBeyondSlop = false
-                                            true
-                                        }
-                                        MotionEvent.ACTION_MOVE -> {
-                                            val dx = ev.rawX - fsDragStartRawX
-                                            val dy = ev.rawY - fsDragStartRawY
-                                            if (!fsDraggedBeyondSlop && hypot(dx, dy) > touchSlop) {
-                                                fsDraggedBeyondSlop = true
-                                            }
-                                            if (fsDraggedBeyondSlop) {
-                                                latestMoveWindow(
-                                                    fsDragStartWinX + dx.roundToInt(),
-                                                    fsDragStartWinY + dy.roundToInt()
-                                                )
-                                            }
-                                            true
-                                        }
-                                        MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                                            isDraggingExternalHandle = false
-                                            externalControlsActivityTick++
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                }
-                                .testTag("floating_board_fullscreen_drag_bar")
-                        ) {
-                            Box(
-                                modifier = Modifier.fillMaxSize(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(34.dp)
-                                        .height(4.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onToggleHideChrome,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
-                            border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .size(22.dp)
-                                .testTag("floating_board_show_ui_btn")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Visibility,
-                                    contentDescription = strings.boardFloatingShowUiDesc,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
-                                    modifier = Modifier.size(13.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -532,14 +426,14 @@ internal fun FloatingBoardWindowRoot(
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(showExternalHandleBar) {
-                        if (showExternalHandleBar) {
+                    .pointerInput(showFullscreenOverlayControls) {
+                        if (showFullscreenOverlayControls) {
                             awaitPointerEventScope {
                                 while (true) {
                                     val event = awaitPointerEvent(PointerEventPass.Initial)
                                     if (event.changes.any { it.pressed || it.changedToDownIgnoreConsumed() }) {
-                                        showExternalControls = true
-                                        externalControlsActivityTick++
+                                        showFullscreenControls = true
+                                        fullscreenControlsActivityTick++
                                     }
                                 }
                             }
@@ -1000,7 +894,113 @@ internal fun FloatingBoardWindowRoot(
                     perfDisableCanvasEffects = settings.perfDisableCanvasEffects
                 )
 
-                // External drag handle & restore button are rendered above the window frame when showExternalHandleBar = true
+                // Eye/canvas-only mode: auto-hiding drag handle pill + restore button rendered INSIDE the floating frame
+                if (showFullscreenOverlayControls) {
+                    var fsDragStartRawX by remember { mutableFloatStateOf(0f) }
+                    var fsDragStartRawY by remember { mutableFloatStateOf(0f) }
+                    var fsDragStartWinX by remember { mutableIntStateOf(0) }
+                    var fsDragStartWinY by remember { mutableIntStateOf(0) }
+                    var fsDraggedBeyondSlop by remember { mutableStateOf(false) }
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showFullscreenControls,
+                        enter = fadeIn(tween(150)),
+                        exit = fadeOut(tween(180)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, start = 10.dp, end = 10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(999.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .widthIn(min = 56.dp, max = 96.dp)
+                                    .height(20.dp)
+                                    .semantics { contentDescription = strings.boardFloatingWindowDesc }
+                                    .pointerInteropFilter { ev ->
+                                        when (ev.actionMasked) {
+                                            MotionEvent.ACTION_DOWN -> {
+                                                isDraggingFullscreenHandle = true
+                                                showFullscreenControls = true
+                                                fullscreenControlsActivityTick++
+                                                val r = latestGetRect()
+                                                fsDragStartRawX = ev.rawX
+                                                fsDragStartRawY = ev.rawY
+                                                fsDragStartWinX = r.x
+                                                fsDragStartWinY = r.y
+                                                fsDraggedBeyondSlop = false
+                                                true
+                                            }
+                                            MotionEvent.ACTION_MOVE -> {
+                                                val dx = ev.rawX - fsDragStartRawX
+                                                val dy = ev.rawY - fsDragStartRawY
+                                                if (!fsDraggedBeyondSlop && hypot(dx, dy) > touchSlop) {
+                                                    fsDraggedBeyondSlop = true
+                                                }
+                                                if (fsDraggedBeyondSlop) {
+                                                    latestMoveWindow(
+                                                        fsDragStartWinX + dx.roundToInt(),
+                                                        fsDragStartWinY + dy.roundToInt()
+                                                    )
+                                                }
+                                                true
+                                            }
+                                            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                                                isDraggingFullscreenHandle = false
+                                                fullscreenControlsActivityTick++
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    }
+                                    .testTag("floating_board_fullscreen_drag_bar")
+                            ) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(34.dp)
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.82f))
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                onClick = onToggleHideChrome,
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)),
+                                shadowElevation = 2.dp,
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .size(26.dp)
+                                    .testTag("floating_board_show_ui_btn")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Visibility,
+                                        contentDescription = strings.boardFloatingShowUiDesc,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.90f),
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 // Opaque touch-lock gesture barrier: absorbs all pointer input when opacity > 80%
                 // so the window stays 100% solid opaque without FLAG_NOT_TOUCHABLE dimming.
@@ -1325,7 +1325,8 @@ internal fun FloatingBoardWindowRoot(
                                             ) {
                                                 CompactOverlayMenuChip(
                                                     icon = Icons.Rounded.Contrast,
-                                                    label = strings.cardsGrayscaleDesc,
+                                                    label = if (selectedImage.isGrayscale) strings.cardsGrayscaleDesc else "",
+                                                    contentDesc = strings.cardsGrayscaleDesc,
                                                     selected = selectedImage.isGrayscale,
                                                     onClick = {
                                                         scope.launch {
@@ -1339,7 +1340,8 @@ internal fun FloatingBoardWindowRoot(
                                                 if (settings.showCardBlur) {
                                                     CompactOverlayMenuChip(
                                                         icon = Icons.Rounded.BlurOn,
-                                                        label = strings.blurChipLabel,
+                                                        label = if (isBlurred) strings.blurChipLabel else "",
+                                                        contentDesc = strings.blurChipLabel,
                                                         selected = isBlurred,
                                                         onClick = {
                                                             scope.launch {
@@ -1355,7 +1357,8 @@ internal fun FloatingBoardWindowRoot(
                                                 if (settings.showCardPixelation) {
                                                     CompactOverlayMenuChip(
                                                         icon = Icons.Rounded.GridOn,
-                                                        label = if (isPix) formatPixelGridLabel(selectedImage.pixelDim) else strings.cardsPixelationDesc,
+                                                        label = if (isPix) formatPixelGridLabel(selectedImage.pixelDim) else "",
+                                                        contentDesc = strings.cardsPixelationDesc,
                                                         selected = isPix,
                                                         onClick = {
                                                             scope.launch {
@@ -1722,8 +1725,10 @@ private fun CompactOverlayMenuChip(
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    contentDesc: String? = null,
     selected: Boolean = false
 ) {
+    val hasLabel = label.isNotBlank()
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(10.dp),
@@ -1732,12 +1737,20 @@ private fun CompactOverlayMenuChip(
             width = 0.75.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = modifier.heightIn(min = 32.dp)
+        modifier = modifier
+            .heightIn(min = 32.dp)
+            .then(
+                if (!hasLabel && !contentDesc.isNullOrBlank()) {
+                    Modifier.semantics { contentDescription = contentDesc }
+                } else {
+                    Modifier
+                }
+            )
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = if (hasLabel) 8.dp else 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (hasLabel) 5.dp else 0.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -1745,14 +1758,16 @@ private fun CompactOverlayMenuChip(
                 tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(14.dp)
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (hasLabel) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1973,7 +1988,7 @@ private fun InlineFloatingNoteEditor(
 }
 
 @Composable
-private fun CompactOverlayIconBtn(
+internal fun CompactOverlayIconBtn(
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -2185,7 +2200,7 @@ internal fun FloatingBoardUnlockPillContent(
  * Draws a deterministic multi-layer rounded drop shadow that fades strictly to alpha 0
  * inside [inset], avoiding square WindowManager surface clipping across all screen positions.
  */
-private fun Modifier.drawSoftRoundedShadow(
+internal fun Modifier.drawSoftRoundedShadow(
     inset: Dp,
     cornerRadius: Dp,
     spread: Dp = 6.dp,
@@ -2225,7 +2240,7 @@ private fun Modifier.drawSoftRoundedShadow(
  * Draws a smooth radial-gradient circular shadow guaranteed to reach alpha 0 strictly
  * before touching the WindowManager overlay bounds.
  */
-private fun Modifier.drawSoftCircleShadow(
+internal fun Modifier.drawSoftCircleShadow(
     circleDiameter: Dp,
     spread: Dp = 8.dp,
     yOffset: Dp = 1.5.dp,
