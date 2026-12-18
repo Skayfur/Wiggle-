@@ -250,7 +250,8 @@ fun CommissionsScreen(
                             style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
-                            softWrap = false
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -322,7 +323,9 @@ fun CommissionsScreen(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.testTag("commissions_header_title")
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .testTag("commissions_header_title")
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -635,7 +638,6 @@ fun CommissionsScreen(
                     }
                 }
             }
-        }
         }
     }
 }
@@ -1313,6 +1315,7 @@ private fun StudioCommissionChecklistDialog(
                     }
                 }
             }
+        }
         }
     }
 }

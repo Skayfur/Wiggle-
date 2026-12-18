@@ -1094,7 +1094,7 @@ private fun InlineTabColorPickerPane(
     }
 
     LazyColumn(
-        modifier = modifier,
+        modifier = modifier.testTag("tab_theme_color_picker_list"),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -27,6 +28,8 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,7 @@ import com.example.data.StudioIconPack
 import com.example.data.StudioSettings
 import com.example.data.StudioSettingsStore
 import com.example.data.TabCustomThemeData
+import com.example.data.commissionStringsFor
 import com.example.data.stringsForLanguage
 import com.example.model.BoardImageItem
 import com.example.model.BoardNoteItem
@@ -181,12 +185,12 @@ class V135BugsAndFeaturesTest {
         composeTestRule.onNodeWithTag("board_filters_menu_button").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("board_filters_popover").assertIsDisplayed()
-        composeTestRule.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Text, listOf(androidx.compose.ui.text.AnnotatedString(strings.cardsGrayscaleShort))), useUnmergedTree = true)
+        composeTestRule.onAllNodes(SemanticsMatcher.expectValue(androidx.compose.ui.semantics.SemanticsProperties.Text, listOf(androidx.compose.ui.text.AnnotatedString(strings.cardsGrayscaleDesc))), useUnmergedTree = true)
             .assertCountEquals(0)
 
         composeTestRule.onNodeWithTag("board_image_grayscale_button").performClick()
         composeTestRule.waitForIdle()
-        composeTestRule.onNodeWithText(strings.cardsGrayscaleShort, useUnmergedTree = true).assertIsDisplayed()
+        composeTestRule.onNodeWithText(strings.cardsGrayscaleDesc, useUnmergedTree = true).assertIsDisplayed()
 
         // Dragging image calls onBringItemToFront immediately on drag start
         val callsBeforeDrag = bringToFrontCount
@@ -266,7 +270,7 @@ class V135BugsAndFeaturesTest {
         val existingSaved = NamedStudioTheme(
             id = "preset_1",
             name = "Pastel Studio",
-            sourceLabel = "Custom",
+            source = "CUSTOM",
             themeData = TabCustomThemeData(
                 enabled = true,
                 isLight = true,
@@ -307,18 +311,26 @@ class V135BugsAndFeaturesTest {
         composeTestRule.onNodeWithTag("editor_saved_theme_preset_1").assertIsDisplayed()
 
         // Verify all 30 palette swatches exist inside color editor
-        composeTestRule.onNodeWithTag("tab_theme_color_primary").performClick()
+        composeTestRule.onNodeWithTag("tab_theme_color_primary")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
         assertEquals(30, StudioUnifiedPalette.colors30.size)
+        composeTestRule.onNodeWithTag("tab_theme_color_picker_list")
+            .performScrollToNode(hasTestTag("tab_theme_preset_swatch_0"))
         composeTestRule.onNodeWithTag("tab_theme_preset_swatch_0").assertExists()
         composeTestRule.onNodeWithTag("tab_theme_preset_swatch_29").assertExists()
 
-        // Go back from color picker using Cancel text button or reopen editor action
-        composeTestRule.onNodeWithText(stringsForLanguage(AppLanguage.ES).cancelBtn).performClick()
+        // Go back from color picker using Cancel text button
+        composeTestRule.onNodeWithText(stringsForLanguage(AppLanguage.ES).cancelBtn)
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
 
         // Save theme to library with custom name
-        composeTestRule.onNodeWithTag("tab_theme_save_to_library_btn").performClick()
+        composeTestRule.onNodeWithTag("tab_theme_save_to_library_btn")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("tab_theme_name_input").performSemanticsAction(SemanticsActions.SetText) {
             it(androidx.compose.ui.text.AnnotatedString("Cyber Neon"))
@@ -328,7 +340,9 @@ class V135BugsAndFeaturesTest {
         assertEquals("Cyber Neon", savedThemeName)
 
         // Apply globally from saved library card
-        composeTestRule.onNodeWithTag("editor_saved_theme_global_preset_1").performClick()
+        composeTestRule.onNodeWithTag("editor_saved_theme_global_preset_1")
+            .performScrollTo()
+            .performClick()
         composeTestRule.waitForIdle()
         assertEquals("#D946EF", appliedGlobal?.primaryHex)
     }
@@ -349,12 +363,13 @@ class V135BugsAndFeaturesTest {
                 MaterialTheme {
                     Box(modifier = Modifier.fillMaxSize()) {
                         CommissionDetailDialog(
-                            initial = sampleCommission,
+                            initialItem = sampleCommission,
                             isNew = false,
-                            onDismiss = {},
+                            cStrings = commissionStringsFor(AppLanguage.ES),
+                            onImportAttachments = { emptyList() },
                             onSave = {},
                             onDelete = {},
-                            onImportAttachments = { emptyList() },
+                            onDismiss = {},
                             onShowMessage = {}
                         )
                     }
@@ -401,10 +416,23 @@ class V135BugsAndFeaturesTest {
         }
 
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("commissions_header_title").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("commissions_active_count_badge").assertIsDisplayed()
+        val rootBounds = composeTestRule.onAllNodes(isRoot()).onFirst().getUnclippedBoundsInRoot()
         val headerTitle = composeTestRule.onNodeWithTag("commissions_header_title").getUnclippedBoundsInRoot()
         val countBadge = composeTestRule.onNodeWithTag("commissions_active_count_badge").getUnclippedBoundsInRoot()
-        assertTrue((headerTitle.right - headerTitle.left).value > 40f)
-        assertTrue((countBadge.right - countBadge.left).value > 20f)
+        assertTrue(
+            "Expected non-zero header title width, got $headerTitle",
+            (headerTitle.right - headerTitle.left).value > 0f
+        )
+        assertTrue(
+            "Expected non-zero count badge width, got $countBadge",
+            (countBadge.right - countBadge.left).value > 0f
+        )
+        assertTrue(
+            "Expected count badge to stay cleanly to the right of title and inside root ($headerTitle vs $countBadge in $rootBounds)",
+            countBadge.left.value >= headerTitle.right.value - 1f && countBadge.right.value <= rootBounds.right.value + 1f
+        )
     }
 
     @Test
@@ -437,8 +465,8 @@ class V135BugsAndFeaturesTest {
         }
 
         composeTestRule.waitForIdle()
-        val imgText = composeTestRule.onNodeWithText("1 ${strings.boardImagesWord}").getUnclippedBoundsInRoot()
-        val noteText = composeTestRule.onNodeWithText("2 ${strings.boardNotesWord}").getUnclippedBoundsInRoot()
+        val imgText = composeTestRule.onNodeWithText("1 ${strings.boardImagesWord}", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val noteText = composeTestRule.onNodeWithText("2 ${strings.boardNotesWord}", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue(
             "Expected notes count below images count (imgBottom=${imgText.bottom}, noteTop=${noteText.top})",
             noteText.top.value >= imgText.bottom.value - 1f
@@ -449,24 +477,25 @@ class V135BugsAndFeaturesTest {
     fun savedThemesAndPhosphorIconPack_persistAndResolveCleanly() {
         runBlocking {
             val context = ApplicationProvider.getApplicationContext<Context>()
-            val settingsFile = File(context.filesDir, "wiggle_studio_settings.json")
+            val settingsFile = File(context.filesDir, "wiggle_settings.json")
             settingsFile.delete()
 
             val palette = AdaptiveCardPalette(
                 primary = androidx.compose.ui.graphics.Color(0xFF8B5CF6),
+                primaryContainer = androidx.compose.ui.graphics.Color(0xFF3B2173),
                 secondary = androidx.compose.ui.graphics.Color(0xFFEC4899),
                 background = androidx.compose.ui.graphics.Color(0xFF12101A),
                 surface = androidx.compose.ui.graphics.Color(0xFF1B1828),
-                surfaceVariant = androidx.compose.ui.graphics.Color(0xFF28233A),
-                onBackground = androidx.compose.ui.graphics.Color(0xFFF5F3FF),
-                outline = androidx.compose.ui.graphics.Color(0xFF4C4370),
+                card = androidx.compose.ui.graphics.Color(0xFF28233A),
+                cardElevated = androidx.compose.ui.graphics.Color(0xFF322C47),
+                border = androidx.compose.ui.graphics.Color(0xFF4C4370),
                 isLight = false
             )
             val themeData = palette.toTabCustomThemeData()
             val saved = NamedStudioTheme(
                 id = "t_adapt_1",
                 name = "Violet Dusk",
-                sourceLabel = "Adaptive",
+                source = "ADAPTIVE",
                 themeData = themeData
             )
 

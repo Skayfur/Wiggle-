@@ -161,6 +161,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -1626,6 +1627,8 @@ fun PureRefBoardScreen(
         val quantizedGroupLayoutZoom by remember {
             derivedStateOf { minOf((boardZoom * 4f).roundToInt().coerceAtLeast(1) / 4f, 1f) }
         }
+        var activeDraggedImageId by remember(activeBoard.id) { mutableStateOf<String?>(null) }
+        var activeDraggedNoteId by remember(activeBoard.id) { mutableStateOf<String?>(null) }
         sortedGroups.forEach { group ->
             val isSelected = selection == BoardSelection.Group(group.id)
             if (!isSelected && group.id !in visibleGroupIds) return@forEach
@@ -1661,6 +1664,7 @@ fun PureRefBoardScreen(
 
                 Box(
                     modifier = Modifier
+                        .zIndex(0f)
                         .graphicsLayer {
                             val z = boardZoom
                             translationX = group.x * z * densityPx + boardPanX
@@ -1807,6 +1811,7 @@ fun PureRefBoardScreen(
                     val highlightColor = MaterialTheme.colorScheme.primary
                     Box(
                         modifier = Modifier
+                            .zIndex(if (activeDraggedImageId == item.id) 250f else 10f)
                             .graphicsLayer {
                                 val z = boardZoom
                                 translationX = item.x * z * densityPx + boardPanX
@@ -1854,6 +1859,7 @@ fun PureRefBoardScreen(
                                     },
                                     onDragStart = {
                                         onRecordDragSnapshot()
+                                        activeDraggedImageId = latestItem.id
                                         rawX = latestItem.x
                                         rawY = latestItem.y
                                         prevSelection = selection
@@ -1866,6 +1872,7 @@ fun PureRefBoardScreen(
                                         }
                                     },
                                     onDragEnd = {
+                                        activeDraggedImageId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) {
@@ -1874,12 +1881,14 @@ fun PureRefBoardScreen(
                                         onPersistBoard()
                                     },
                                     onDragCancel = {
+                                        activeDraggedImageId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) selection = prevSelection
                                         onCancelDragSnapshot()
                                     },
                                     onMultiTouchAbort = {
+                                        activeDraggedImageId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) selection = prevSelection
@@ -2554,6 +2563,7 @@ fun PureRefBoardScreen(
                 )
                 Box(
                     modifier = Modifier
+                        .zIndex(100f)
                         .graphicsLayer {
                             val z = boardZoom
                             val es = if (layoutZoom > 0f) z / layoutZoom else 1f
@@ -2697,6 +2707,7 @@ fun PureRefBoardScreen(
 
                     Surface(
                         modifier = Modifier
+                            .zIndex(if (activeDraggedNoteId == note.id) 260f else 200f)
                             .graphicsLayer {
                                 val z = boardZoom
                                 val es = if (layoutZoom > 0f) z / layoutZoom else 1f
@@ -2743,6 +2754,7 @@ fun PureRefBoardScreen(
                                     },
                                     onDragStart = {
                                         onRecordDragSnapshot()
+                                        activeDraggedNoteId = latestNote.id
                                         rawX = latestNote.x
                                         rawY = latestNote.y
                                         prevSelection = selection
@@ -2755,6 +2767,7 @@ fun PureRefBoardScreen(
                                         }
                                     },
                                     onDragEnd = {
+                                        activeDraggedNoteId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) {
@@ -2763,12 +2776,14 @@ fun PureRefBoardScreen(
                                         onPersistBoard()
                                     },
                                     onDragCancel = {
+                                        activeDraggedNoteId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) selection = prevSelection
                                         onCancelDragSnapshot()
                                     },
                                     onMultiTouchAbort = {
+                                        activeDraggedNoteId = null
                                         snapGuideX = null
                                         snapGuideY = null
                                         if (!latestMultiSelectMode) selection = prevSelection
@@ -4093,6 +4108,7 @@ fun PureRefBoardScreen(
                                         icon = Icons.Rounded.Contrast,
                                         label = strings.cardsGrayscaleDesc,
                                         selected = selectedImage.isGrayscale,
+                                        showLabel = selectedImage.isGrayscale,
                                         onClick = { onToggleGrayscale(selectedImage.id) },
                                         modifier = Modifier.testTag("board_image_grayscale_button")
                                     )
@@ -4101,6 +4117,7 @@ fun PureRefBoardScreen(
                                             icon = Icons.Rounded.BlurOn,
                                             label = strings.blurChipLabel,
                                             selected = isBlurred,
+                                            showLabel = isBlurred,
                                             onClick = { onToggleBlur(selectedImage.id) },
                                             modifier = Modifier.testTag("board_image_blur_button")
                                         )
@@ -4130,6 +4147,7 @@ fun PureRefBoardScreen(
                                         icon = Icons.Rounded.GridOn,
                                         label = if (isPix) formatPixelGridLabel(selectedImage.pixelDim) else strings.cardsPixelationDesc,
                                         selected = isPix,
+                                        showLabel = isPix,
                                         onClick = { onCyclePixelDim(selectedImage.id) },
                                         modifier = Modifier.testTag("board_image_pixel_button")
                                     )
@@ -4229,23 +4247,36 @@ fun PureRefBoardScreen(
                         }
                     }
                 }
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-                ) {
-                    Text(
-                        text = if (isSelYouTube) {
-                            selectedImage.youtubeTitle?.takeIf { it.isNotBlank() } ?: strings.youtubeVideoBadge
-                        } else {
-                            strings.boardDoubleTapFullscreenHint
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp)
-                    )
+                var showDoubleTapHint by remember(selectedImage.id, isSelYouTube) {
+                    mutableStateOf(true)
+                }
+                LaunchedEffect(selectedImage.id, isSelYouTube) {
+                    if (!isSelYouTube) {
+                        showDoubleTapHint = true
+                        delay(3000L)
+                        showDoubleTapHint = false
+                    }
+                }
+                if (isSelYouTube || showDoubleTapHint) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.90f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier.testTag("board_double_tap_hint")
+                    ) {
+                        Text(
+                            text = if (isSelYouTube) {
+                                selectedImage.youtubeTitle?.takeIf { it.isNotBlank() } ?: strings.youtubeVideoBadge
+                            } else {
+                                strings.boardDoubleTapFullscreenHint
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = if (isCompactLandscape) 2.dp else 4.dp)
+                        )
+                    }
                 }
                 Surface(
                     shape = RoundedCornerShape(20.dp),
@@ -5286,6 +5317,7 @@ private fun BoardMenuActionChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    showLabel: Boolean = true,
     leadingContent: (@Composable () -> Unit)? = null
 ) {
     Surface(
@@ -5296,31 +5328,35 @@ private fun BoardMenuActionChip(
             width = 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
         ),
-        modifier = modifier.heightIn(min = 48.dp)
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = if (showLabel) 12.dp else 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (showLabel) 6.dp else 0.dp)
         ) {
             if (leadingContent != null) {
                 leadingContent()
             } else if (icon != null) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = null,
+                    contentDescription = if (showLabel) null else label,
                     tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(18.dp)
                 )
             }
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (showLabel) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

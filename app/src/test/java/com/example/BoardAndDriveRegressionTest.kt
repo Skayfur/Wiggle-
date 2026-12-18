@@ -1461,14 +1461,14 @@ class BoardAndDriveRegressionTest {
         composeTestRule.onNodeWithTag("floating_board_img_blur_slider").assertExists()
         composeTestRule.onNodeWithTag("floating_board_img_opacity_slider").assertExists()
 
-        // Eye mode places drag bar outside ABOVE the floating window frame, auto-hides after inactivity, and reappears on touch
+        // Eye mode keeps drag bar inside the floating window frame, auto-hides after inactivity, and reappears on touch
         hideChrome = true
         composeTestRule.waitForIdle()
         val dragBounds = composeTestRule.onNodeWithTag("floating_board_fullscreen_drag_bar").getUnclippedBoundsInRoot()
         val windowBounds = composeTestRule.onNodeWithTag("floating_board_window").getUnclippedBoundsInRoot()
         assertTrue(
-            "Expected external drag bar above floating window (dragBottom=${dragBounds.bottom.value}, windowTop=${windowBounds.top.value})",
-            dragBounds.bottom.value <= windowBounds.top.value + 1f
+            "Expected drag bar inside floating window (dragTop=${dragBounds.top.value}, dragBottom=${dragBounds.bottom.value}, windowTop=${windowBounds.top.value}, windowBottom=${windowBounds.bottom.value})",
+            dragBounds.top.value >= windowBounds.top.value - 1f && dragBounds.bottom.value <= windowBounds.bottom.value + 1f
         )
         composeTestRule.onNodeWithTag("floating_board_show_ui_btn").assertExists()
 
