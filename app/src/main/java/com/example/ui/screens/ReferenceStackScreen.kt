@@ -26,8 +26,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -4135,7 +4137,7 @@ private fun SwipeableReferenceCard(
 }
 
 @Composable
-private fun FullscreenReferenceDialog(
+internal fun FullscreenReferenceDialog(
     visible: Boolean,
     card: ReferenceCard?,
     importedFonts: List<ImportedFontItem>,
@@ -4176,6 +4178,26 @@ private fun FullscreenReferenceDialog(
     var panX by remember(activeCardId) { mutableFloatStateOf(0f) }
     var panY by remember(activeCardId) { mutableFloatStateOf(0f) }
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    val swipeOffsetX = remember { Animatable(0f) }
+    var pendingSwipeEntryDir by remember { mutableIntStateOf(0) }
+    val swipeScope = rememberCoroutineScope()
+    val latestHasMultiple by rememberUpdatedState(hasMultipleCards)
+    val latestOnPrev by rememberUpdatedState(onPreviousCard)
+    val latestOnNext by rememberUpdatedState(onNextCard)
+
+    LaunchedEffect(activeCardId) {
+        val dir = pendingSwipeEntryDir
+        pendingSwipeEntryDir = 0
+        if (dir != 0 && containerSize.width > 0) {
+            swipeOffsetX.snapTo(dir * (containerSize.width * 0.28f))
+            swipeOffsetX.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(durationMillis = 190, easing = FastOutSlowInEasing)
+            )
+        } else {
+            swipeOffsetX.snapTo(0f)
+        }
+    }
 
     StudioOverlayPortal(
         key = "ref_fullscreen",
@@ -4246,26 +4268,109 @@ private fun FullscreenReferenceDialog(
                             zoom = 1f
                             panX = 0f
                             panY = 0f
+                            swipeScope.launch { swipeOffsetX.animateTo(0f, tween(140)) }
                         }
                     )
                 }
                 .pointerInput(currentCard.id) {
-                    detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                        val oldZoom = zoom
-                        val nextZoom = (oldZoom * gestureZoom).coerceIn(1f, 5f)
-                        if (nextZoom <= 1.001f) {
-                            zoom = 1f
-                            panX = 0f
-                            panY = 0f
-                        } else {
-                            val ratio = nextZoom / oldZoom
-                            val centerX = containerSize.width / 2f
-                            val centerY = containerSize.height / 2f
-                            val offsetX = centroid.x - centerX
-                            val offsetY = centroid.y - centerY
-                            zoom = nextZoom
-                            panX = (panX - offsetX) * ratio + offsetX + pan.x
-                            panY = (panY - offsetY) * ratio + offsetY + pan.y
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        var totalDragX = 0f
+                        var totalDragY = 0f
+                        var isHorizontalSwipe = false
+                        var isMultiTouch = false
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            if (pressedChanges.isEmpty()) break
+
+                            if (pressedChanges.size >= 2) {
+                                isMultiTouch = true
+                                isHorizontalSwipe = false
+                                val gestureZoom = event.calculateZoom()
+                                val pan = event.calculatePan()
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                val oldZoom = zoom
+                                val nextZoom = (oldZoom * gestureZoom).coerceIn(1f, 5f)
+                                if (nextZoom <= 1.001f) {
+                                    zoom = 1f
+                                    panX = 0f
+                                    panY = 0f
+                                } else {
+                                    val ratio = nextZoom / oldZoom
+                                    val centerX = containerSize.width / 2f
+                                    val centerY = containerSize.height / 2f
+                                    val offsetX = centroid.x - centerX
+                                    val offsetY = centroid.y - centerY
+                                    zoom = nextZoom
+                                    panX = (panX - offsetX) * ratio + offsetX + pan.x
+                                    panY = (panY - offsetY) * ratio + offsetY + pan.y
+                                }
+                                if (swipeOffsetX.value != 0f) {
+                                    swipeScope.launch { swipeOffsetX.snapTo(0f) }
+                                }
+                                event.changes.forEach { it.consume() }
+                            } else if (!isMultiTouch) {
+                                val change = pressedChanges.first()
+                                val delta = change.position - change.previousPosition
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                if (zoom > 1.02f) {
+                                    panX += delta.x
+                                    panY += delta.y
+                                    change.consume()
+                                } else {
+                                    totalDragX += delta.x
+                                    totalDragY += delta.y
+                                    if (!isHorizontalSwipe &&
+                                        kotlin.math.abs(totalDragX) > touchSlop &&
+                                        kotlin.math.abs(totalDragX) > kotlin.math.abs(totalDragY) * 1.15f
+                                    ) {
+                                        isHorizontalSwipe = true
+                                    }
+                                    if (isHorizontalSwipe) {
+                                        val damped = if (latestHasMultiple) totalDragX else totalDragX * 0.25f
+                                        swipeScope.launch { swipeOffsetX.snapTo(damped) }
+                                        change.consume()
+                                    }
+                                }
+                            }
+                        }
+
+                        if (!isMultiTouch && zoom <= 1.02f && isHorizontalSwipe) {
+                            val vx = velocityTracker.calculateVelocity().x
+                            val distThreshold = (containerSize.width * 0.20f).coerceIn(110f, 240f)
+                            val swipeNext = latestHasMultiple && (
+                                totalDragX <= -distThreshold ||
+                                    (vx <= -650f && totalDragX < -touchSlop * 2f)
+                                )
+                            val swipePrev = latestHasMultiple && (
+                                totalDragX >= distThreshold ||
+                                    (vx >= 650f && totalDragX > touchSlop * 2f)
+                                )
+                            when {
+                                swipeNext -> {
+                                    pendingSwipeEntryDir = 1
+                                    latestOnNext()
+                                }
+                                swipePrev -> {
+                                    pendingSwipeEntryDir = -1
+                                    latestOnPrev()
+                                }
+                                else -> {
+                                    swipeScope.launch {
+                                        swipeOffsetX.animateTo(
+                                            0f,
+                                            spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow)
+                                        )
+                                    }
+                                }
+                            }
+                        } else if (swipeOffsetX.value != 0f) {
+                            swipeScope.launch { swipeOffsetX.animateTo(0f, tween(140)) }
                         }
                     }
                 }
@@ -4277,13 +4382,14 @@ private fun FullscreenReferenceDialog(
                 .background(Color(0xFF070709))
                 .onSizeChanged { containerSize = it }
                 .then(gestureMod)
+                .testTag("ref_fullscreen_viewer")
         ) {
             val quarterTurnSwapped = (rotationDeg.roundToInt() / 90) % 2 != 0
             BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        translationX = panX
+                        translationX = panX + swipeOffsetX.value
                         translationY = panY
                         scaleX = zoom
                         scaleY = zoom
@@ -4553,15 +4659,6 @@ private fun FullscreenReferenceDialog(
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (hasMultipleCards) {
-                            IconButton(onClick = onPreviousCard) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = strings.cardsPrevDesc,
-                                    tint = Color.White
-                                )
-                            }
-                        }
                         IconButton(onClick = onToggleMirror) {
                             Icon(
                                 imageVector = Icons.Rounded.Flip,
@@ -4646,15 +4743,6 @@ private fun FullscreenReferenceDialog(
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
                                     contentDescription = strings.sendToTextTabBtn,
-                                    tint = Color.White
-                                )
-                            }
-                        }
-                        if (hasMultipleCards) {
-                            IconButton(onClick = onNextCard) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = strings.cardsNextDesc,
                                     tint = Color.White
                                 )
                             }

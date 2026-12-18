@@ -500,20 +500,28 @@ class V135BugsAndFeaturesTest {
                 themeData = themeData
             )
 
+            assertEquals(StudioIconPack.PHOSPHOR, StudioSettings().iconPack)
+
+            // Legacy settings saved without iconPackSchemaVersion default-migrate once to PHOSPHOR
+            settingsFile.writeText("""{"iconPack":"MATERIAL"}""")
+            val migrated = StudioSettingsStore(context)
+            assertEquals(StudioIconPack.PHOSPHOR, migrated.settings.value.iconPack)
+            settingsFile.delete()
+
             val store1 = StudioSettingsStore(context)
             store1.update {
                 it.copy(
                     themeMode = AppThemeMode.CUSTOM_SAVED,
                     globalCustomTheme = themeData,
                     savedThemes = listOf(saved),
-                    iconPack = StudioIconPack.PHOSPHOR
+                    iconPack = StudioIconPack.MATERIAL
                 )
             }
 
             val store2 = StudioSettingsStore(context)
             val reloaded = store2.settings.value
             assertEquals(AppThemeMode.CUSTOM_SAVED, reloaded.themeMode)
-            assertEquals(StudioIconPack.PHOSPHOR, reloaded.iconPack)
+            assertEquals(StudioIconPack.MATERIAL, reloaded.iconPack)
             assertEquals("Violet Dusk", reloaded.savedThemes.firstOrNull()?.name)
             assertEquals(themeData.primaryHex, reloaded.globalCustomTheme?.primaryHex)
             settingsFile.delete()

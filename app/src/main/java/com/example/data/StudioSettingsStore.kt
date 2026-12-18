@@ -46,7 +46,7 @@ enum class StudioIconPack {
 
     companion object {
         fun fromKey(raw: String?): StudioIconPack =
-            entries.firstOrNull { it.name == raw } ?: MATERIAL
+            entries.firstOrNull { it.name == raw } ?: PHOSPHOR
     }
 }
 
@@ -327,7 +327,7 @@ data class StudioSettings(
     val tabCustomThemes: Map<String, TabCustomThemeData> = emptyMap(),
     val savedThemes: List<NamedStudioTheme> = emptyList(),
     val globalCustomTheme: TabCustomThemeData? = null,
-    val iconPack: StudioIconPack = StudioIconPack.MATERIAL
+    val iconPack: StudioIconPack = StudioIconPack.PHOSPHOR
 ) {
     fun effectiveLanguage(locale: Locale = Locale.getDefault()): AppLanguage =
         if (followSystemLanguage) AppLanguage.fromLocale(locale) else language
@@ -486,7 +486,13 @@ class StudioSettingsStore(context: Context) {
             val parsedGlobalCustomTheme = obj.optJSONObject("globalCustomTheme")?.let {
                 parseTabCustomThemeJson(it).copy(enabled = true)
             }
-            val parsedIconPack = StudioIconPack.fromKey(obj.optString("iconPack", StudioIconPack.MATERIAL.name))
+            val iconPackSchemaVersion = obj.optInt("iconPackSchemaVersion", 1)
+            val rawIconPack = obj.optString("iconPack", StudioIconPack.PHOSPHOR.name)
+            val parsedIconPack = if (iconPackSchemaVersion < 2 && rawIconPack == StudioIconPack.MATERIAL.name) {
+                StudioIconPack.PHOSPHOR
+            } else {
+                StudioIconPack.fromKey(rawIconPack)
+            }
             val fontSchemaVersion = obj.optInt("fontSchemaVersion", 1)
             val blurSchemaVersion = obj.optInt("blurSchemaVersion", 1)
             val filterPngSchemaVersion = obj.optInt("filterPngSchemaVersion", 1)
@@ -699,6 +705,7 @@ class StudioSettingsStore(context: Context) {
                     put("globalCustomTheme", tabCustomThemeToJson(globalTheme))
                 }
                 put("iconPack", settings.iconPack.name)
+                put("iconPackSchemaVersion", 2)
                 put("tabsSchemaVersion", 6)
                 put("themeSchemaVersion", 2)
                 put("languageSchemaVersion", 2)

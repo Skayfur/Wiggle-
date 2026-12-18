@@ -337,7 +337,7 @@ import com.adamglin.phosphoricons.regular.TextAa as RegularTextAa
 import com.example.StudioTab
 import com.example.data.StudioIconPack
 
-val LocalStudioIconPack = staticCompositionLocalOf { StudioIconPack.MATERIAL }
+val LocalStudioIconPack = staticCompositionLocalOf { StudioIconPack.PHOSPHOR }
 
 private val phosphorMap: Map<ImageVector, ImageVector> by lazy {
     mapOf(

@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
@@ -147,11 +148,39 @@ class CommissionsAndFloatingImagesTest {
         assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(0.25f, isTouchLocked = false), 0.001f)
         assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(0.50f, isTouchLocked = false), 0.001f)
         assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = false), 0.001f)
+        assertFalse(FloatingImagesService.shouldUseNotTouchableFlag(0.50f, isTouchLocked = false))
 
-        // Touch-locked passthrough windows cap at 0.80f to avoid Android 12+ untrusted-touch issues
-        assertEquals(0.80f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = true), 0.001f)
+        // Touch-locked windows above 0.80f stay full opacity in WindowManager (Compose applies exact opacity)
+        // and avoid FLAG_NOT_TOUCHABLE so Android 12+ never dims 100% opaque windows down to 0.80f.
+        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(1.0f, isTouchLocked = true), 0.001f)
+        assertEquals(1.0f, FloatingImagesService.computeSafeWindowAlpha(0.90f, isTouchLocked = true), 0.001f)
+        assertFalse(FloatingImagesService.shouldUseNotTouchableFlag(1.0f, isTouchLocked = true))
+        assertFalse(FloatingImagesService.shouldUseNotTouchableFlag(0.90f, isTouchLocked = true))
+
+        // Touch-locked passthrough windows at <= 0.80f preserve exact user opacity in params.alpha + FLAG_NOT_TOUCHABLE
+        assertEquals(0.80f, FloatingImagesService.computeSafeWindowAlpha(0.80f, isTouchLocked = true), 0.001f)
         assertEquals(0.50f, FloatingImagesService.computeSafeWindowAlpha(0.50f, isTouchLocked = true), 0.001f)
         assertEquals(0.25f, FloatingImagesService.computeSafeWindowAlpha(0.25f, isTouchLocked = true), 0.001f)
+        assertTrue(FloatingImagesService.shouldUseNotTouchableFlag(0.80f, isTouchLocked = true))
+        assertTrue(FloatingImagesService.shouldUseNotTouchableFlag(0.50f, isTouchLocked = true))
+        assertTrue(FloatingImagesService.shouldUseNotTouchableFlag(0.25f, isTouchLocked = true))
+
+        // Drag proxy never uses FLAG_NOT_TOUCHABLE so Android 12+ / OEMs never dim dragged images
+        val flagsWithUntouchable = android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        val proxyFlags = FloatingImagesService.computeDragProxyFlags(flagsWithUntouchable)
+        assertEquals(0, proxyFlags and android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+        assertTrue((proxyFlags and android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) != 0)
+
+        // Z-order rotation helper brings touched window to tail without removing views
+        assertEquals(
+            listOf("b", "c", "a"),
+            FloatingImagesService.rotateFrontZOrder(listOf("a", "b", "c"), "a")
+        )
+        assertEquals(
+            listOf("a", "b", "c"),
+            FloatingImagesService.rotateFrontZOrder(listOf("a", "b", "c"), "c")
+        )
     }
 
     @Test
@@ -662,6 +691,202 @@ class CommissionsAndFloatingImagesTest {
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("floating_img_close_win_1").assertIsDisplayed().performClick()
         assertEquals(1, closeCount)
+    }
+
+    @Test
+    fun floatingImageWindowContent_gestureHooksFireAroundBringToFront_withoutSwappingOtherWindow() {
+        val strings = stringsForLanguage(AppLanguage.ES)
+        var sessions by mutableStateOf(
+            listOf(
+                FloatingImageWindowState(
+                    id = "img_a",
+                    filePath = "/tmp/nonexistent_a.jpg",
+                    aspectRatio = 1f,
+                    rect = FloatingWindowRect(20, 120, 320, 320),
+                    controlsVisible = true
+                ),
+                FloatingImageWindowState(
+                    id = "img_b",
+                    filePath = "/tmp/nonexistent_b.jpg",
+                    aspectRatio = 1f,
+                    rect = FloatingWindowRect(80, 160, 320, 320),
+                    controlsVisible = true
+                )
+            )
+        )
+        val events = mutableListOf<String>()
+        val movedIds = mutableListOf<String>()
+        val initialBRect = sessions.first { it.id == "img_b" }.rect
+
+        fun moveWindow(id: String, nx: Int, ny: Int) {
+            movedIds += id
+            sessions = sessions.map { s ->
+                if (s.id == id) s.copy(rect = s.rect.copy(x = nx, y = ny)) else s
+            }
+        }
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides strings) {
+                MaterialTheme {
+                    Column(modifier = Modifier.size(300.dp, 620.dp)) {
+                        sessions.forEach { winState ->
+                            Box(modifier = Modifier.size(220.dp, 220.dp)) {
+                                FloatingImageWindowContent(
+                                    state = winState,
+                                    onGetStartRect = { winState.rect },
+                                    onGetBubblePos = { 0 to 0 },
+                                    onMoveTo = { nx, ny -> moveWindow(winState.id, nx, ny) },
+                                    onMoveBubbleTo = { _, _ -> },
+                                    onResizeBy = { _, _, _ -> },
+                                    onToggleMirror = {},
+                                    onToggleGrayscale = {},
+                                    onOpacityChange = {},
+                                    onToggleMinimized = {},
+                                    onToggleTouchLock = {},
+                                    onClose = {},
+                                    onBringToFront = { events += "front:${winState.id}" },
+                                    onGestureStart = { events += "start:${winState.id}" },
+                                    onGestureEnd = { events += "end:${winState.id}" },
+                                    onTapBodyForId = { tid ->
+                                        sessions = sessions.map { s ->
+                                            if (s.id == tid) s.copy(controlsVisible = !s.controlsVisible) else s
+                                        }
+                                    },
+                                    onControlsChangedForId = { tid, vis, slider ->
+                                        sessions = sessions.map { s ->
+                                            if (s.id == tid) s.copy(controlsVisible = vis, showOpacitySlider = slider) else s
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Drag img_a: start -> front must fire on ACTION_DOWN, end on ACTION_UP, and img_b must stay untouched.
+        composeTestRule.onNodeWithTag("floating_image_window_img_a").performTouchInput {
+            down(0, androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.4f))
+            advanceEventTime(30L)
+            moveBy(0, androidx.compose.ui.geometry.Offset(60f, 50f))
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(listOf("start:img_a", "front:img_a", "end:img_a"), events)
+        assertTrue(movedIds.isNotEmpty())
+        assertTrue(movedIds.all { it == "img_a" })
+        assertEquals(initialBRect, sessions.first { it.id == "img_b" }.rect)
+
+        // Tap img_b -> toggles controls off and back on cleanly without affecting img_a
+        composeTestRule.onNodeWithTag("floating_image_window_img_b").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertFalse(sessions.first { it.id == "img_b" }.controlsVisible)
+        composeTestRule.onAllNodesWithTag("floating_img_dock_img_b").assertCountEquals(0)
+        assertTrue(sessions.first { it.id == "img_a" }.controlsVisible)
+
+        composeTestRule.onNodeWithTag("floating_image_window_img_b").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertTrue(sessions.first { it.id == "img_b" }.controlsVisible)
+        composeTestRule.onNodeWithTag("floating_img_dock_img_b").assertIsDisplayed()
+    }
+
+    @Test
+    fun fullscreenReferenceDialog_usesHorizontalSwipeInsteadOfBottomArrows() {
+        val strings = stringsForLanguage(AppLanguage.ES)
+        var prevCount = 0
+        var nextCount = 0
+        val card1 = com.example.model.ReferenceCard(
+            id = "rc_1",
+            filePath = "/tmp/nonexistent_rc1.jpg",
+            label = "Card 1",
+            createdAtMillis = 1L
+        )
+        val card2 = com.example.model.ReferenceCard(
+            id = "rc_2",
+            filePath = "/tmp/nonexistent_rc2.jpg",
+            label = "Card 2",
+            createdAtMillis = 2L
+        )
+        var currentCard by mutableStateOf(card1)
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides strings) {
+                MaterialTheme {
+                    com.example.ui.screens.FullscreenReferenceDialog(
+                        visible = true,
+                        card = currentCard,
+                        importedFonts = emptyList(),
+                        formattedTime = "00:30",
+                        timerFontFamily = androidx.compose.ui.text.font.FontFamily.Default,
+                        sessionState = com.example.ui.viewmodel.ReferenceSessionState(),
+                        showTimer = true,
+                        pixelDim = 0,
+                        blurRadius = 0f,
+                        showPixelationToggle = true,
+                        showBlurToggle = true,
+                        enableDoubleReferenceCards = false,
+                        doubleDisplayMode = 0,
+                        onSelectDoubleDisplayMode = {},
+                        onPickSecondaryImage = {},
+                        onClearSecondaryImage = {},
+                        rotationDeg = 0f,
+                        mirrorScaleX = 1f,
+                        grayscaleFilter = null,
+                        hasMultipleCards = true,
+                        onDismiss = {},
+                        onToggleMirror = {},
+                        onRotateRight = {},
+                        onToggleGrayscale = {},
+                        onCyclePixelMode = {},
+                        onToggleBlur = {},
+                        onExportPixelPng = {},
+                        onExportBlurPng = {},
+                        onToggleRunning = {},
+                        onPreviousCard = {
+                            prevCount++
+                            currentCard = card1
+                        },
+                        onNextCard = {
+                            nextCount++
+                            currentCard = card2
+                        }
+                    )
+                }
+            }
+        }
+
+        composeTestRule.waitForIdle()
+        // Bottom prev/next arrow buttons must be removed
+        composeTestRule.onAllNodes(androidx.compose.ui.test.hasContentDescription(strings.cardsPrevDesc))
+            .assertCountEquals(0)
+        composeTestRule.onAllNodes(androidx.compose.ui.test.hasContentDescription(strings.cardsNextDesc))
+            .assertCountEquals(0)
+
+        // Swipe left -> next card
+        composeTestRule.onNodeWithTag("ref_fullscreen_viewer").performTouchInput {
+            down(0, androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.5f))
+            advanceEventTime(20L)
+            moveTo(0, androidx.compose.ui.geometry.Offset(width * 0.2f, height * 0.5f))
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(1, nextCount)
+        assertEquals("rc_2", currentCard.id)
+
+        // Swipe right -> previous card
+        composeTestRule.onNodeWithTag("ref_fullscreen_viewer").performTouchInput {
+            down(0, androidx.compose.ui.geometry.Offset(width * 0.2f, height * 0.5f))
+            advanceEventTime(20L)
+            moveTo(0, androidx.compose.ui.geometry.Offset(width * 0.8f, height * 0.5f))
+            advanceEventTime(20L)
+            up(0)
+        }
+        composeTestRule.waitForIdle()
+        assertEquals(1, prevCount)
+        assertEquals("rc_1", currentCard.id)
     }
 
     @Test
