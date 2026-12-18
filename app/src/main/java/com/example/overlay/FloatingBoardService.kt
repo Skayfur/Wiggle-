@@ -370,6 +370,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             x = initial.x
             y = initial.y
             alpha = windowOpacityState.floatValue.coerceIn(FloatingBoardGeometry.MIN_OPACITY, 1f)
+            windowAnimations = 0
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -708,6 +709,7 @@ class FloatingBoardService : Service(), LifecycleOwner, ViewModelStoreOwner, Sav
             x = px
             y = py
             alpha = 1f
+            windowAnimations = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }

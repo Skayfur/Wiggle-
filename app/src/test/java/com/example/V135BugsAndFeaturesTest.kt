@@ -37,9 +37,10 @@ import androidx.test.core.app.ApplicationProvider
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.fill.Plus
 import com.adamglin.phosphoricons.fill.SquaresFour
+import com.adamglin.phosphoricons.fill.YoutubeLogo
 import com.adamglin.phosphoricons.regular.SquaresFour as RegularSquaresFour
-import com.adamglin.phosphoricons.regular.YoutubeLogo
 import com.example.data.AppLanguage
 import com.example.data.AppThemeMode
 import com.example.data.LocalStudioStrings
@@ -518,8 +519,9 @@ class V135BugsAndFeaturesTest {
             settingsFile.delete()
         }
 
-        // Verify Phosphor icon mappings resolve cleanly (including tab icons & YouTube/Add/Delete)
-        assertEquals(PhosphorIcons.Regular.YoutubeLogo, resolveStudioIcon(Icons.Rounded.SmartDisplay, StudioIconPack.PHOSPHOR))
+        // Verify Phosphor icon mappings resolve cleanly to Fill variants across UI & Regular for unselected nav tabs
+        assertEquals(PhosphorIcons.Fill.YoutubeLogo, resolveStudioIcon(Icons.Rounded.SmartDisplay, StudioIconPack.PHOSPHOR))
+        assertEquals(PhosphorIcons.Fill.Plus, resolveStudioIcon(Icons.Rounded.Add, StudioIconPack.PHOSPHOR))
         assertEquals(Icons.Rounded.Add, resolveStudioIcon(Icons.Rounded.Add, StudioIconPack.MATERIAL))
         assertTrue(resolveStudioIcon(Icons.Rounded.Delete, StudioIconPack.PHOSPHOR) != Icons.Rounded.Delete)
         assertEquals(

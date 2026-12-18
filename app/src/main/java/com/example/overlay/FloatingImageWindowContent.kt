@@ -8,15 +8,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -30,6 +33,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Opacity
 import androidx.compose.material.icons.rounded.OpenInFull
+import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import com.example.ui.components.StudioIcon as Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
@@ -52,8 +56,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.ContentScale
@@ -96,6 +101,7 @@ fun FloatingImageWindowContent(
     onToggleTouchLock: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
+    onRotate90: () -> Unit = {},
     onBringToFront: () -> Unit = {}
 ) {
     if (state.isMinimized) {
@@ -178,6 +184,9 @@ fun FloatingImageWindowContent(
             .padding(FloatingBoardGeometry.WINDOW_SHADOW_PAD_DP.dp)
             .testTag("floating_image_window_${state.id}")
     ) {
+        var lastSuccessPainter by remember(state.id, state.filePath) { mutableStateOf<Painter?>(null) }
+        val isQuarterTurn = FloatingBoardGeometry.isQuarterTurnRotation(state.rotationDeg)
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -185,27 +194,15 @@ fun FloatingImageWindowContent(
                 .graphicsLayer { alpha = contentAlpha }
                 .background(Color.Black.copy(alpha = if (state.isTouchLocked) 0.04f else 0.14f))
         ) {
-            AsyncImage(
-                model = remember(state.filePath) {
-                    ImageRequest.Builder(context)
-                        .data(File(state.filePath))
-                        .crossfade(false)
-                        .build()
-                },
-                contentDescription = strings.floatingImagesTitle,
-                contentScale = ContentScale.Crop,
-                colorFilter = grayFilter,
+            BoxWithConstraints(
+                contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = if (state.isMirrored) -1f else 1f
-                    }
                     .then(
                         if (!state.isTouchLocked) {
                             Modifier.pointerInteropFilter { event ->
                                 when (event.actionMasked) {
                                     MotionEvent.ACTION_DOWN -> {
-                                        latestBringToFront()
                                         dragStartX = event.rawX
                                         dragStartY = event.rawY
                                         startRectMove = latestGetStartRect()
@@ -231,6 +228,7 @@ fun FloatingImageWindowContent(
                                             if (!nextVisible) showOpacitySlider = false
                                         }
                                         interactionNonce++
+                                        latestBringToFront()
                                         true
                                     }
                                     else -> false
@@ -240,7 +238,35 @@ fun FloatingImageWindowContent(
                             Modifier
                         }
                     )
-            )
+            ) {
+                AsyncImage(
+                    model = remember(context, state.filePath) {
+                        ImageRequest.Builder(context)
+                            .data(File(state.filePath))
+                            .memoryCacheKey(state.filePath)
+                            .crossfade(false)
+                            .build()
+                    },
+                    contentDescription = strings.floatingImagesTitle,
+                    contentScale = ContentScale.Crop,
+                    colorFilter = grayFilter,
+                    placeholder = lastSuccessPainter,
+                    error = lastSuccessPainter,
+                    onSuccess = { lastSuccessPainter = it.painter },
+                    modifier = Modifier
+                        .then(
+                            if (isQuarterTurn) {
+                                Modifier.requiredSize(width = maxHeight, height = maxWidth)
+                            } else {
+                                Modifier.fillMaxSize()
+                            }
+                        )
+                        .graphicsLayer {
+                            rotationZ = state.rotationDeg
+                            scaleX = if (state.isMirrored) -1f else 1f
+                        }
+                )
+            }
 
             // Non-blocking selection outline so whole-image dragging keeps working while buttons are shown
             if (controlsVisible && !state.isTouchLocked) {
@@ -249,6 +275,40 @@ fun FloatingImageWindowContent(
                         .fillMaxSize()
                         .border(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.72f), shape)
                 )
+            }
+        }
+
+        // Top-right corner close button (kept clear of the bottom action dock)
+        AnimatedVisibility(
+            visible = controlsVisible && !state.isTouchLocked,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(5.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.95f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .semantics {
+                        contentDescription = strings.closeBtn
+                        role = Role.Button
+                    }
+                    .clickable(onClick = onClose)
+                    .testTag("floating_img_close_${state.id}")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
 
@@ -268,7 +328,9 @@ fun FloatingImageWindowContent(
                     awaitPointerEventScope {
                         while (true) {
                             val ev = awaitPointerEvent(PointerEventPass.Initial)
-                            if (ev.changes.any { it.changedToDownIgnoreConsumed() }) {
+                            if (ev.changes.any { it.changedToUpIgnoreConsumed() } &&
+                                ev.changes.none { it.pressed }
+                            ) {
                                 latestBringToFront()
                             }
                         }
@@ -363,6 +425,16 @@ fun FloatingImageWindowContent(
                             testTag = "floating_img_mirror_${state.id}"
                         )
                         CompactOverlayIconBtn(
+                            icon = Icons.Rounded.Rotate90DegreesCw,
+                            contentDescription = strings.cardsRotateDesc,
+                            active = FloatingBoardGeometry.normalizeRightAngleDeg(state.rotationDeg) != 0f,
+                            onClick = {
+                                interactionNonce++
+                                onRotate90()
+                            },
+                            testTag = "floating_img_rotate_${state.id}"
+                        )
+                        CompactOverlayIconBtn(
                             icon = Icons.Rounded.Contrast,
                             contentDescription = strings.cardsGrayscaleDesc,
                             active = state.isGrayscale,
@@ -402,14 +474,6 @@ fun FloatingImageWindowContent(
                             },
                             testTag = "floating_img_lock_${state.id}"
                         )
-                        CompactOverlayIconBtn(
-                            icon = Icons.Rounded.Close,
-                            contentDescription = strings.closeBtn,
-                            active = false,
-                            tint = MaterialTheme.colorScheme.error,
-                            onClick = onClose,
-                            testTag = "floating_img_close_${state.id}"
-                        )
                     }
                 }
             }
@@ -433,7 +497,6 @@ fun FloatingImageWindowContent(
                     .pointerInteropFilter { event ->
                         when (event.actionMasked) {
                             MotionEvent.ACTION_DOWN -> {
-                                latestBringToFront()
                                 resizeStartX = event.rawX
                                 resizeStartY = event.rawY
                                 startRectResize = latestGetStartRect()
@@ -450,6 +513,7 @@ fun FloatingImageWindowContent(
                             }
                             MotionEvent.ACTION_UP -> {
                                 interactionNonce++
+                                latestBringToFront()
                                 true
                             }
                             else -> false
@@ -523,7 +587,6 @@ private fun FloatingImageBubbleContent(
                 .pointerInteropFilter { ev ->
                     when (ev.actionMasked) {
                         MotionEvent.ACTION_DOWN -> {
-                            latestBringToFront()
                             val (wx, wy) = latestStart()
                             startRawX = ev.rawX
                             startRawY = ev.rawY
@@ -543,6 +606,7 @@ private fun FloatingImageBubbleContent(
                         }
                         MotionEvent.ACTION_UP -> {
                             if (!moved) latestExpand()
+                            latestBringToFront()
                             true
                         }
                         else -> false
@@ -554,20 +618,26 @@ private fun FloatingImageBubbleContent(
             border = BorderStroke(1.8.dp, MaterialTheme.colorScheme.primary),
             shadowElevation = 0.dp
         ) {
+            var bubbleLastPainter by remember(state.id, state.filePath) { mutableStateOf<Painter?>(null) }
             AsyncImage(
-                model = remember(state.filePath) {
+                model = remember(context, state.filePath) {
                     ImageRequest.Builder(context)
                         .data(File(state.filePath))
+                        .memoryCacheKey(state.filePath)
                         .crossfade(false)
                         .build()
                 },
                 contentDescription = strings.floatingImagesTitle,
                 contentScale = ContentScale.Crop,
                 colorFilter = grayFilter,
+                placeholder = bubbleLastPainter,
+                error = bubbleLastPainter,
+                onSuccess = { bubbleLastPainter = it.painter },
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
                     .graphicsLayer {
+                        rotationZ = state.rotationDeg
                         scaleX = if (state.isMirrored) -1f else 1f
                     }
             )

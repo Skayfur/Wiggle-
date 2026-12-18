@@ -157,6 +157,7 @@ fun CroppedBoardImage(
         val key = "$filePath|$fileMeta|$maxDecodePx|$fmtFlag"
         CroppedBoardBitmapCache.get(key)?.asImageBitmap()
     }
+    var lastValidBmp by remember(filePath) { mutableStateOf<ImageBitmap?>(initialBmp) }
     val imageBitmap by produceState<ImageBitmap?>(
         initialValue = initialBmp,
         filePath,
@@ -164,7 +165,15 @@ fun CroppedBoardImage(
         maxDecodePx,
         preferRgb565
     ) {
-        value = CroppedBoardBitmapCache.getOrDecode(filePath, maxDecodePx, preferRgb565)?.asImageBitmap()
+        var decoded = CroppedBoardBitmapCache.getOrDecode(filePath, maxDecodePx, preferRgb565)
+        if (decoded == null && preferRgb565) {
+            decoded = CroppedBoardBitmapCache.getOrDecode(filePath, maxDecodePx, preferRgb565 = false)
+        }
+        val img = decoded?.asImageBitmap()
+        if (img != null) {
+            lastValidBmp = img
+            value = img
+        }
     }
 
     val safeL = cropLeft.coerceIn(0f, 0.94f)
@@ -172,7 +181,7 @@ fun CroppedBoardImage(
     val safeR = cropRight.coerceIn(safeL + 0.05f, 1f)
     val safeB = cropBottom.coerceIn(safeT + 0.05f, 1f)
 
-    val bmp = imageBitmap
+    val bmp = imageBitmap ?: lastValidBmp
     if (bmp == null) {
         Box(modifier = modifier.background(Color(0xFF0E0F12)))
     } else {

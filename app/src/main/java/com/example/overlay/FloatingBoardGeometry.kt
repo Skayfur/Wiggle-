@@ -320,4 +320,52 @@ object FloatingBoardGeometry {
         val nextH = (nextW / safeRatio).roundToInt().coerceIn(minH, maxHFromY)
         return FloatingWindowRect(x = startRect.x, y = clampedStartY, width = nextW, height = nextH)
     }
+
+    fun normalizeRightAngleDeg(deg: Float): Float {
+        if (!deg.isFinite()) return 0f
+        val snapped = ((deg / 90f).roundToInt() * 90)
+        val mod = ((snapped % 360) + 360) % 360
+        return mod.toFloat()
+    }
+
+    fun isQuarterTurnRotation(deg: Float): Boolean {
+        val norm = normalizeRightAngleDeg(deg).roundToInt()
+        return norm == 90 || norm == 270
+    }
+
+    fun effectiveImageAspectRatio(aspectRatio: Float, rotationDeg: Float): Float {
+        val safeRatio = aspectRatio.takeIf { it.isFinite() && it > 0.05f }?.coerceIn(0.25f, 4.0f) ?: 1f
+        return if (isQuarterTurnRotation(rotationDeg)) {
+            (1f / safeRatio).coerceIn(0.25f, 4.0f)
+        } else {
+            safeRatio
+        }
+    }
+
+    fun rotateFloatingImageRect90(
+        rect: FloatingWindowRect,
+        screenWidthPx: Int,
+        screenHeightPx: Int,
+        density: Float,
+        edgeBleedPx: Int = 0,
+        minTopPx: Int = 0
+    ): FloatingWindowRect {
+        val bleed = edgeBleedPx.coerceAtLeast(0)
+        val contentW = (rect.width - bleed * 2).coerceAtLeast(1)
+        val contentH = (rect.height - bleed * 2).coerceAtLeast(1)
+        val nextW = contentH + bleed * 2
+        val nextH = contentW + bleed * 2
+        val centerX = rect.x + rect.width / 2f
+        val centerY = rect.y + rect.height / 2f
+        val rawX = (centerX - nextW / 2f).roundToInt()
+        val rawY = (centerY - nextH / 2f).roundToInt()
+        return clampFloatingImageRect(
+            rect = FloatingWindowRect(x = rawX, y = rawY, width = nextW, height = nextH),
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
+            density = density,
+            edgeBleedPx = bleed,
+            minTopPx = minTopPx
+        )
+    }
 }

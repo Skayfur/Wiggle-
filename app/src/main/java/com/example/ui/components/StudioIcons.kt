@@ -188,152 +188,152 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.adamglin.PhosphorIcons
 import com.adamglin.phosphoricons.Fill
 import com.adamglin.phosphoricons.Regular
+import com.adamglin.phosphoricons.fill.AlignTop
+import com.adamglin.phosphoricons.fill.Archive
+import com.adamglin.phosphoricons.fill.ArrowArcLeft
+import com.adamglin.phosphoricons.fill.ArrowClockwise
+import com.adamglin.phosphoricons.fill.ArrowCounterClockwise
+import com.adamglin.phosphoricons.fill.ArrowDown
+import com.adamglin.phosphoricons.fill.ArrowLeft
+import com.adamglin.phosphoricons.fill.ArrowRight
+import com.adamglin.phosphoricons.fill.ArrowsClockwise
+import com.adamglin.phosphoricons.fill.ArrowsHorizontal
+import com.adamglin.phosphoricons.fill.ArrowsIn
+import com.adamglin.phosphoricons.fill.ArrowsInSimple
+import com.adamglin.phosphoricons.fill.ArrowsOut
+import com.adamglin.phosphoricons.fill.ArrowsOutCardinal
+import com.adamglin.phosphoricons.fill.ArrowsOutSimple
+import com.adamglin.phosphoricons.fill.ArrowsVertical
+import com.adamglin.phosphoricons.fill.ArrowUp
+import com.adamglin.phosphoricons.fill.Book
 import com.adamglin.phosphoricons.fill.BookOpen
+import com.adamglin.phosphoricons.fill.BookmarkSimple
+import com.adamglin.phosphoricons.fill.Bookmarks
+import com.adamglin.phosphoricons.fill.BookmarksSimple
+import com.adamglin.phosphoricons.fill.CalendarDots
+import com.adamglin.phosphoricons.fill.CalendarX
+import com.adamglin.phosphoricons.fill.Cards
+import com.adamglin.phosphoricons.fill.CaretDown
+import com.adamglin.phosphoricons.fill.CaretLeft
+import com.adamglin.phosphoricons.fill.CaretRight
+import com.adamglin.phosphoricons.fill.CaretUp
 import com.adamglin.phosphoricons.fill.ChartPie
+import com.adamglin.phosphoricons.fill.Check
+import com.adamglin.phosphoricons.fill.CheckCircle
+import com.adamglin.phosphoricons.fill.CircleHalf
+import com.adamglin.phosphoricons.fill.ClipboardText
+import com.adamglin.phosphoricons.fill.Clock
+import com.adamglin.phosphoricons.fill.ClockCounterClockwise
+import com.adamglin.phosphoricons.fill.CloudArrowDown
+import com.adamglin.phosphoricons.fill.Code
+import com.adamglin.phosphoricons.fill.Copy
+import com.adamglin.phosphoricons.fill.Crop
+import com.adamglin.phosphoricons.fill.Cube
+import com.adamglin.phosphoricons.fill.CurrencyDollar
+import com.adamglin.phosphoricons.fill.DiceFive
+import com.adamglin.phosphoricons.fill.DotsThree
+import com.adamglin.phosphoricons.fill.DotsThreeVertical
+import com.adamglin.phosphoricons.fill.DownloadSimple
+import com.adamglin.phosphoricons.fill.Drop
+import com.adamglin.phosphoricons.fill.DropHalf
+import com.adamglin.phosphoricons.fill.Eye
+import com.adamglin.phosphoricons.fill.EyeSlash
+import com.adamglin.phosphoricons.fill.Eyedropper
+import com.adamglin.phosphoricons.fill.FilePlus
+import com.adamglin.phosphoricons.fill.FileText
+import com.adamglin.phosphoricons.fill.FlipHorizontal
+import com.adamglin.phosphoricons.fill.FloppyDisk
+import com.adamglin.phosphoricons.fill.FlowArrow
+import com.adamglin.phosphoricons.fill.Folder
+import com.adamglin.phosphoricons.fill.FolderDashed
 import com.adamglin.phosphoricons.fill.FolderOpen
+import com.adamglin.phosphoricons.fill.FolderPlus
+import com.adamglin.phosphoricons.fill.Folders
+import com.adamglin.phosphoricons.fill.FolderStar
+import com.adamglin.phosphoricons.fill.FrameCorners
 import com.adamglin.phosphoricons.fill.Gear
+import com.adamglin.phosphoricons.fill.Globe
+import com.adamglin.phosphoricons.fill.GpsFix
+import com.adamglin.phosphoricons.fill.Gradient
+import com.adamglin.phosphoricons.fill.GridFour
+import com.adamglin.phosphoricons.fill.HandPalm
+import com.adamglin.phosphoricons.fill.Hourglass
+import com.adamglin.phosphoricons.fill.Image
 import com.adamglin.phosphoricons.fill.Images
+import com.adamglin.phosphoricons.fill.Info
 import com.adamglin.phosphoricons.fill.Kanban
+import com.adamglin.phosphoricons.fill.Lightning
+import com.adamglin.phosphoricons.fill.List
+import com.adamglin.phosphoricons.fill.ListBullets
+import com.adamglin.phosphoricons.fill.ListChecks
+import com.adamglin.phosphoricons.fill.Lock
+import com.adamglin.phosphoricons.fill.LockOpen
+import com.adamglin.phosphoricons.fill.MagnifyingGlass
+import com.adamglin.phosphoricons.fill.MagnifyingGlassMinus
+import com.adamglin.phosphoricons.fill.MagnifyingGlassPlus
+import com.adamglin.phosphoricons.fill.Minus
+import com.adamglin.phosphoricons.fill.MonitorPlay
+import com.adamglin.phosphoricons.fill.Moon
+import com.adamglin.phosphoricons.fill.NotePencil
 import com.adamglin.phosphoricons.fill.Palette
+import com.adamglin.phosphoricons.fill.PaperPlaneRight
+import com.adamglin.phosphoricons.fill.Pause
+import com.adamglin.phosphoricons.fill.PencilSimple
+import com.adamglin.phosphoricons.fill.PencilSimpleLine
+import com.adamglin.phosphoricons.fill.PictureInPicture
+import com.adamglin.phosphoricons.fill.Play
+import com.adamglin.phosphoricons.fill.Plus
+import com.adamglin.phosphoricons.fill.PlusSquare
+import com.adamglin.phosphoricons.fill.Prohibit
+import com.adamglin.phosphoricons.fill.Rows
+import com.adamglin.phosphoricons.fill.SelectionAll
+import com.adamglin.phosphoricons.fill.SelectionBackground
+import com.adamglin.phosphoricons.fill.SelectionSlash
+import com.adamglin.phosphoricons.fill.Shuffle
+import com.adamglin.phosphoricons.fill.SignOut
+import com.adamglin.phosphoricons.fill.SkipBack
+import com.adamglin.phosphoricons.fill.SkipForward
+import com.adamglin.phosphoricons.fill.SlidersHorizontal
 import com.adamglin.phosphoricons.fill.Smiley
+import com.adamglin.phosphoricons.fill.Sparkle
+import com.adamglin.phosphoricons.fill.SpeakerHigh
+import com.adamglin.phosphoricons.fill.Speedometer
+import com.adamglin.phosphoricons.fill.SquareHalf
 import com.adamglin.phosphoricons.fill.SquaresFour
+import com.adamglin.phosphoricons.fill.Stack
+import com.adamglin.phosphoricons.fill.Star
+import com.adamglin.phosphoricons.fill.Stop
+import com.adamglin.phosphoricons.fill.Sun
+import com.adamglin.phosphoricons.fill.Swatches
+import com.adamglin.phosphoricons.fill.Tag
 import com.adamglin.phosphoricons.fill.TextAa
-import com.adamglin.phosphoricons.regular.AlignTop
-import com.adamglin.phosphoricons.regular.Archive
-import com.adamglin.phosphoricons.regular.ArrowArcLeft
-import com.adamglin.phosphoricons.regular.ArrowClockwise
-import com.adamglin.phosphoricons.regular.ArrowCounterClockwise
-import com.adamglin.phosphoricons.regular.ArrowDown
-import com.adamglin.phosphoricons.regular.ArrowLeft
-import com.adamglin.phosphoricons.regular.ArrowRight
-import com.adamglin.phosphoricons.regular.ArrowsClockwise
-import com.adamglin.phosphoricons.regular.ArrowsHorizontal
-import com.adamglin.phosphoricons.regular.ArrowsIn
-import com.adamglin.phosphoricons.regular.ArrowsInSimple
-import com.adamglin.phosphoricons.regular.ArrowsOut
-import com.adamglin.phosphoricons.regular.ArrowsOutCardinal
-import com.adamglin.phosphoricons.regular.ArrowsOutSimple
-import com.adamglin.phosphoricons.regular.ArrowsVertical
-import com.adamglin.phosphoricons.regular.ArrowUp
-import com.adamglin.phosphoricons.regular.Book
-import com.adamglin.phosphoricons.regular.BookOpen
-import com.adamglin.phosphoricons.regular.BookmarkSimple
-import com.adamglin.phosphoricons.regular.Bookmarks
-import com.adamglin.phosphoricons.regular.BookmarksSimple
-import com.adamglin.phosphoricons.regular.CalendarDots
-import com.adamglin.phosphoricons.regular.CalendarX
-import com.adamglin.phosphoricons.regular.Cards
-import com.adamglin.phosphoricons.regular.CaretDown
-import com.adamglin.phosphoricons.regular.CaretLeft
-import com.adamglin.phosphoricons.regular.CaretRight
-import com.adamglin.phosphoricons.regular.CaretUp
-import com.adamglin.phosphoricons.regular.ChartPie
-import com.adamglin.phosphoricons.regular.Check
-import com.adamglin.phosphoricons.regular.CheckCircle
-import com.adamglin.phosphoricons.regular.CircleHalf
-import com.adamglin.phosphoricons.regular.ClipboardText
-import com.adamglin.phosphoricons.regular.Clock
-import com.adamglin.phosphoricons.regular.ClockCounterClockwise
-import com.adamglin.phosphoricons.regular.CloudArrowDown
-import com.adamglin.phosphoricons.regular.Code
-import com.adamglin.phosphoricons.regular.Copy
-import com.adamglin.phosphoricons.regular.Crop
-import com.adamglin.phosphoricons.regular.Cube
-import com.adamglin.phosphoricons.regular.CurrencyDollar
-import com.adamglin.phosphoricons.regular.DiceFive
-import com.adamglin.phosphoricons.regular.DotsThree
-import com.adamglin.phosphoricons.regular.DotsThreeVertical
-import com.adamglin.phosphoricons.regular.DownloadSimple
-import com.adamglin.phosphoricons.regular.Drop
-import com.adamglin.phosphoricons.regular.DropHalf
-import com.adamglin.phosphoricons.regular.Eye
-import com.adamglin.phosphoricons.regular.EyeSlash
-import com.adamglin.phosphoricons.regular.Eyedropper
-import com.adamglin.phosphoricons.regular.FilePlus
-import com.adamglin.phosphoricons.regular.FileText
-import com.adamglin.phosphoricons.regular.FlipHorizontal
-import com.adamglin.phosphoricons.regular.FloppyDisk
-import com.adamglin.phosphoricons.regular.FlowArrow
-import com.adamglin.phosphoricons.regular.Folder
-import com.adamglin.phosphoricons.regular.FolderDashed
-import com.adamglin.phosphoricons.regular.FolderOpen
-import com.adamglin.phosphoricons.regular.FolderPlus
-import com.adamglin.phosphoricons.regular.Folders
-import com.adamglin.phosphoricons.regular.FolderStar
-import com.adamglin.phosphoricons.regular.FrameCorners
-import com.adamglin.phosphoricons.regular.Gear
-import com.adamglin.phosphoricons.regular.Globe
-import com.adamglin.phosphoricons.regular.GpsFix
-import com.adamglin.phosphoricons.regular.Gradient
-import com.adamglin.phosphoricons.regular.GridFour
-import com.adamglin.phosphoricons.regular.HandPalm
-import com.adamglin.phosphoricons.regular.Hourglass
-import com.adamglin.phosphoricons.regular.Image
-import com.adamglin.phosphoricons.regular.Images
-import com.adamglin.phosphoricons.regular.Info
-import com.adamglin.phosphoricons.regular.Kanban
-import com.adamglin.phosphoricons.regular.Lightning
-import com.adamglin.phosphoricons.regular.List
-import com.adamglin.phosphoricons.regular.ListBullets
-import com.adamglin.phosphoricons.regular.ListChecks
-import com.adamglin.phosphoricons.regular.Lock
-import com.adamglin.phosphoricons.regular.LockOpen
-import com.adamglin.phosphoricons.regular.MagnifyingGlass
-import com.adamglin.phosphoricons.regular.MagnifyingGlassMinus
-import com.adamglin.phosphoricons.regular.MagnifyingGlassPlus
-import com.adamglin.phosphoricons.regular.Minus
-import com.adamglin.phosphoricons.regular.MonitorPlay
-import com.adamglin.phosphoricons.regular.Moon
-import com.adamglin.phosphoricons.regular.NotePencil
-import com.adamglin.phosphoricons.regular.Palette
-import com.adamglin.phosphoricons.regular.PaperPlaneRight
-import com.adamglin.phosphoricons.regular.Pause
-import com.adamglin.phosphoricons.regular.PencilSimple
-import com.adamglin.phosphoricons.regular.PencilSimpleLine
-import com.adamglin.phosphoricons.regular.PictureInPicture
-import com.adamglin.phosphoricons.regular.Play
-import com.adamglin.phosphoricons.regular.Plus
-import com.adamglin.phosphoricons.regular.PlusSquare
-import com.adamglin.phosphoricons.regular.Prohibit
-import com.adamglin.phosphoricons.regular.Rows
-import com.adamglin.phosphoricons.regular.SelectionAll
-import com.adamglin.phosphoricons.regular.SelectionBackground
-import com.adamglin.phosphoricons.regular.SelectionSlash
-import com.adamglin.phosphoricons.regular.Shuffle
-import com.adamglin.phosphoricons.regular.SignOut
-import com.adamglin.phosphoricons.regular.SkipBack
-import com.adamglin.phosphoricons.regular.SkipForward
-import com.adamglin.phosphoricons.regular.SlidersHorizontal
-import com.adamglin.phosphoricons.regular.Smiley
-import com.adamglin.phosphoricons.regular.Sparkle
-import com.adamglin.phosphoricons.regular.SpeakerHigh
-import com.adamglin.phosphoricons.regular.Speedometer
-import com.adamglin.phosphoricons.regular.SquareHalf
-import com.adamglin.phosphoricons.regular.SquaresFour
-import com.adamglin.phosphoricons.regular.Stack
-import com.adamglin.phosphoricons.regular.Star
-import com.adamglin.phosphoricons.regular.Stop
-import com.adamglin.phosphoricons.regular.Sun
-import com.adamglin.phosphoricons.regular.Swatches
-import com.adamglin.phosphoricons.regular.Tag
-import com.adamglin.phosphoricons.regular.TextAa
-import com.adamglin.phosphoricons.regular.TextAlignCenter
-import com.adamglin.phosphoricons.regular.TextAlignLeft
-import com.adamglin.phosphoricons.regular.TextAlignRight
-import com.adamglin.phosphoricons.regular.TextB
-import com.adamglin.phosphoricons.regular.Textbox
-import com.adamglin.phosphoricons.regular.TextItalic
-import com.adamglin.phosphoricons.regular.TextUnderline
-import com.adamglin.phosphoricons.regular.Timer
-import com.adamglin.phosphoricons.regular.Trash
-import com.adamglin.phosphoricons.regular.TrashSimple
-import com.adamglin.phosphoricons.regular.UploadSimple
-import com.adamglin.phosphoricons.regular.User
-import com.adamglin.phosphoricons.regular.Warning
-import com.adamglin.phosphoricons.regular.WarningCircle
-import com.adamglin.phosphoricons.regular.Wind
-import com.adamglin.phosphoricons.regular.X
-import com.adamglin.phosphoricons.regular.YoutubeLogo
+import com.adamglin.phosphoricons.fill.TextAlignCenter
+import com.adamglin.phosphoricons.fill.TextAlignLeft
+import com.adamglin.phosphoricons.fill.TextAlignRight
+import com.adamglin.phosphoricons.fill.TextB
+import com.adamglin.phosphoricons.fill.Textbox
+import com.adamglin.phosphoricons.fill.TextItalic
+import com.adamglin.phosphoricons.fill.TextUnderline
+import com.adamglin.phosphoricons.fill.Timer
+import com.adamglin.phosphoricons.fill.Trash
+import com.adamglin.phosphoricons.fill.TrashSimple
+import com.adamglin.phosphoricons.fill.UploadSimple
+import com.adamglin.phosphoricons.fill.User
+import com.adamglin.phosphoricons.fill.Warning
+import com.adamglin.phosphoricons.fill.WarningCircle
+import com.adamglin.phosphoricons.fill.Wind
+import com.adamglin.phosphoricons.fill.X
+import com.adamglin.phosphoricons.fill.YoutubeLogo
+import com.adamglin.phosphoricons.regular.BookOpen as RegularBookOpen
+import com.adamglin.phosphoricons.regular.ChartPie as RegularChartPie
+import com.adamglin.phosphoricons.regular.FolderOpen as RegularFolderOpen
+import com.adamglin.phosphoricons.regular.Gear as RegularGear
+import com.adamglin.phosphoricons.regular.Images as RegularImages
+import com.adamglin.phosphoricons.regular.Kanban as RegularKanban
+import com.adamglin.phosphoricons.regular.Palette as RegularPalette
+import com.adamglin.phosphoricons.regular.Smiley as RegularSmiley
+import com.adamglin.phosphoricons.regular.SquaresFour as RegularSquaresFour
+import com.adamglin.phosphoricons.regular.TextAa as RegularTextAa
 import com.example.StudioTab
 import com.example.data.StudioIconPack
 
@@ -342,187 +342,187 @@ val LocalStudioIconPack = staticCompositionLocalOf { StudioIconPack.MATERIAL }
 private val phosphorMap: Map<ImageVector, ImageVector> by lazy {
     mapOf(
         // AutoMirrored
-        Icons.AutoMirrored.Outlined.MenuBook to PhosphorIcons.Regular.BookOpen,
-        Icons.AutoMirrored.Rounded.ArrowBack to PhosphorIcons.Regular.ArrowLeft,
-        Icons.AutoMirrored.Rounded.ArrowForward to PhosphorIcons.Regular.ArrowRight,
-        Icons.AutoMirrored.Rounded.FormatAlignLeft to PhosphorIcons.Regular.TextAlignLeft,
-        Icons.AutoMirrored.Rounded.FormatAlignRight to PhosphorIcons.Regular.TextAlignRight,
-        Icons.AutoMirrored.Rounded.KeyboardArrowLeft to PhosphorIcons.Regular.CaretLeft,
-        Icons.AutoMirrored.Rounded.KeyboardArrowRight to PhosphorIcons.Regular.CaretRight,
-        Icons.AutoMirrored.Rounded.Logout to PhosphorIcons.Regular.SignOut,
-        Icons.AutoMirrored.Rounded.MenuBook to PhosphorIcons.Regular.BookOpen,
-        Icons.AutoMirrored.Rounded.OpenInNew to PhosphorIcons.Regular.ArrowsOutSimple,
-        Icons.AutoMirrored.Rounded.Redo to PhosphorIcons.Regular.ArrowClockwise,
-        Icons.AutoMirrored.Rounded.Send to PhosphorIcons.Regular.PaperPlaneRight,
-        Icons.AutoMirrored.Rounded.Undo to PhosphorIcons.Regular.ArrowCounterClockwise,
-        Icons.AutoMirrored.Rounded.ViewList to PhosphorIcons.Regular.ListBullets,
+        Icons.AutoMirrored.Outlined.MenuBook to PhosphorIcons.Fill.BookOpen,
+        Icons.AutoMirrored.Rounded.ArrowBack to PhosphorIcons.Fill.ArrowLeft,
+        Icons.AutoMirrored.Rounded.ArrowForward to PhosphorIcons.Fill.ArrowRight,
+        Icons.AutoMirrored.Rounded.FormatAlignLeft to PhosphorIcons.Fill.TextAlignLeft,
+        Icons.AutoMirrored.Rounded.FormatAlignRight to PhosphorIcons.Fill.TextAlignRight,
+        Icons.AutoMirrored.Rounded.KeyboardArrowLeft to PhosphorIcons.Fill.CaretLeft,
+        Icons.AutoMirrored.Rounded.KeyboardArrowRight to PhosphorIcons.Fill.CaretRight,
+        Icons.AutoMirrored.Rounded.Logout to PhosphorIcons.Fill.SignOut,
+        Icons.AutoMirrored.Rounded.MenuBook to PhosphorIcons.Fill.BookOpen,
+        Icons.AutoMirrored.Rounded.OpenInNew to PhosphorIcons.Fill.ArrowsOutSimple,
+        Icons.AutoMirrored.Rounded.Redo to PhosphorIcons.Fill.ArrowClockwise,
+        Icons.AutoMirrored.Rounded.Send to PhosphorIcons.Fill.PaperPlaneRight,
+        Icons.AutoMirrored.Rounded.Undo to PhosphorIcons.Fill.ArrowCounterClockwise,
+        Icons.AutoMirrored.Rounded.ViewList to PhosphorIcons.Fill.ListBullets,
         // Default
-        Icons.Default.GridOn to PhosphorIcons.Regular.GridFour,
-        Icons.Default.Refresh to PhosphorIcons.Regular.ArrowsClockwise,
-        Icons.Default.ViewInAr to PhosphorIcons.Regular.Cube,
-        Icons.Default.ZoomIn to PhosphorIcons.Regular.MagnifyingGlassPlus,
-        Icons.Default.ZoomOut to PhosphorIcons.Regular.MagnifyingGlassMinus,
+        Icons.Default.GridOn to PhosphorIcons.Fill.GridFour,
+        Icons.Default.Refresh to PhosphorIcons.Fill.ArrowsClockwise,
+        Icons.Default.ViewInAr to PhosphorIcons.Fill.Cube,
+        Icons.Default.ZoomIn to PhosphorIcons.Fill.MagnifyingGlassPlus,
+        Icons.Default.ZoomOut to PhosphorIcons.Fill.MagnifyingGlassMinus,
         // Outlined
-        Icons.Outlined.Assignment to PhosphorIcons.Regular.Kanban,
-        Icons.Outlined.DarkMode to PhosphorIcons.Regular.Moon,
-        Icons.Outlined.Dashboard to PhosphorIcons.Regular.SquaresFour,
-        Icons.Outlined.Face to PhosphorIcons.Regular.Smiley,
-        Icons.Outlined.Flare to PhosphorIcons.Regular.Sparkle,
-        Icons.Outlined.FolderOpen to PhosphorIcons.Regular.FolderOpen,
-        Icons.Outlined.LightMode to PhosphorIcons.Regular.Sun,
-        Icons.Outlined.Palette to PhosphorIcons.Regular.Palette,
-        Icons.Outlined.PhotoLibrary to PhosphorIcons.Regular.Images,
-        Icons.Outlined.PieChart to PhosphorIcons.Regular.ChartPie,
-        Icons.Outlined.Settings to PhosphorIcons.Regular.Gear,
-        Icons.Outlined.TextFields to PhosphorIcons.Regular.TextAa,
-        Icons.Outlined.WaterDrop to PhosphorIcons.Regular.Drop,
+        Icons.Outlined.Assignment to PhosphorIcons.Fill.Kanban,
+        Icons.Outlined.DarkMode to PhosphorIcons.Fill.Moon,
+        Icons.Outlined.Dashboard to PhosphorIcons.Fill.SquaresFour,
+        Icons.Outlined.Face to PhosphorIcons.Fill.Smiley,
+        Icons.Outlined.Flare to PhosphorIcons.Fill.Sparkle,
+        Icons.Outlined.FolderOpen to PhosphorIcons.Fill.FolderOpen,
+        Icons.Outlined.LightMode to PhosphorIcons.Fill.Sun,
+        Icons.Outlined.Palette to PhosphorIcons.Fill.Palette,
+        Icons.Outlined.PhotoLibrary to PhosphorIcons.Fill.Images,
+        Icons.Outlined.PieChart to PhosphorIcons.Fill.ChartPie,
+        Icons.Outlined.Settings to PhosphorIcons.Fill.Gear,
+        Icons.Outlined.TextFields to PhosphorIcons.Fill.TextAa,
+        Icons.Outlined.WaterDrop to PhosphorIcons.Fill.Drop,
         // Rounded
-        Icons.Rounded.AccountTree to PhosphorIcons.Regular.FlowArrow,
-        Icons.Rounded.Add to PhosphorIcons.Regular.Plus,
-        Icons.Rounded.AddBox to PhosphorIcons.Regular.PlusSquare,
-        Icons.Rounded.AddPhotoAlternate to PhosphorIcons.Regular.Image,
-        Icons.Rounded.Air to PhosphorIcons.Regular.Wind,
-        Icons.Rounded.Archive to PhosphorIcons.Regular.Archive,
-        Icons.Rounded.ArrowDownward to PhosphorIcons.Regular.ArrowDown,
-        Icons.Rounded.ArrowUpward to PhosphorIcons.Regular.ArrowUp,
-        Icons.Rounded.AspectRatio to PhosphorIcons.Regular.FrameCorners,
-        Icons.Rounded.Assignment to PhosphorIcons.Regular.Kanban,
-        Icons.Rounded.AutoAwesome to PhosphorIcons.Regular.Sparkle,
-        Icons.Rounded.AutoStories to PhosphorIcons.Regular.BookOpen,
-        Icons.Rounded.Block to PhosphorIcons.Regular.Prohibit,
-        Icons.Rounded.BlurOn to PhosphorIcons.Regular.Gradient,
-        Icons.Rounded.Bolt to PhosphorIcons.Regular.Lightning,
-        Icons.Rounded.Book to PhosphorIcons.Regular.Book,
-        Icons.Rounded.BookmarkAdd to PhosphorIcons.Regular.BookmarkSimple,
-        Icons.Rounded.Bookmarks to PhosphorIcons.Regular.Bookmarks,
-        Icons.Rounded.CalendarMonth to PhosphorIcons.Regular.CalendarDots,
-        Icons.Rounded.Casino to PhosphorIcons.Regular.DiceFive,
-        Icons.Rounded.CenterFocusStrong to PhosphorIcons.Regular.GpsFix,
-        Icons.Rounded.Check to PhosphorIcons.Regular.Check,
-        Icons.Rounded.CheckCircle to PhosphorIcons.Regular.CheckCircle,
-        Icons.Rounded.Checklist to PhosphorIcons.Regular.ListChecks,
-        Icons.Rounded.ChevronLeft to PhosphorIcons.Regular.CaretLeft,
-        Icons.Rounded.ChevronRight to PhosphorIcons.Regular.CaretRight,
-        Icons.Rounded.Clear to PhosphorIcons.Regular.X,
-        Icons.Rounded.Close to PhosphorIcons.Regular.X,
-        Icons.Rounded.CloudDownload to PhosphorIcons.Regular.CloudArrowDown,
-        Icons.Rounded.Code to PhosphorIcons.Regular.Code,
-        Icons.Rounded.Collections to PhosphorIcons.Regular.Images,
-        Icons.Rounded.CollectionsBookmark to PhosphorIcons.Regular.BookmarksSimple,
-        Icons.Rounded.Colorize to PhosphorIcons.Regular.Eyedropper,
-        Icons.Rounded.ColorLens to PhosphorIcons.Regular.Swatches,
-        Icons.Rounded.Compare to PhosphorIcons.Regular.SquareHalf,
-        Icons.Rounded.Compress to PhosphorIcons.Regular.ArrowsIn,
-        Icons.Rounded.ContentCopy to PhosphorIcons.Regular.Copy,
-        Icons.Rounded.ContentPaste to PhosphorIcons.Regular.ClipboardText,
-        Icons.Rounded.Contrast to PhosphorIcons.Regular.CircleHalf,
-        Icons.Rounded.CreateNewFolder to PhosphorIcons.Regular.FolderPlus,
-        Icons.Rounded.Crop to PhosphorIcons.Regular.Crop,
-        Icons.Rounded.CropFree to PhosphorIcons.Regular.FrameCorners,
-        Icons.Rounded.DarkMode to PhosphorIcons.Regular.Moon,
-        Icons.Rounded.Dashboard to PhosphorIcons.Regular.SquaresFour,
-        Icons.Rounded.Delete to PhosphorIcons.Regular.Trash,
-        Icons.Rounded.DeleteOutline to PhosphorIcons.Regular.TrashSimple,
-        Icons.Rounded.Description to PhosphorIcons.Regular.FileText,
-        Icons.Rounded.DoNotTouch to PhosphorIcons.Regular.HandPalm,
-        Icons.Rounded.Download to PhosphorIcons.Regular.DownloadSimple,
-        Icons.Rounded.DriveFileMove to PhosphorIcons.Regular.FolderDashed,
-        Icons.Rounded.DriveFileRenameOutline to PhosphorIcons.Regular.PencilSimpleLine,
-        Icons.Rounded.Edit to PhosphorIcons.Regular.PencilSimple,
-        Icons.Rounded.EditNote to PhosphorIcons.Regular.NotePencil,
-        Icons.Rounded.ErrorOutline to PhosphorIcons.Regular.WarningCircle,
-        Icons.Rounded.EventBusy to PhosphorIcons.Regular.CalendarX,
-        Icons.Rounded.ExpandLess to PhosphorIcons.Regular.CaretUp,
-        Icons.Rounded.ExpandMore to PhosphorIcons.Regular.CaretDown,
-        Icons.Rounded.Face to PhosphorIcons.Regular.Smiley,
-        Icons.Rounded.FileUpload to PhosphorIcons.Regular.UploadSimple,
-        Icons.Rounded.FitScreen to PhosphorIcons.Regular.ArrowsInSimple,
-        Icons.Rounded.Flip to PhosphorIcons.Regular.FlipHorizontal,
-        Icons.Rounded.Folder to PhosphorIcons.Regular.Folder,
-        Icons.Rounded.FolderCopy to PhosphorIcons.Regular.Folders,
-        Icons.Rounded.FolderOpen to PhosphorIcons.Regular.FolderOpen,
-        Icons.Rounded.FolderSpecial to PhosphorIcons.Regular.FolderStar,
-        Icons.Rounded.FontDownload to PhosphorIcons.Regular.Textbox,
-        Icons.Rounded.FormatAlignCenter to PhosphorIcons.Regular.TextAlignCenter,
-        Icons.Rounded.FormatBold to PhosphorIcons.Regular.TextB,
-        Icons.Rounded.FormatItalic to PhosphorIcons.Regular.TextItalic,
-        Icons.Rounded.FormatUnderlined to PhosphorIcons.Regular.TextUnderline,
-        Icons.Rounded.Fullscreen to PhosphorIcons.Regular.ArrowsOut,
-        Icons.Rounded.FullscreenExit to PhosphorIcons.Regular.ArrowsIn,
-        Icons.Rounded.Gradient to PhosphorIcons.Regular.Gradient,
-        Icons.Rounded.GridOn to PhosphorIcons.Regular.GridFour,
-        Icons.Rounded.GridView to PhosphorIcons.Regular.GridFour,
-        Icons.Rounded.Image to PhosphorIcons.Regular.Image,
-        Icons.Rounded.ImageSearch to PhosphorIcons.Regular.MagnifyingGlass,
-        Icons.Rounded.Info to PhosphorIcons.Regular.Info,
-        Icons.Rounded.KeyboardArrowDown to PhosphorIcons.Regular.CaretDown,
-        Icons.Rounded.Label to PhosphorIcons.Regular.Tag,
-        Icons.Rounded.Language to PhosphorIcons.Regular.Globe,
-        Icons.Rounded.Layers to PhosphorIcons.Regular.Stack,
-        Icons.Rounded.LayersClear to PhosphorIcons.Regular.SelectionSlash,
-        Icons.Rounded.LightMode to PhosphorIcons.Regular.Sun,
-        Icons.Rounded.Lock to PhosphorIcons.Regular.Lock,
-        Icons.Rounded.LockOpen to PhosphorIcons.Regular.LockOpen,
-        Icons.Rounded.Menu to PhosphorIcons.Regular.List,
-        Icons.Rounded.MoreHoriz to PhosphorIcons.Regular.DotsThree,
-        Icons.Rounded.MoreVert to PhosphorIcons.Regular.DotsThreeVertical,
-        Icons.Rounded.NoteAdd to PhosphorIcons.Regular.FilePlus,
-        Icons.Rounded.Opacity to PhosphorIcons.Regular.DropHalf,
-        Icons.Rounded.OpenInFull to PhosphorIcons.Regular.ArrowsOutSimple,
-        Icons.Rounded.OpenWith to PhosphorIcons.Regular.ArrowsOutCardinal,
-        Icons.Rounded.Palette to PhosphorIcons.Regular.Palette,
-        Icons.Rounded.Pause to PhosphorIcons.Regular.Pause,
-        Icons.Rounded.Payments to PhosphorIcons.Regular.CurrencyDollar,
-        Icons.Rounded.Person to PhosphorIcons.Regular.User,
-        Icons.Rounded.PhotoLibrary to PhosphorIcons.Regular.Images,
-        Icons.Rounded.PictureInPictureAlt to PhosphorIcons.Regular.PictureInPicture,
-        Icons.Rounded.PieChart to PhosphorIcons.Regular.ChartPie,
-        Icons.Rounded.PlayArrow to PhosphorIcons.Regular.Play,
-        Icons.Rounded.PlaylistAddCheck to PhosphorIcons.Regular.ListChecks,
-        Icons.Rounded.Public to PhosphorIcons.Regular.Globe,
-        Icons.Rounded.Refresh to PhosphorIcons.Regular.ArrowsClockwise,
-        Icons.Rounded.Remove to PhosphorIcons.Regular.Minus,
-        Icons.Rounded.RestartAlt to PhosphorIcons.Regular.ArrowCounterClockwise,
-        Icons.Rounded.Restore to PhosphorIcons.Regular.ClockCounterClockwise,
-        Icons.Rounded.RestoreFromTrash to PhosphorIcons.Regular.ArrowArcLeft,
-        Icons.Rounded.Rotate90DegreesCw to PhosphorIcons.Regular.ArrowClockwise,
-        Icons.Rounded.RotateRight to PhosphorIcons.Regular.ArrowClockwise,
-        Icons.Rounded.Save to PhosphorIcons.Regular.FloppyDisk,
-        Icons.Rounded.Schedule to PhosphorIcons.Regular.Clock,
-        Icons.Rounded.Search to PhosphorIcons.Regular.MagnifyingGlass,
-        Icons.Rounded.SelectAll to PhosphorIcons.Regular.SelectionAll,
-        Icons.Rounded.Sell to PhosphorIcons.Regular.Tag,
-        Icons.Rounded.SentimentSatisfied to PhosphorIcons.Regular.Smiley,
-        Icons.Rounded.Settings to PhosphorIcons.Regular.Gear,
-        Icons.Rounded.Shuffle to PhosphorIcons.Regular.Shuffle,
-        Icons.Rounded.SkipNext to PhosphorIcons.Regular.SkipForward,
-        Icons.Rounded.SkipPrevious to PhosphorIcons.Regular.SkipBack,
-        Icons.Rounded.Slideshow to PhosphorIcons.Regular.MonitorPlay,
-        Icons.Rounded.SmartDisplay to PhosphorIcons.Regular.YoutubeLogo,
-        Icons.Rounded.Speed to PhosphorIcons.Regular.Speedometer,
-        Icons.Rounded.Star to PhosphorIcons.Regular.Star,
-        Icons.Rounded.Stop to PhosphorIcons.Regular.Stop,
-        Icons.Rounded.Style to PhosphorIcons.Regular.Swatches,
-        Icons.Rounded.SwapHoriz to PhosphorIcons.Regular.ArrowsHorizontal,
-        Icons.Rounded.SwapVert to PhosphorIcons.Regular.ArrowsVertical,
-        Icons.Rounded.SystemUpdate to PhosphorIcons.Regular.DownloadSimple,
-        Icons.Rounded.TextFields to PhosphorIcons.Regular.TextAa,
-        Icons.Rounded.Timer to PhosphorIcons.Regular.Timer,
-        Icons.Rounded.TimerOff to PhosphorIcons.Regular.Hourglass,
-        Icons.Rounded.Tune to PhosphorIcons.Regular.SlidersHorizontal,
-        Icons.Rounded.UnfoldLess to PhosphorIcons.Regular.ArrowsIn,
-        Icons.Rounded.UnfoldMore to PhosphorIcons.Regular.ArrowsOut,
-        Icons.Rounded.VerticalAlignTop to PhosphorIcons.Regular.AlignTop,
-        Icons.Rounded.ViewAgenda to PhosphorIcons.Regular.Rows,
-        Icons.Rounded.ViewCarousel to PhosphorIcons.Regular.Cards,
-        Icons.Rounded.ViewInAr to PhosphorIcons.Regular.Cube,
-        Icons.Rounded.Visibility to PhosphorIcons.Regular.Eye,
-        Icons.Rounded.VisibilityOff to PhosphorIcons.Regular.EyeSlash,
-        Icons.Rounded.VolumeUp to PhosphorIcons.Regular.SpeakerHigh,
-        Icons.Rounded.WarningAmber to PhosphorIcons.Regular.Warning,
-        Icons.Rounded.Workspaces to PhosphorIcons.Regular.SelectionBackground,
-        Icons.Rounded.ZoomIn to PhosphorIcons.Regular.MagnifyingGlassPlus,
-        Icons.Rounded.ZoomOutMap to PhosphorIcons.Regular.ArrowsOut
+        Icons.Rounded.AccountTree to PhosphorIcons.Fill.FlowArrow,
+        Icons.Rounded.Add to PhosphorIcons.Fill.Plus,
+        Icons.Rounded.AddBox to PhosphorIcons.Fill.PlusSquare,
+        Icons.Rounded.AddPhotoAlternate to PhosphorIcons.Fill.Image,
+        Icons.Rounded.Air to PhosphorIcons.Fill.Wind,
+        Icons.Rounded.Archive to PhosphorIcons.Fill.Archive,
+        Icons.Rounded.ArrowDownward to PhosphorIcons.Fill.ArrowDown,
+        Icons.Rounded.ArrowUpward to PhosphorIcons.Fill.ArrowUp,
+        Icons.Rounded.AspectRatio to PhosphorIcons.Fill.FrameCorners,
+        Icons.Rounded.Assignment to PhosphorIcons.Fill.Kanban,
+        Icons.Rounded.AutoAwesome to PhosphorIcons.Fill.Sparkle,
+        Icons.Rounded.AutoStories to PhosphorIcons.Fill.BookOpen,
+        Icons.Rounded.Block to PhosphorIcons.Fill.Prohibit,
+        Icons.Rounded.BlurOn to PhosphorIcons.Fill.Gradient,
+        Icons.Rounded.Bolt to PhosphorIcons.Fill.Lightning,
+        Icons.Rounded.Book to PhosphorIcons.Fill.Book,
+        Icons.Rounded.BookmarkAdd to PhosphorIcons.Fill.BookmarkSimple,
+        Icons.Rounded.Bookmarks to PhosphorIcons.Fill.Bookmarks,
+        Icons.Rounded.CalendarMonth to PhosphorIcons.Fill.CalendarDots,
+        Icons.Rounded.Casino to PhosphorIcons.Fill.DiceFive,
+        Icons.Rounded.CenterFocusStrong to PhosphorIcons.Fill.GpsFix,
+        Icons.Rounded.Check to PhosphorIcons.Fill.Check,
+        Icons.Rounded.CheckCircle to PhosphorIcons.Fill.CheckCircle,
+        Icons.Rounded.Checklist to PhosphorIcons.Fill.ListChecks,
+        Icons.Rounded.ChevronLeft to PhosphorIcons.Fill.CaretLeft,
+        Icons.Rounded.ChevronRight to PhosphorIcons.Fill.CaretRight,
+        Icons.Rounded.Clear to PhosphorIcons.Fill.X,
+        Icons.Rounded.Close to PhosphorIcons.Fill.X,
+        Icons.Rounded.CloudDownload to PhosphorIcons.Fill.CloudArrowDown,
+        Icons.Rounded.Code to PhosphorIcons.Fill.Code,
+        Icons.Rounded.Collections to PhosphorIcons.Fill.Images,
+        Icons.Rounded.CollectionsBookmark to PhosphorIcons.Fill.BookmarksSimple,
+        Icons.Rounded.Colorize to PhosphorIcons.Fill.Eyedropper,
+        Icons.Rounded.ColorLens to PhosphorIcons.Fill.Swatches,
+        Icons.Rounded.Compare to PhosphorIcons.Fill.SquareHalf,
+        Icons.Rounded.Compress to PhosphorIcons.Fill.ArrowsIn,
+        Icons.Rounded.ContentCopy to PhosphorIcons.Fill.Copy,
+        Icons.Rounded.ContentPaste to PhosphorIcons.Fill.ClipboardText,
+        Icons.Rounded.Contrast to PhosphorIcons.Fill.CircleHalf,
+        Icons.Rounded.CreateNewFolder to PhosphorIcons.Fill.FolderPlus,
+        Icons.Rounded.Crop to PhosphorIcons.Fill.Crop,
+        Icons.Rounded.CropFree to PhosphorIcons.Fill.FrameCorners,
+        Icons.Rounded.DarkMode to PhosphorIcons.Fill.Moon,
+        Icons.Rounded.Dashboard to PhosphorIcons.Fill.SquaresFour,
+        Icons.Rounded.Delete to PhosphorIcons.Fill.Trash,
+        Icons.Rounded.DeleteOutline to PhosphorIcons.Fill.TrashSimple,
+        Icons.Rounded.Description to PhosphorIcons.Fill.FileText,
+        Icons.Rounded.DoNotTouch to PhosphorIcons.Fill.HandPalm,
+        Icons.Rounded.Download to PhosphorIcons.Fill.DownloadSimple,
+        Icons.Rounded.DriveFileMove to PhosphorIcons.Fill.FolderDashed,
+        Icons.Rounded.DriveFileRenameOutline to PhosphorIcons.Fill.PencilSimpleLine,
+        Icons.Rounded.Edit to PhosphorIcons.Fill.PencilSimple,
+        Icons.Rounded.EditNote to PhosphorIcons.Fill.NotePencil,
+        Icons.Rounded.ErrorOutline to PhosphorIcons.Fill.WarningCircle,
+        Icons.Rounded.EventBusy to PhosphorIcons.Fill.CalendarX,
+        Icons.Rounded.ExpandLess to PhosphorIcons.Fill.CaretUp,
+        Icons.Rounded.ExpandMore to PhosphorIcons.Fill.CaretDown,
+        Icons.Rounded.Face to PhosphorIcons.Fill.Smiley,
+        Icons.Rounded.FileUpload to PhosphorIcons.Fill.UploadSimple,
+        Icons.Rounded.FitScreen to PhosphorIcons.Fill.ArrowsInSimple,
+        Icons.Rounded.Flip to PhosphorIcons.Fill.FlipHorizontal,
+        Icons.Rounded.Folder to PhosphorIcons.Fill.Folder,
+        Icons.Rounded.FolderCopy to PhosphorIcons.Fill.Folders,
+        Icons.Rounded.FolderOpen to PhosphorIcons.Fill.FolderOpen,
+        Icons.Rounded.FolderSpecial to PhosphorIcons.Fill.FolderStar,
+        Icons.Rounded.FontDownload to PhosphorIcons.Fill.Textbox,
+        Icons.Rounded.FormatAlignCenter to PhosphorIcons.Fill.TextAlignCenter,
+        Icons.Rounded.FormatBold to PhosphorIcons.Fill.TextB,
+        Icons.Rounded.FormatItalic to PhosphorIcons.Fill.TextItalic,
+        Icons.Rounded.FormatUnderlined to PhosphorIcons.Fill.TextUnderline,
+        Icons.Rounded.Fullscreen to PhosphorIcons.Fill.ArrowsOut,
+        Icons.Rounded.FullscreenExit to PhosphorIcons.Fill.ArrowsIn,
+        Icons.Rounded.Gradient to PhosphorIcons.Fill.Gradient,
+        Icons.Rounded.GridOn to PhosphorIcons.Fill.GridFour,
+        Icons.Rounded.GridView to PhosphorIcons.Fill.GridFour,
+        Icons.Rounded.Image to PhosphorIcons.Fill.Image,
+        Icons.Rounded.ImageSearch to PhosphorIcons.Fill.MagnifyingGlass,
+        Icons.Rounded.Info to PhosphorIcons.Fill.Info,
+        Icons.Rounded.KeyboardArrowDown to PhosphorIcons.Fill.CaretDown,
+        Icons.Rounded.Label to PhosphorIcons.Fill.Tag,
+        Icons.Rounded.Language to PhosphorIcons.Fill.Globe,
+        Icons.Rounded.Layers to PhosphorIcons.Fill.Stack,
+        Icons.Rounded.LayersClear to PhosphorIcons.Fill.SelectionSlash,
+        Icons.Rounded.LightMode to PhosphorIcons.Fill.Sun,
+        Icons.Rounded.Lock to PhosphorIcons.Fill.Lock,
+        Icons.Rounded.LockOpen to PhosphorIcons.Fill.LockOpen,
+        Icons.Rounded.Menu to PhosphorIcons.Fill.List,
+        Icons.Rounded.MoreHoriz to PhosphorIcons.Fill.DotsThree,
+        Icons.Rounded.MoreVert to PhosphorIcons.Fill.DotsThreeVertical,
+        Icons.Rounded.NoteAdd to PhosphorIcons.Fill.FilePlus,
+        Icons.Rounded.Opacity to PhosphorIcons.Fill.DropHalf,
+        Icons.Rounded.OpenInFull to PhosphorIcons.Fill.ArrowsOutSimple,
+        Icons.Rounded.OpenWith to PhosphorIcons.Fill.ArrowsOutCardinal,
+        Icons.Rounded.Palette to PhosphorIcons.Fill.Palette,
+        Icons.Rounded.Pause to PhosphorIcons.Fill.Pause,
+        Icons.Rounded.Payments to PhosphorIcons.Fill.CurrencyDollar,
+        Icons.Rounded.Person to PhosphorIcons.Fill.User,
+        Icons.Rounded.PhotoLibrary to PhosphorIcons.Fill.Images,
+        Icons.Rounded.PictureInPictureAlt to PhosphorIcons.Fill.PictureInPicture,
+        Icons.Rounded.PieChart to PhosphorIcons.Fill.ChartPie,
+        Icons.Rounded.PlayArrow to PhosphorIcons.Fill.Play,
+        Icons.Rounded.PlaylistAddCheck to PhosphorIcons.Fill.ListChecks,
+        Icons.Rounded.Public to PhosphorIcons.Fill.Globe,
+        Icons.Rounded.Refresh to PhosphorIcons.Fill.ArrowsClockwise,
+        Icons.Rounded.Remove to PhosphorIcons.Fill.Minus,
+        Icons.Rounded.RestartAlt to PhosphorIcons.Fill.ArrowCounterClockwise,
+        Icons.Rounded.Restore to PhosphorIcons.Fill.ClockCounterClockwise,
+        Icons.Rounded.RestoreFromTrash to PhosphorIcons.Fill.ArrowArcLeft,
+        Icons.Rounded.Rotate90DegreesCw to PhosphorIcons.Fill.ArrowClockwise,
+        Icons.Rounded.RotateRight to PhosphorIcons.Fill.ArrowClockwise,
+        Icons.Rounded.Save to PhosphorIcons.Fill.FloppyDisk,
+        Icons.Rounded.Schedule to PhosphorIcons.Fill.Clock,
+        Icons.Rounded.Search to PhosphorIcons.Fill.MagnifyingGlass,
+        Icons.Rounded.SelectAll to PhosphorIcons.Fill.SelectionAll,
+        Icons.Rounded.Sell to PhosphorIcons.Fill.Tag,
+        Icons.Rounded.SentimentSatisfied to PhosphorIcons.Fill.Smiley,
+        Icons.Rounded.Settings to PhosphorIcons.Fill.Gear,
+        Icons.Rounded.Shuffle to PhosphorIcons.Fill.Shuffle,
+        Icons.Rounded.SkipNext to PhosphorIcons.Fill.SkipForward,
+        Icons.Rounded.SkipPrevious to PhosphorIcons.Fill.SkipBack,
+        Icons.Rounded.Slideshow to PhosphorIcons.Fill.MonitorPlay,
+        Icons.Rounded.SmartDisplay to PhosphorIcons.Fill.YoutubeLogo,
+        Icons.Rounded.Speed to PhosphorIcons.Fill.Speedometer,
+        Icons.Rounded.Star to PhosphorIcons.Fill.Star,
+        Icons.Rounded.Stop to PhosphorIcons.Fill.Stop,
+        Icons.Rounded.Style to PhosphorIcons.Fill.Swatches,
+        Icons.Rounded.SwapHoriz to PhosphorIcons.Fill.ArrowsHorizontal,
+        Icons.Rounded.SwapVert to PhosphorIcons.Fill.ArrowsVertical,
+        Icons.Rounded.SystemUpdate to PhosphorIcons.Fill.DownloadSimple,
+        Icons.Rounded.TextFields to PhosphorIcons.Fill.TextAa,
+        Icons.Rounded.Timer to PhosphorIcons.Fill.Timer,
+        Icons.Rounded.TimerOff to PhosphorIcons.Fill.Hourglass,
+        Icons.Rounded.Tune to PhosphorIcons.Fill.SlidersHorizontal,
+        Icons.Rounded.UnfoldLess to PhosphorIcons.Fill.ArrowsIn,
+        Icons.Rounded.UnfoldMore to PhosphorIcons.Fill.ArrowsOut,
+        Icons.Rounded.VerticalAlignTop to PhosphorIcons.Fill.AlignTop,
+        Icons.Rounded.ViewAgenda to PhosphorIcons.Fill.Rows,
+        Icons.Rounded.ViewCarousel to PhosphorIcons.Fill.Cards,
+        Icons.Rounded.ViewInAr to PhosphorIcons.Fill.Cube,
+        Icons.Rounded.Visibility to PhosphorIcons.Fill.Eye,
+        Icons.Rounded.VisibilityOff to PhosphorIcons.Fill.EyeSlash,
+        Icons.Rounded.VolumeUp to PhosphorIcons.Fill.SpeakerHigh,
+        Icons.Rounded.WarningAmber to PhosphorIcons.Fill.Warning,
+        Icons.Rounded.Workspaces to PhosphorIcons.Fill.SelectionBackground,
+        Icons.Rounded.ZoomIn to PhosphorIcons.Fill.MagnifyingGlassPlus,
+        Icons.Rounded.ZoomOutMap to PhosphorIcons.Fill.ArrowsOut
     )
 }
 
@@ -536,16 +536,16 @@ fun resolveStudioTabIcon(tab: StudioTab, selected: Boolean, pack: StudioIconPack
         return if (selected) tab.selectedIcon else tab.unselectedIcon
     }
     return when (tab) {
-        StudioTab.REFERENCES -> if (selected) PhosphorIcons.Fill.Images else PhosphorIcons.Regular.Images
-        StudioTab.BOARD -> if (selected) PhosphorIcons.Fill.SquaresFour else PhosphorIcons.Regular.SquaresFour
-        StudioTab.TEXTO -> if (selected) PhosphorIcons.Fill.TextAa else PhosphorIcons.Regular.TextAa
-        StudioTab.CHARACTERS -> if (selected) PhosphorIcons.Fill.Smiley else PhosphorIcons.Regular.Smiley
-        StudioTab.COLOR -> if (selected) PhosphorIcons.Fill.Palette else PhosphorIcons.Regular.Palette
-        StudioTab.SKETCHBOOK -> if (selected) PhosphorIcons.Fill.BookOpen else PhosphorIcons.Regular.BookOpen
-        StudioTab.ORGANIZER -> if (selected) PhosphorIcons.Fill.FolderOpen else PhosphorIcons.Regular.FolderOpen
-        StudioTab.COMMISSIONS -> if (selected) PhosphorIcons.Fill.Kanban else PhosphorIcons.Regular.Kanban
-        StudioTab.ROULETTE -> if (selected) PhosphorIcons.Fill.ChartPie else PhosphorIcons.Regular.ChartPie
-        StudioTab.SETTINGS -> if (selected) PhosphorIcons.Fill.Gear else PhosphorIcons.Regular.Gear
+        StudioTab.REFERENCES -> if (selected) PhosphorIcons.Fill.Images else PhosphorIcons.Regular.RegularImages
+        StudioTab.BOARD -> if (selected) PhosphorIcons.Fill.SquaresFour else PhosphorIcons.Regular.RegularSquaresFour
+        StudioTab.TEXTO -> if (selected) PhosphorIcons.Fill.TextAa else PhosphorIcons.Regular.RegularTextAa
+        StudioTab.CHARACTERS -> if (selected) PhosphorIcons.Fill.Smiley else PhosphorIcons.Regular.RegularSmiley
+        StudioTab.COLOR -> if (selected) PhosphorIcons.Fill.Palette else PhosphorIcons.Regular.RegularPalette
+        StudioTab.SKETCHBOOK -> if (selected) PhosphorIcons.Fill.BookOpen else PhosphorIcons.Regular.RegularBookOpen
+        StudioTab.ORGANIZER -> if (selected) PhosphorIcons.Fill.FolderOpen else PhosphorIcons.Regular.RegularFolderOpen
+        StudioTab.COMMISSIONS -> if (selected) PhosphorIcons.Fill.Kanban else PhosphorIcons.Regular.RegularKanban
+        StudioTab.ROULETTE -> if (selected) PhosphorIcons.Fill.ChartPie else PhosphorIcons.Regular.RegularChartPie
+        StudioTab.SETTINGS -> if (selected) PhosphorIcons.Fill.Gear else PhosphorIcons.Regular.RegularGear
     }
 }
 

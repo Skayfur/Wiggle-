@@ -122,6 +122,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
@@ -172,6 +173,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke as ComposeStroke
 import com.example.data.AnimatedImageDecoderFactory
 import com.example.data.BoardZoomIndicatorMode
 import com.example.data.ClipboardImageHelper
+import com.example.data.FileMetaCache
 import com.example.data.ImageFormatUtils
 import com.example.data.LocalStudioStrings
 import com.example.data.localizedName
@@ -606,8 +608,8 @@ fun PureRefBoardScreen(
 
     val noteHeightsDp = remember(activeBoard.id) { mutableStateMapOf<String, Float>() }
 
-    // Outward-quantized world-space visibility window so onscreen items are never dropped on deselect/zoom/pan.
-    val visibleBoundsWindow by remember(boardViewportSize, strictCulling, density.density) {
+    // Outward-quantized world-space visibility window without recreated FloatArray churn.
+    val visibleBoundsWindow by remember(strictCulling, density.density) {
         derivedStateOf {
             if (boardViewportSize.width <= 0 || boardViewportSize.height <= 0) {
                 null
@@ -624,25 +626,22 @@ fun PureRefBoardScreen(
                 val rawWorldMinY = (-marginPx - boardPanY) / scale
                 val rawWorldMaxY = (boardViewportSize.height + marginPx - boardPanY) / scale
                 val worldStep = ((if (strictCulling) 48f else 120f) / scale).coerceAtLeast(12f)
-                val worldMinX = floor(rawWorldMinX / worldStep) * worldStep
-                val worldMaxX = ceil(rawWorldMaxX / worldStep) * worldStep
-                val worldMinY = floor(rawWorldMinY / worldStep) * worldStep
-                val worldMaxY = ceil(rawWorldMaxY / worldStep) * worldStep
-                floatArrayOf(worldMinX, worldMaxX, worldMinY, worldMaxY)
+                BoardWorldWindow(
+                    minX = floor(rawWorldMinX / worldStep) * worldStep,
+                    maxX = ceil(rawWorldMaxX / worldStep) * worldStep,
+                    minY = floor(rawWorldMinY / worldStep) * worldStep,
+                    maxY = ceil(rawWorldMaxY / worldStep) * worldStep
+                )
             }
         }
     }
 
-    val visibleItemIds by remember(items, visibleBoundsWindow) {
+    val visibleItemIds by remember(items) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 items.mapTo(HashSet(items.size)) { it.id }
             } else {
-                val minX = win[0]
-                val maxX = win[1]
-                val minY = win[2]
-                val maxY = win[3]
                 val out = HashSet<String>(items.size)
                 for (it in items) {
                     val safeRatio = it.aspectRatio.coerceIn(0.20f, 5.0f)
@@ -652,7 +651,7 @@ fun PureRefBoardScreen(
                     val cy = it.y + unrotH * 0.5f
                     val left = cx - rotW * 0.5f
                     val top = cy - rotH * 0.5f
-                    if (left + rotW >= minX && left <= maxX && top + rotH >= minY && top <= maxY) {
+                    if (left + rotW >= win.minX && left <= win.maxX && top + rotH >= win.minY && top <= win.maxY) {
                         out.add(it.id)
                     }
                 }
@@ -661,20 +660,16 @@ fun PureRefBoardScreen(
         }
     }
 
-    val visibleNoteIds by remember(notes, visibleBoundsWindow) {
+    val visibleNoteIds by remember(notes) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 notes.mapTo(HashSet(notes.size)) { it.id }
             } else {
-                val minX = win[0]
-                val maxX = win[1]
-                val minY = win[2]
-                val maxY = win[3]
                 val out = HashSet<String>(notes.size)
                 for (note in notes) {
                     val estH = max(noteHeightsDp[note.id] ?: (note.widthDp * 0.85f), 180f)
-                    if (note.x + note.widthDp >= minX && note.x <= maxX && note.y + estH >= minY && note.y <= maxY) {
+                    if (note.x + note.widthDp >= win.minX && note.x <= win.maxX && note.y + estH >= win.minY && note.y <= win.maxY) {
                         out.add(note.id)
                     }
                 }
@@ -683,19 +678,15 @@ fun PureRefBoardScreen(
         }
     }
 
-    val visibleGroupIds by remember(groups, visibleBoundsWindow) {
+    val visibleGroupIds by remember(groups) {
         derivedStateOf {
             val win = visibleBoundsWindow
             if (win == null) {
                 groups.mapTo(HashSet(groups.size)) { it.id }
             } else {
-                val minX = win[0]
-                val maxX = win[1]
-                val minY = win[2]
-                val maxY = win[3]
                 val out = HashSet<String>(groups.size)
                 for (grp in groups) {
-                    if (grp.x + grp.widthDp >= minX && grp.x <= maxX && grp.y + grp.heightDp >= minY && grp.y <= maxY) {
+                    if (grp.x + grp.widthDp >= win.minX && grp.x <= win.maxX && grp.y + grp.heightDp >= win.minY && grp.y <= win.maxY) {
                         out.add(grp.id)
                     }
                 }
@@ -753,6 +744,7 @@ fun PureRefBoardScreen(
         val targetLod = activeLod
         val targetZoom = activeDecodeZoom
         val fmtTag = if (effectiveForceRgb565) "565" else "8888"
+        val animTag = if (effectivePauseAnimated) "_static" else ""
         val memCache = loader.memoryCache
         val warmupTargets = items.filter {
             !it.isYouTubeCard && !it.isFbxModel && it.filePath.isNotBlank() &&
@@ -772,7 +764,8 @@ fun PureRefBoardScreen(
                 effectiveCompressionPercent,
                 effectiveMaxTexturePx
             )
-            val key = "${boardItem.filePath}_${suffix}_$fmtTag"
+            val fileMeta = FileMetaCache.metaKey(boardItem.filePath)
+            val key = "${boardItem.filePath}|${fileMeta}_${suffix}_$fmtTag$animTag"
             memCache?.get(coil.memory.MemoryCache.Key(key)) == null
         }
         if (warmupTargets.isEmpty()) {
@@ -798,13 +791,20 @@ fun PureRefBoardScreen(
                     effectiveCompressionPercent,
                     effectiveMaxTexturePx
                 )
+                val fileMeta = FileMetaCache.metaKey(boardItem.filePath)
+                val key = "${boardItem.filePath}|${fileMeta}_${suffix}_$fmtTag$animTag"
                 loader.execute(
                     ImageRequest.Builder(context)
                         .data(File(boardItem.filePath))
                         .size(decodePx)
                         .precision(Precision.INEXACT)
+                        .apply {
+                            if (effectivePauseAnimated) {
+                                setParameter(AnimatedImageDecoderFactory.PARAM_PAUSE_ANIMATION, true)
+                            }
+                        }
                         .allowRgb565(effectiveForceRgb565)
-                        .memoryCacheKey("${boardItem.filePath}_${suffix}_$fmtTag")
+                        .memoryCacheKey(key)
                         .build()
                 )
                 boardWarmupProgress = ((idx + 1).toFloat() / warmupTargets.size).coerceIn(0.05f, 1f)
@@ -826,6 +826,7 @@ fun PureRefBoardScreen(
         effectiveCompressionPercent,
         effectiveMaxTexturePx,
         effectiveForceRgb565,
+        effectivePauseAnimated,
         effectiveDeferDecode
     ) {
         if (items.isEmpty() || disableBoardEffects) return@LaunchedEffect
@@ -838,6 +839,7 @@ fun PureRefBoardScreen(
         }
         val loader = context.imageLoader
         val fmtTag = if (effectiveForceRgb565) "565" else "8888"
+        val animTag = if (effectivePauseAnimated) "_static" else ""
         val preloadLimit = when (activeLod) {
             BoardImageLodTier.TINY -> 14
             BoardImageLodTier.MICRO -> 12
@@ -864,14 +866,21 @@ fun PureRefBoardScreen(
                 effectiveCompressionPercent,
                 effectiveMaxTexturePx
             )
+            val fileMeta = FileMetaCache.metaKey(boardItem.filePath)
+            val key = "${boardItem.filePath}|${fileMeta}_${suffix}_$fmtTag$animTag"
             queued++
             loader.enqueue(
                 ImageRequest.Builder(context)
                     .data(File(boardItem.filePath))
                     .size(decodePx)
                     .precision(Precision.INEXACT)
+                    .apply {
+                        if (effectivePauseAnimated) {
+                            setParameter(AnimatedImageDecoderFactory.PARAM_PAUSE_ANIMATION, true)
+                        }
+                    }
                     .allowRgb565(effectiveForceRgb565)
-                    .memoryCacheKey("${boardItem.filePath}_${suffix}_$fmtTag")
+                    .memoryCacheKey(key)
                     .build()
             )
         }
@@ -1010,6 +1019,7 @@ fun PureRefBoardScreen(
                     context = context,
                     filePath = img.filePath,
                     aspectRatio = img.aspectRatio,
+                    rotationDeg = img.rotationDeg,
                     isMirrored = img.isMirrored,
                     isGrayscale = img.isGrayscale
                 )
@@ -1059,7 +1069,7 @@ fun PureRefBoardScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -1068,18 +1078,27 @@ fun PureRefBoardScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.boardFloatingWindowDesc,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = if (isFloatingBoardRunning) strings.boardFloatingWindowClosedMsg else strings.boardFloatingWindowActiveMsg,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
-                                )
+                            Text(
+                                text = strings.boardFloatingWindowDesc,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isFloatingBoardRunning) {
+                                Surface(
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = "ON",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1103,7 +1122,7 @@ fun PureRefBoardScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -1112,18 +1131,14 @@ fun PureRefBoardScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary
                             )
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = strings.floatingImagesAddBtn,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                                Text(
-                                    text = strings.floatingImagesSubtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = strings.floatingImagesAddBtn,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         }
                     }
 
@@ -1571,11 +1586,18 @@ fun PureRefBoardScreen(
                     pointerState = pointerState,
                     onGestureEnd = { settledZoom = boardZoom }
                 ) { centroid, pan, zoom ->
+                    if (!centroid.isSpecified || !zoom.isFinite() || !pan.x.isFinite() || !pan.y.isFinite()) {
+                        return@detectBoardCanvasGestures
+                    }
                     val nextZoom = (boardZoom * zoom).coerceIn(0.04f, 4.0f)
                     val factor = if (boardZoom > 0f) nextZoom / boardZoom else 1f
-                    boardPanX = centroid.x - (centroid.x - boardPanX) * factor + pan.x
-                    boardPanY = centroid.y - (centroid.y - boardPanY) * factor + pan.y
-                    boardZoom = nextZoom
+                    val nextPanX = centroid.x - (centroid.x - boardPanX) * factor + pan.x
+                    val nextPanY = centroid.y - (centroid.y - boardPanY) * factor + pan.y
+                    if (nextPanX.isFinite() && nextPanY.isFinite() && nextZoom.isFinite()) {
+                        boardPanX = nextPanX
+                        boardPanY = nextPanY
+                        boardZoom = nextZoom
+                    }
                 }
             }
             .testTag("board_canvas")
@@ -2043,22 +2065,37 @@ fun PureRefBoardScreen(
                                     modifier = mirrorMod
                                 )
                             } else if (isPixel) {
-                                val initialPixel = remember(item.filePath, item.pixelDim) {
+                                val initialPixel = remember(item.id, item.filePath, item.pixelDim) {
                                     PixelatedImageHelper.getCachedPixelatedFromFile(item.filePath, item.pixelDim)
                                         ?.bitmap?.asImageBitmap()
                                 }
+                                var lastValidPixelBmp by remember(item.id, item.filePath) {
+                                    mutableStateOf<ImageBitmap?>(initialPixel)
+                                }
                                 val pixelBmp by produceState<ImageBitmap?>(
                                     initialValue = initialPixel,
+                                    item.id,
                                     item.filePath,
                                     item.pixelDim
                                 ) {
-                                    value = PixelatedImageHelper.loadPixelatedFromFile(item.filePath, item.pixelDim)
+                                    var res = PixelatedImageHelper.loadPixelatedFromFile(item.filePath, item.pixelDim)
                                         ?.bitmap
                                         ?.asImageBitmap()
+                                    if (res == null) {
+                                        delay(120L)
+                                        res = PixelatedImageHelper.loadPixelatedFromFile(item.filePath, item.pixelDim)
+                                            ?.bitmap
+                                            ?.asImageBitmap()
+                                    }
+                                    if (res != null) {
+                                        lastValidPixelBmp = res
+                                        value = res
+                                    }
                                 }
-                                if (pixelBmp != null) {
+                                val resolvedPixelBmp = pixelBmp ?: lastValidPixelBmp
+                                if (resolvedPixelBmp != null) {
                                     Image(
-                                        bitmap = pixelBmp!!,
+                                        bitmap = resolvedPixelBmp,
                                         contentDescription = strings.boardImagesBtn,
                                         contentScale = ContentScale.FillBounds,
                                         filterQuality = FilterQuality.None,
@@ -2070,6 +2107,7 @@ fun PureRefBoardScreen(
                                 }
                             } else if (isBlurred) {
                                 val initialBlur = remember(
+                                    item.id,
                                     item.filePath,
                                     item.blurRadius,
                                     item.cropLeft,
@@ -2086,8 +2124,12 @@ fun PureRefBoardScreen(
                                         cropBottom = item.cropBottom
                                     )?.asImageBitmap()
                                 }
+                                var lastValidBlurBmp by remember(item.id, item.filePath) {
+                                    mutableStateOf<ImageBitmap?>(initialBlur)
+                                }
                                 val blurBmp by produceState<ImageBitmap?>(
                                     initialValue = initialBlur,
+                                    item.id,
                                     item.filePath,
                                     item.blurRadius,
                                     item.cropLeft,
@@ -2095,7 +2137,7 @@ fun PureRefBoardScreen(
                                     item.cropRight,
                                     item.cropBottom
                                 ) {
-                                    value = PixelatedImageHelper.loadBlurredFromFile(
+                                    var res = PixelatedImageHelper.loadBlurredFromFile(
                                         filePath = item.filePath,
                                         radius = item.blurRadius,
                                         cropLeft = item.cropLeft,
@@ -2103,10 +2145,26 @@ fun PureRefBoardScreen(
                                         cropRight = item.cropRight,
                                         cropBottom = item.cropBottom
                                     )?.asImageBitmap()
+                                    if (res == null) {
+                                        delay(120L)
+                                        res = PixelatedImageHelper.loadBlurredFromFile(
+                                            filePath = item.filePath,
+                                            radius = item.blurRadius,
+                                            cropLeft = item.cropLeft,
+                                            cropTop = item.cropTop,
+                                            cropRight = item.cropRight,
+                                            cropBottom = item.cropBottom
+                                        )?.asImageBitmap()
+                                    }
+                                    if (res != null) {
+                                        lastValidBlurBmp = res
+                                        value = res
+                                    }
                                 }
-                                if (blurBmp != null) {
+                                val resolvedBlurBmp = blurBmp ?: lastValidBlurBmp
+                                if (resolvedBlurBmp != null) {
                                     Image(
-                                        bitmap = blurBmp!!,
+                                        bitmap = resolvedBlurBmp,
                                         contentDescription = strings.boardImagesBtn,
                                         contentScale = ContentScale.FillBounds,
                                         filterQuality = resolvedImageFilterQuality,
@@ -2134,20 +2192,36 @@ fun PureRefBoardScreen(
                                 val isGif = remember(item.filePath) {
                                     item.filePath.endsWith(".gif", ignoreCase = true)
                                 }
+                                val fileMeta = remember(item.filePath) {
+                                    FileMetaCache.metaKey(item.filePath)
+                                }
                                 val fmtTag = if (effectiveForceRgb565) "565" else "8888"
                                 val animTag = if (effectivePauseAnimated) "_static" else ""
-                                val memKey = if (isGif && !effectivePauseAnimated) {
-                                    "${item.filePath}_gif_$fmtTag"
+                                val baseMemKey = if (isGif && !effectivePauseAnimated) {
+                                    "${item.filePath}|${fileMeta}_gif_$fmtTag"
                                 } else {
-                                    "${item.filePath}_${decodeKeySuffix}_$fmtTag$animTag"
+                                    "${item.filePath}|${fileMeta}_${decodeKeySuffix}_$fmtTag$animTag"
                                 }
-                                var lastLoadedMemKey by remember(item.filePath) { mutableStateOf<String?>(null) }
-                                var lastSuccessPainter by remember(item.filePath) { mutableStateOf<Painter?>(null) }
+                                var lastLoadedMemKey by remember(item.id, item.filePath) { mutableStateOf<String?>(null) }
+                                var lastSuccessPainter by remember(item.id, item.filePath) { mutableStateOf<Painter?>(null) }
+                                var retryAttempt by remember(item.id, item.filePath) { mutableIntStateOf(0) }
+                                var loadFailed by remember(item.id, item.filePath, baseMemKey) { mutableStateOf(false) }
+
+                                LaunchedEffect(item.id, item.filePath, baseMemKey, loadFailed, retryAttempt) {
+                                    if (loadFailed && retryAttempt < 2) {
+                                        delay(140L * (retryAttempt + 1))
+                                        retryAttempt++
+                                    }
+                                }
+
+                                val attemptRgb565 = effectiveForceRgb565 && retryAttempt == 0
+                                val memKey = if (retryAttempt == 0) baseMemKey else "${baseMemKey}_r$retryAttempt"
                                 val imageReq = remember(
+                                    item.id,
                                     item.filePath,
                                     isGif,
                                     effectivePauseAnimated,
-                                    effectiveForceRgb565,
+                                    attemptRgb565,
                                     if (isGif && !effectivePauseAnimated) 0 else itemDecodeMaxPx,
                                     memKey
                                 ) {
@@ -2166,7 +2240,7 @@ fun PureRefBoardScreen(
                                                 placeholderMemoryCacheKey(fallbackKey)
                                             }
                                         }
-                                        .allowRgb565(effectiveForceRgb565)
+                                        .allowRgb565(attemptRgb565)
                                         .memoryCacheKey(memKey)
                                         .crossfade(false)
                                         .build()
@@ -2180,8 +2254,12 @@ fun PureRefBoardScreen(
                                     error = lastSuccessPainter,
                                     colorFilter = if (item.isGrayscale || globalGrayscale) grayscaleFilter else null,
                                     onSuccess = { success ->
+                                        loadFailed = false
                                         lastLoadedMemKey = memKey
                                         lastSuccessPainter = success.painter
+                                    },
+                                    onError = {
+                                        loadFailed = true
                                     },
                                     modifier = mirrorMod
                                 )
@@ -5207,6 +5285,13 @@ private fun BoardZoomMarkerPill(
         }
     }
 }
+
+private data class BoardWorldWindow(
+    val minX: Float,
+    val maxX: Float,
+    val minY: Float,
+    val maxY: Float
+)
 
 internal enum class BoardImageLodTier(val decodeMaxPx: Int, val keySuffix: String) {
     TINY(96, "lod_tiny"),

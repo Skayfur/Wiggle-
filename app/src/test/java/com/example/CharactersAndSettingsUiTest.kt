@@ -354,6 +354,12 @@ class CharactersAndSettingsUiTest {
         }
 
         assertFalse(settingsState.ultraPerformanceMode)
+        composeTestRule.onAllNodesWithTag("settings_ultra_performance_switch").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("settings_section_header_performance"))
+        composeTestRule.onNodeWithTag("settings_section_header_performance")
+            .performScrollTo()
+            .performClick()
         composeTestRule.onNodeWithTag("settings_main_list")
             .performScrollToNode(hasTestTag("settings_ultra_performance_card"))
         composeTestRule.onNodeWithTag("settings_perf_renderer_info")

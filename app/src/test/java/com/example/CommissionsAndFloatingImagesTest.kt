@@ -11,7 +11,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.ALL_AVAILABLE_PIXEL_DIMS
@@ -42,6 +47,8 @@ import com.example.model.buildCommissionClientSummary
 import com.example.model.computeCommissionDeadline
 import com.example.model.sortCommissionsByPriority
 import com.example.overlay.FloatingBoardGeometry
+import com.example.overlay.FloatingImageWindowContent
+import com.example.overlay.FloatingImageWindowState
 import com.example.overlay.FloatingImagesService
 import com.example.overlay.FloatingWindowRect
 import com.example.ui.components.CommissionDetailDialog
@@ -561,5 +568,150 @@ class CommissionsAndFloatingImagesTest {
             assertTrue(cs.checklistBtnLabel.isNotBlank())
             assertTrue(cs.studioChecklistTitle.isNotBlank())
         }
+    }
+
+    @Test
+    fun floatingImageGeometry_rotate90_swapsContentDimensionsAndAspectCleanly() {
+        val density = 3f
+        val bleedPx = 24
+        val start = FloatingWindowRect(x = 200, y = 400, width = 600 + bleedPx * 2, height = 360 + bleedPx * 2)
+        val rotated = FloatingBoardGeometry.rotateFloatingImageRect90(
+            rect = start,
+            screenWidthPx = 1080,
+            screenHeightPx = 2400,
+            density = density,
+            edgeBleedPx = bleedPx,
+            minTopPx = 96
+        )
+        assertEquals(360 + bleedPx * 2, rotated.width)
+        assertEquals(600 + bleedPx * 2, rotated.height)
+        assertTrue(rotated.y >= 96)
+        assertEquals(0.5f, FloatingBoardGeometry.effectiveImageAspectRatio(2.0f, 90f), 0.001f)
+        assertEquals(2.0f, FloatingBoardGeometry.effectiveImageAspectRatio(2.0f, 180f), 0.001f)
+        assertEquals(0.5f, FloatingBoardGeometry.effectiveImageAspectRatio(2.0f, 270f), 0.001f)
+    }
+
+    @Test
+    fun floatingImageWindowContent_hasCornerCloseAndRotate90AndDeferredBringToFront() {
+        val strings = stringsForLanguage(AppLanguage.ES)
+        var rotateCount = 0
+        var closeCount = 0
+        var bringToFrontCount = 0
+        var state by mutableStateOf(
+            FloatingImageWindowState(
+                id = "win_1",
+                filePath = "/tmp/nonexistent_float.jpg",
+                aspectRatio = 1.5f,
+                rect = FloatingWindowRect(0, 100, 648, 448),
+                rotationDeg = 0f
+            )
+        )
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides strings) {
+                MaterialTheme {
+                    Box(modifier = Modifier.size(280.dp, 220.dp)) {
+                        FloatingImageWindowContent(
+                            state = state,
+                            onGetStartRect = { state.rect },
+                            onGetBubblePos = { 0 to 0 },
+                            onMoveTo = { _, _ -> },
+                            onMoveBubbleTo = { _, _ -> },
+                            onResizeBy = { _, _, _ -> },
+                            onToggleMirror = {},
+                            onToggleGrayscale = {},
+                            onOpacityChange = {},
+                            onToggleMinimized = {},
+                            onToggleTouchLock = {},
+                            onClose = { closeCount++ },
+                            onRotate90 = {
+                                rotateCount++
+                                state = state.copy(rotationDeg = (state.rotationDeg + 90f) % 360f)
+                            },
+                            onBringToFront = { bringToFrontCount++ }
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onNodeWithTag("floating_img_rotate_win_1").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("floating_img_close_win_1").assertIsDisplayed()
+        val closeBounds = composeTestRule.onNodeWithTag("floating_img_close_win_1").getUnclippedBoundsInRoot()
+        val dockBounds = composeTestRule.onNodeWithTag("floating_img_dock_win_1").getUnclippedBoundsInRoot()
+        // Close button must sit in the top-right corner well above the bottom action dock
+        assertTrue(
+            "Expected corner close button above dock ($closeBounds vs $dockBounds)",
+            closeBounds.bottom.value < dockBounds.top.value
+        )
+
+        composeTestRule.onNodeWithTag("floating_img_rotate_win_1").performClick()
+        composeTestRule.waitForIdle()
+        assertEquals(1, rotateCount)
+        assertEquals(90f, state.rotationDeg, 0.001f)
+        assertEquals(1, bringToFrontCount)
+
+        // Tap the image body -> toggles controls off cleanly and invokes onBringToFront after ACTION_UP
+        composeTestRule.onNodeWithTag("floating_image_window_win_1").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        assertEquals(2, bringToFrontCount)
+        composeTestRule.onAllNodesWithTag("floating_img_dock_win_1").assertCountEquals(0)
+
+        // Tap image body again -> toggles controls back on
+        composeTestRule.onNodeWithTag("floating_image_window_win_1").performTouchInput { click() }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("floating_img_close_win_1").assertIsDisplayed().performClick()
+        assertEquals(1, closeCount)
+    }
+
+    @Test
+    fun settingsScreen_defaultsAllAccordionsCollapsedAndOmitsBackupVersionBadge() {
+        val strings = stringsForLanguage(AppLanguage.ES)
+        val settingsState = StudioSettings()
+
+        composeTestRule.setContent {
+            CompositionLocalProvider(LocalStudioStrings provides strings) {
+                MaterialTheme {
+                    Box(modifier = Modifier.size(410.dp, 820.dp)) {
+                        SettingsScreen(
+                            settings = settingsState,
+                            importedFonts = emptyList(),
+                            autoLockAfterSpin = false,
+                            isGuestMode = true,
+                            isSigningIn = false,
+                            userEmail = null,
+                            userDisplayName = null,
+                            onSelectTheme = {},
+                            onSelectPrimaryFont = {},
+                            onSelectSecondaryFont = {},
+                            onImportCustomFont = {},
+                            onSelectLanguage = {},
+                            onToggleAppFullscreen = {},
+                            onToggleHideTabLabels = {},
+                            onToggleAsteriskTabIcons = {},
+                            onToggleAsteriskRoulettePointer = {},
+                            onToggleShowCardPixelation = {},
+                            onToggleTabEnabled = { _, _ -> },
+                            onToggleSoundEnabled = {},
+                            onToggleAutoLockAfterSpin = {},
+                            onRestoreStarterDecks = {},
+                            onResetPreferences = {},
+                            onSignOut = {},
+                            onSignInClick = {},
+                            currentVersionName = "1.3.5"
+                        )
+                    }
+                }
+            }
+        }
+
+        composeTestRule.onAllNodesWithTag("settings_ultra_performance_switch").assertCountEquals(0)
+        composeTestRule.onAllNodesWithTag("settings_reset_preferences_button").assertCountEquals(0)
+        composeTestRule.onNodeWithTag("settings_main_list")
+            .performScrollToNode(hasTestTag("settings_section_header_backup_dev"))
+        composeTestRule.onNodeWithTag("settings_section_header_backup_dev").assertIsDisplayed()
+        composeTestRule.onAllNodes(
+            hasTestTag("settings_section_header_backup_dev") and hasAnyDescendant(hasText("v1.3.5"))
+        ).assertCountEquals(0)
     }
 }

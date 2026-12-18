@@ -316,10 +316,9 @@ fun SettingsScreen(
     var isBackupBusy by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
-    // Keep Performance expanded by default for immediate access & fast first composition;
-    // collapse heavy secondary cards by default to eliminate Settings tab lag.
+    // Collapse all settings sections by default for a clean overview & fast first composition.
     var expandedSections by rememberSaveable {
-        mutableStateOf(setOf(SettingsSectionId.PERFORMANCE.name))
+        mutableStateOf(emptySet<String>())
     }
     val listState = rememberLazyListState()
 
@@ -2479,7 +2478,6 @@ fun SettingsScreen(
                 sectionKey = "backup_dev",
                 icon = Icons.Rounded.Folder,
                 title = strings.settingsCatBackupUpdates,
-                badge = "v$currentVersionName",
                 expanded = isSectionExpanded(SettingsSectionId.BACKUP_DEV),
                 onToggleExpand = { toggleSection(SettingsSectionId.BACKUP_DEV) },
                 animateTransitions = !settings.perfReduceAppAnimations,

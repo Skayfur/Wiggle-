@@ -11,9 +11,12 @@ import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.graphics.PixelFormat
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.view.ContextThemeWrapper
 import android.view.Gravity
 import android.view.WindowInsets
@@ -72,6 +75,7 @@ data class FloatingImageWindowState(
     val aspectRatio: Float,
     val rect: FloatingWindowRect,
     val opacity: Float = FloatingBoardGeometry.DEFAULT_OPACITY,
+    val rotationDeg: Float = 0f,
     val isMirrored: Boolean = false,
     val isGrayscale: Boolean = false,
     val isTouchLocked: Boolean = false,
@@ -88,6 +92,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
     private val store = ViewModelStore()
     private val savedStateController = SavedStateRegistryController.create(this)
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
     override val viewModelStore: ViewModelStore get() = store
@@ -193,6 +198,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         val mirrorFlag = intent?.getBooleanExtra(EXTRA_INIT_MIRROR, false) ?: false
         val grayscaleFlag = intent?.getBooleanExtra(EXTRA_INIT_GRAYSCALE, false) ?: false
         val initRatio = intent?.getFloatExtra(EXTRA_INIT_ASPECT, -1f) ?: -1f
+        val initRotation = intent?.getFloatExtra(EXTRA_INIT_ROTATION, 0f) ?: 0f
 
         serviceScope.launch {
             if (uris.isNotEmpty()) {
@@ -202,6 +208,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                         filePath = file.absolutePath,
                         cacheOwned = true,
                         presetAspectRatio = null,
+                        initRotationDeg = 0f,
                         initMirrored = false,
                         initGrayscale = false
                     )
@@ -215,6 +222,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                             filePath = f.absolutePath,
                             cacheOwned = false,
                             presetAspectRatio = initRatio.takeIf { it > 0.05f },
+                            initRotationDeg = initRotation,
                             initMirrored = mirrorFlag,
                             initGrayscale = grayscaleFlag
                         )
@@ -298,6 +306,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         val ids = hostedWindows.keys.toList()
         ids.forEach { removeHostedWindow(it) }
         _activeWindows.value = emptyList()
@@ -315,16 +324,19 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         filePath: String,
         cacheOwned: Boolean,
         presetAspectRatio: Float?,
+        initRotationDeg: Float,
         initMirrored: Boolean,
         initGrayscale: Boolean
     ) {
         val id = UUID.randomUUID().toString()
         val aspect = presetAspectRatio ?: decodeAspectRatio(filePath)
+        val normalizedRotation = FloatingBoardGeometry.normalizeRightAngleDeg(initRotationDeg)
+        val effectiveAspect = FloatingBoardGeometry.effectiveImageAspectRatio(aspect, normalizedRotation)
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
         val initialRect = FloatingBoardGeometry.defaultFloatingImageRect(
             indexOffset = hostedWindows.size,
-            aspectRatio = aspect,
+            aspectRatio = effectiveAspect,
             screenWidthPx = sw,
             screenHeightPx = sh,
             density = density,
@@ -338,6 +350,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                 aspectRatio = aspect,
                 rect = initialRect,
                 opacity = FloatingBoardGeometry.DEFAULT_OPACITY,
+                rotationDeg = normalizedRotation,
                 isMirrored = initMirrored,
                 isGrayscale = initGrayscale,
                 isTouchLocked = false
@@ -357,6 +370,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             x = initialRect.x
             y = initialRect.y
             alpha = 1f
+            windowAnimations = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -408,6 +422,9 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                             onResizeBy = { startRect, dx, dy ->
                                 hostedWindows[id]?.let { hw -> resizeWindow(hw, startRect, dx, dy) }
                             },
+                            onRotate90 = {
+                                hostedWindows[id]?.let { hw -> rotateWindow90(hw) }
+                            },
                             onToggleMirror = {
                                 stateHolder.value = stateHolder.value.copy(isMirrored = !stateHolder.value.isMirrored)
                                 syncPublishedWindows()
@@ -437,7 +454,14 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                                 if (hostedWindows.isEmpty()) stopSelf() else refreshNotification()
                             },
                             onBringToFront = {
-                                hostedWindows[id]?.let { bringWindowToFront(it) }
+                                val target = hostedWindows[id]
+                                if (target != null && hostedWindows.keys.lastOrNull() != id) {
+                                    mainHandler.post {
+                                        if (hostedWindows[id] === target && target.view.isAttachedToWindow) {
+                                            bringWindowToFront(target)
+                                        }
+                                    }
+                                }
                             }
                         )
                     }
@@ -506,11 +530,15 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         val (sw, sh) = displayBoundsPx()
         val density = resources.displayMetrics.density
         val current = hw.stateHolder.value
+        val effectiveAspect = FloatingBoardGeometry.effectiveImageAspectRatio(
+            aspectRatio = current.aspectRatio,
+            rotationDeg = current.rotationDeg
+        )
         val resized = FloatingBoardGeometry.resizeFloatingImageFromCorner(
             startRect = startRect,
             deltaRawX = dx,
             deltaRawY = dy,
-            aspectRatio = current.aspectRatio,
+            aspectRatio = effectiveAspect,
             screenWidthPx = sw,
             screenHeightPx = sh,
             density = density,
@@ -524,6 +552,30 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         hw.params.width = resized.width
         hw.params.height = resized.height
         runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
+    }
+
+    private fun rotateWindow90(hw: HostedWindow) {
+        val current = hw.stateHolder.value
+        if (current.isMinimized) return
+        val (sw, sh) = displayBoundsPx()
+        val density = resources.displayMetrics.density
+        val nextRotation = FloatingBoardGeometry.normalizeRightAngleDeg(current.rotationDeg + 90f)
+        val rotatedRect = FloatingBoardGeometry.rotateFloatingImageRect90(
+            rect = current.rect,
+            screenWidthPx = sw,
+            screenHeightPx = sh,
+            density = density,
+            edgeBleedPx = windowBleedPx(density),
+            minTopPx = safeTopInsetPx(density)
+        )
+        hw.expandedRect = rotatedRect
+        hw.stateHolder.value = current.copy(rect = rotatedRect, rotationDeg = nextRotation)
+        hw.params.x = rotatedRect.x
+        hw.params.y = rotatedRect.y
+        hw.params.width = rotatedRect.width
+        hw.params.height = rotatedRect.height
+        runCatching { windowManager.updateViewLayout(hw.view, hw.params) }
+        syncPublishedWindows()
     }
 
     private fun setWindowOpacity(hw: HostedWindow, opacity: Float) {
@@ -643,6 +695,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             x = px
             y = py
             alpha = 1f
+            windowAnimations = 0
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
             }
@@ -729,16 +782,43 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
 
     private fun bringWindowToFront(hw: HostedWindow) {
         if (hostedWindows.keys.lastOrNull() == hw.id) return
+        val allWindows = hostedWindows.values.toList()
+        val idx = allWindows.indexOfFirst { it.id == hw.id }
+        if (idx < 0) return
+
+        val selfRect = Rect(hw.params.x, hw.params.y, hw.params.x + hw.params.width, hw.params.y + hw.params.height)
+        val selfPillRect = hw.unlockPillParams?.let {
+            Rect(it.x, it.y, it.x + it.width, it.y + it.height)
+        }
+        val hasHigherOverlap = allWindows.drop(idx + 1).any { other ->
+            val otherRect = Rect(
+                other.params.x,
+                other.params.y,
+                other.params.x + other.params.width,
+                other.params.y + other.params.height
+            )
+            val otherPillRect = other.unlockPillParams?.let {
+                Rect(it.x, it.y, it.x + it.width, it.y + it.height)
+            }
+            Rect.intersects(selfRect, otherRect) ||
+                (otherPillRect != null && Rect.intersects(selfRect, otherPillRect)) ||
+                (selfPillRect != null && Rect.intersects(selfPillRect, otherRect))
+        }
+
         hostedWindows.remove(hw.id)
         hostedWindows[hw.id] = hw
-        runCatching {
-            windowManager.removeViewImmediate(hw.view)
-            windowManager.addView(hw.view, hw.params)
-            val pv = hw.unlockPillView
-            val pp = hw.unlockPillParams
-            if (pv != null && pp != null) {
-                windowManager.removeViewImmediate(pv)
-                windowManager.addView(pv, pp)
+        if (hasHigherOverlap && hw.view.isAttachedToWindow) {
+            hw.params.windowAnimations = 0
+            runCatching {
+                windowManager.removeViewImmediate(hw.view)
+                windowManager.addView(hw.view, hw.params)
+                val pv = hw.unlockPillView
+                val pp = hw.unlockPillParams
+                if (pv != null && pp != null && pv.isAttachedToWindow) {
+                    pp.windowAnimations = 0
+                    windowManager.removeViewImmediate(pv)
+                    windowManager.addView(pv, pp)
+                }
             }
         }
         syncPublishedWindows()
@@ -897,6 +977,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
         private const val EXTRA_PATHS = "extra_floating_image_paths"
         private const val EXTRA_WINDOW_ID = "extra_floating_window_id"
         private const val EXTRA_INIT_ASPECT = "extra_init_aspect"
+        private const val EXTRA_INIT_ROTATION = "extra_init_rotation"
         private const val EXTRA_INIT_MIRROR = "extra_init_mirror"
         private const val EXTRA_INIT_GRAYSCALE = "extra_init_grayscale"
 
@@ -926,6 +1007,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
             context: Context,
             filePath: String,
             aspectRatio: Float? = null,
+            rotationDeg: Float = 0f,
             isMirrored: Boolean = false,
             isGrayscale: Boolean = false
         ): Boolean {
@@ -934,6 +1016,7 @@ class FloatingImagesService : Service(), LifecycleOwner, ViewModelStoreOwner, Sa
                 action = ACTION_ADD
                 putStringArrayListExtra(EXTRA_PATHS, arrayListOf(filePath))
                 if (aspectRatio != null) putExtra(EXTRA_INIT_ASPECT, aspectRatio)
+                putExtra(EXTRA_INIT_ROTATION, rotationDeg)
                 putExtra(EXTRA_INIT_MIRROR, isMirrored)
                 putExtra(EXTRA_INIT_GRAYSCALE, isGrayscale)
             }
